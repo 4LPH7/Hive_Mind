@@ -18,6 +18,8 @@ pub const STATUS_PRIOR: &[(&str, f64)] = &[("superseded", 0.3), ("archived", 0.4
 pub const PROJECT_BOOST: f64 = 2.0;
 pub const AUTOCUT_RATIO: f64 = 0.30;
 pub const REFRESH_EVERY_S: f64 = 2.0;
+/// Upper bound on search hits; caller limits above this are clamped (MCP sends untrusted integers).
+pub const MAX_SEARCH_LIMIT: usize = 100;
 pub const SKIP_DIRS: &[&str] = &[
     ".git",
     ".obsidian",
@@ -398,6 +400,7 @@ impl Index {
         limit: usize,
         scope: &str,
     ) -> Result<Vec<Hit>, String> {
+        let limit = limit.min(MAX_SEARCH_LIMIT);
         match self.search_inner(query, project, limit, scope) {
             Err(e) if is_corruption(&e) && self.recover().is_ok() => {
                 self.search_inner(query, project, limit, scope)
@@ -648,6 +651,27 @@ mod tests {
         assert_eq!(hits.len(), 1);
         assert_eq!(hits[0].path, "test.md");
         assert_eq!(hits[0].title, "Test Title");
+        let _ = fs::remove_dir_all(&temp_dir);
+    }
+
+    /// An MCP client can send limit = u64::MAX; `limit * 4` overflowed and killed the server.
+    #[test]
+    fn test_search_huge_limit_is_clamped() {
+        let temp_dir = std::env::temp_dir().join(format!("hive_limit_{}", std::process::id()));
+        let _ = fs::create_dir_all(&temp_dir);
+        let mut idx =
+            Index::new(Some(temp_dir.clone()), Some(temp_dir.join("test.sqlite"))).unwrap();
+        for i in 0..3 {
+            fs::write(
+                temp_dir.join(format!("n{i}.md")),
+                "---\ntype: note\nproject: proj\n---\n# Note\nclamp limit text",
+            )
+            .unwrap();
+        }
+        idx.refresh(true).unwrap();
+
+        let hits = idx.search("clamp", "proj", usize::MAX, "project").unwrap();
+        assert!(!hits.is_empty() && hits.len() <= MAX_SEARCH_LIMIT);
         let _ = fs::remove_dir_all(&temp_dir);
     }
 }
