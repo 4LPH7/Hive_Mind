@@ -5,6 +5,19 @@ All notable changes to `ai-hive` will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [2.8.1] - 2026-11-29
+
+### Fixed
+- `hive_search` limit is clamped to 100 (`MAX_SEARCH_LIMIT`) in `Index::search`. A client sending `limit = u64::MAX`
+  overflowed `limit * 4`: debug builds panicked and killed the MCP server, release builds dropped the SQL `LIMIT`. (#19)
+
+### Changed
+- Default paths are portable: vault `~/Documents/Vault`, projects `~/Projects`. Machine-specific defaults are gone;
+  set `vault`/`projects` in `config.toml` or `HIVE_VAULT`/`HIVE_PROJECTS` if yours live elsewhere. (#18)
+- README rebuilt: symbiote-themed hero and diagrams, no emojis, every claim checked against the code (licence,
+  config locations, CLI flags, evidence weights). Third-party logos are shown unmodified with a trademark notice. (#18)
+- Setup, architecture, decisions, lint and ACE docs, hook examples and the `hive-ace` skill refreshed. (#18)
+
 ## [2.8.0] - 2026-11-27
 
 ### Performance
