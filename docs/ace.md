@@ -27,7 +27,7 @@ Never edit a playbook by hand.
 |----------|-----------|
 | Generator | The live agent doing the task, with playbook bullets in its context |
 | Reflector | The same agent running skill `hive-ace`: what failed, why, what the reusable rule is, which bullets helped or misled |
-| Curator | `ace.py apply`: a deterministic merge, no LLM |
+| Curator | `hive ace apply`: a deterministic merge, no LLM |
 
 ## Delta format
 
@@ -37,7 +37,7 @@ Never edit a playbook by hand.
 ```
 
 ```bash
-python ace.py apply global delta.json        # or a project slug instead of global
+hive ace apply global delta.json        # or a project slug instead of global
 ```
 
 ## Merge rules (`apply_ops`)
@@ -57,16 +57,15 @@ python ace.py apply global delta.json        # or a project slug instead of glob
 ## Read path
 
 - `hive_context` adds the top bullets, ranked by net evidence (helpful minus harmful) times overlap with the task.
-- The `SessionStart` hook (`ace.py hook-start`) injects up to 12 bullets for the global scope and the scope of
-  the current folder. Wired for Claude Code and Codex (same JSON output format).
+- The `SessionStart` hook (`hive ace hook-start`) injects up to 12 bullets for the global scope and the scope of
+  the current folder. Hook examples are provided for Claude Code and Codex.
 
 ## Triggers
 
-- Claude Code `Stop` hook (`ace.py hook-stop`): once 25 or more tool calls have happened since the last
-  reflection and at least one edit was made, it blocks the stop once with an instruction to run `hive-ace`,
-  then lets the agent finish. It respects `stop_hook_active`, so it cannot loop. Set `HIVE_ACE_DISABLE=1` to
-  turn it off.
-- Codex and Antigravity: step 5 of the vault's session-end protocol asks them to run the skill.
+- Claude Code and Codex `Stop` hooks (`hive ace hook-stop`): after at least 25 additional tool calls and one
+  edit, the hook requests an ACE checkpoint. It respects the client's active-stop flag to prevent loops.
+  Set `HIVE_ACE_DISABLE=1` to disable the checkpoint prompt.
+- Antigravity: follow the vault's session-end protocol and run the `hive-ace` skill.
 
 ## Writing good lessons
 

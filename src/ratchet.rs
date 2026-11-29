@@ -3,7 +3,7 @@
 //! `backticked` token; `hive ratchet accept <rule-id>` (a human step) appends the rule to
 //! `_meta/ratchet_rules.jsonl`. Vault rules are enforced by `hive lint`, repo rules by `hive pre-commit` on
 //! staged files, and the source bullet stops being injected. Patterns are literal substrings, never regexes.
-//! Mirror of `ratchet.py`.
+//! Rules are written in the stable ratchet sidecar format.
 
 use regex::Regex;
 use std::path::{Path, PathBuf};
@@ -214,8 +214,7 @@ pub fn staged_violations(vault: &Path, repo: &Path) -> Vec<(String, usize, Rule)
 
 // ---------------------------------------------------------------- RATCHET-03 release
 /// A canonical lesson injected into >= RELEASE_SESSIONS distinct real sessions that never earned a helpful tag
-/// (and has no shipped rule) is proposed for retirement; the human applies `{"remove": [id]}`. Mirror of
-/// `ratchet.propose_release`.
+/// (and has no shipped rule) is proposed for retirement; the human applies `{"remove": [id]}`.
 pub const RELEASE_SESSIONS: usize = 20;
 
 /// {bullet id: {session ids}} from `context` ledger events (global: every project; a project: its own);
@@ -319,7 +318,7 @@ mod tests {
         "Never run `python -c` in the lean-ctx shell; write a script file and run python -I script.py.";
 
     #[test]
-    fn test_detect_and_glob_match_python() {
+    fn test_detect_and_glob_match() {
         let r = detect("global", "cmd-00003", LESSON).unwrap();
         assert_eq!(
             (r.pattern.as_str(), r.target.as_str(), r.glob.as_str()),
@@ -332,7 +331,7 @@ mod tests {
         assert!(!exempt("projects/demo/notes/playbook.md") && !exempt("notes/a.md"));
     }
 
-    /// RATCHET-03 parity with tests/python/test_ratchet.py RatchetReleaseTest.
+    /// RATCHET-03: preserve retirement eligibility and proposal format.
     #[test]
     fn test_release_proposes_only_never_helpful_heavily_injected() {
         let vault = std::env::temp_dir().join(format!("hive-ratchet-rel-{}", std::process::id()));

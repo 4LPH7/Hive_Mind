@@ -386,7 +386,7 @@ mod tests {
     }
 
     /// MCP-01/02 (Phase 9 gate): at most 6 tools and a fixed schema token budget (measured at v2.7.2 + 10%).
-    /// Raising SCHEMA_TOKEN_CAP is a deliberate, reviewed change. Mirror of tests/python/test_schema_budget.py.
+    /// Raising SCHEMA_TOKEN_CAP is a deliberate, reviewed change, pinned by Rust tests.
     #[test]
     fn test_schema_budget() {
         const MAX_TOOLS: usize = 6;

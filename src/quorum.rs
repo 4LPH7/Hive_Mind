@@ -1,4 +1,4 @@
-//! Quorum states for playbook bullets (v2.7.0, QUOR-01 + PROV-04); mirror of `quorum.py`.
+//! Quorum states for playbook bullets (v2.7.0, QUOR-01 + PROV-04); preserves the sidecar format.
 //! State and origin live in a sidecar `playbook.meta.jsonl` next to each `playbook.md`, one compact JSON line
 //! per bullet id ever issued. The playbook line format is unchanged. A bullet with no entry is `canonical`
 //! (zero-rewrite migration). Pruned bullets stay as `retired`, so their ids are never reissued.
@@ -20,8 +20,7 @@ pub const WEIGHTS: [(&str, f64); 4] = [
     ("self_tag", 0.35),
 ];
 
-/// Mirror of `quorum._valid_evidence`: a verify needs a sha256 artifact, a session other than the origin's
-/// (and not anonymous) and an agent other than the origin's.
+/// A verify needs a sha256 artifact, a non-anonymous session other than the origin's, and a different agent.
 fn valid_evidence(e: &Evidence, origin_session: &str, origin_agent: &str) -> bool {
     if weight(&e.kind).is_none() || e.session.is_empty() {
         return false;
@@ -77,7 +76,7 @@ fn weight(kind: &str) -> Option<f64> {
     WEIGHTS.iter().find(|(k, _)| *k == kind).map(|(_, w)| *w)
 }
 
-/// Field order is the wire order: byte-identical to `quorum.dumps`.
+/// Field order is the wire order; preserve it for sidecar compatibility.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Evidence {
     pub session: String,
@@ -89,7 +88,7 @@ pub struct Evidence {
     pub artifact: Option<String>,
 }
 
-/// Field order is the wire order: byte-identical to `quorum.dumps`.
+/// Field order is the wire order; preserve it for sidecar compatibility.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Meta {
     pub id: String,
@@ -280,7 +279,7 @@ pub fn score(rec: &Meta) -> f64 {
 
 // ---------------------------------------------------------------- QUOR-04 conflicts
 // Heuristic on purpose: a false positive only holds a promotion and adds a report line; playbook lines are
-// never touched. Anchors are paths, `backticked` spans, --flags and snake_case identifiers. Mirror of quorum.py.
+// never touched. Anchors are paths, `backticked` spans, --flags and snake_case identifiers.
 const ANCHOR_RE: &str = r"`([^`]+)`|((?:[\w.-]+[/\\])+[\w.-]+|[\w-]+\.(?:rs|py|md|exe|json|jsonl|toml|sqlite|ps1|ts|js))|(--[\w-]+)|(\b[a-z]+_[a-z_]+\b)";
 const NEGATIVE_RE: &str =
     r"(?i)\b(never|don'?t|do not|avoid|instead of|until|fails?|cannot|can'?t|blocks?|denied)\b";
@@ -379,7 +378,7 @@ fn fmt_one(meta: &MetaMap, id: &str) -> String {
 }
 
 /// One `## <scope>` section per playbook in _meta/_conflicts.md: ids, states, scores and anchors, no lesson
-/// text. Atomic, rewritten only when the body changes, removed when empty. Byte-identical to quorum.py.
+/// text. Atomic, rewritten only when the body changes, removed when empty.
 pub fn write_report(
     path: &Path,
     scope: &str,
@@ -460,7 +459,7 @@ pub fn write_report(
 // valid ref still lands, as a scout with weight 0 that never promotes, until a later ADD of the same lesson
 // cites one. Records written before RATCHET-01 have no failure_ref key and keep their old behaviour.
 
-/// The ref when it is a plausible pointer (4-120 safe chars, no secret), else "". Mirror of quorum.py.
+/// The ref when it is a plausible pointer (4-120 safe chars, no secret), else "".
 pub fn valid_failure_ref(raw: &str) -> String {
     let r = raw.trim();
     let safe = |c: char| c.is_ascii_alphanumeric() || ":._/#@+-".contains(c);
@@ -503,7 +502,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn test_serialization_matches_python_mirror() {
+    fn test_serialization_preserves_legacy_format() {
         let mut m = Meta {
             id: "pit-00001".into(),
             state: "scout".into(),
@@ -630,7 +629,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
-    /// RATCHET-01 parity with tests/python/test_ratchet.py.
+    /// RATCHET-01: preserve failure_ref rules for existing sidecars.
     #[test]
     fn test_failure_ref_validation() {
         for r in [

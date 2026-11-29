@@ -93,7 +93,7 @@
     <h1>Play with the hive.</h1>
     <p>Two rules decide what every agent sees next session: <b>traces fade</b> on a half-life, and
       <b>lessons need a quorum</b> of independent sessions before they reach <code>hive_context</code>.
-      Both simulators below run the same numbers as <code>traces.py</code> and <code>quorum.py</code>.</p>
+      Both simulators below run the same numbers as <code>src/trace.rs</code> and <code>src/quorum.rs</code>.</p>
   </header>
 
   <section aria-labelledby="t-title">
@@ -152,11 +152,11 @@
   </section>
 
   <footer>Part of <a href="https://github.com/4LPH7/Hive_Mind">Hive Mind</a> · rules from
-    <code>traces.py</code> and <code>quorum.py</code> · runs fully offline</footer>
+    <code>src/trace.rs</code> and <code>src/quorum.rs</code> · runs fully offline</footer>
 </main>
 <script>
 (() => {
-  // ------------------------------------------------ trace decay (traces.py: KINDS, MIN_STRENGTH, PURGE_AFTER_SECS)
+  // ------------------------------------------------ trace decay (src/trace.rs: KINDS, MIN_STRENGTH, PURGE_AFTER_SECS)
   const KINDS = [["HOT_FILE", 12, "#f5a524"], ["DEAD_END", 24, "#fb7185"], ["RECENT_FIX", 48, "#34d399"]];
   const MIN = 0.15, PURGE_H = 168, TMAX = 180;
   const L = 44, R = 628, T = 16, B = 266;
@@ -224,7 +224,7 @@
   w0In.addEventListener("input", draw);
   draw();
 
-  // ------------------------------------------------ quorum (quorum.py: WEIGHTS, PROMOTE_SCORE, PROMOTE_SESSIONS, CHALLENGE_MARGIN)
+  // ------------------------------------------------ quorum (src/quorum.rs: WEIGHTS, PROMOTE_SCORE, PROMOTE_SESSIONS, CHALLENGE_MARGIN)
   const WEIGHTS = { test_pass: 1.0, confirm: 1.0, self_tag: 0.35 };
   const PROMOTE_SCORE = 1.5, PROMOTE_SESSIONS = 2, CHALLENGE_MARGIN = 1.0;
   let evidence = [];

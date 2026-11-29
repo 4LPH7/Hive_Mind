@@ -3,14 +3,14 @@
     "SessionStart": [
       {
         "hooks": [
-          {"type": "command", "command": "C:/Python315/python.exe -I D:/PROJECTS/ai-hive/ace.py hook-start", "timeout": 10}
+          {"type": "command", "command": "\"<absolute-path-to-hive>\" ace hook-start", "timeout": 10}
         ]
       }
     ],
     "Stop": [
       {
         "hooks": [
-          {"type": "command", "command": "C:/Python315/python.exe -I D:/PROJECTS/ai-hive/ace.py hook-stop", "timeout": 10}
+          {"type": "command", "command": "\"<absolute-path-to-hive>\" ace hook-stop", "timeout": 10}
         ]
       }
     ]

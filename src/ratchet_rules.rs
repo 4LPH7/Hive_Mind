@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 
 pub const TARGETS: [&str; 2] = ["vault", "repo"];
 
-/// Field order is the wire order: byte-identical to `ratchet.py` (json.dumps, compact separators).
+/// Field order is the wire order; preserve it for ratchet record compatibility.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Rule {
     pub id: String,

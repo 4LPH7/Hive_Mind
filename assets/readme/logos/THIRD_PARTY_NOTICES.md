@@ -1,5 +1,23 @@
 # Third-party icon notices
 
+## Trademarks
+
+All product names and logos shown in `assets/readme/` (including `hero.svg` and `works.svg`) are trademarks of
+their respective owners: Claude and Claude Code (Anthropic, PBC), Codex (OpenAI), Google Antigravity (Google LLC),
+Obsidian (Dynalist Inc.), Model Context Protocol® / MCP™ (LF Projects, LLC), Rust (Rust Foundation), SQLite and
+Python (their respective owners). They are used only to identify compatibility. Hive Mind is not affiliated with,
+sponsored by, or endorsed by any of them. The licences below cover the icon artwork only and grant no trademark rights.
+
+## Artwork sources
+
+- `codex.svg`, `antigravity.svg` (and likely `claude.svg`, `mcp.svg`): Lobe Icons, MIT licence (below).
+- `obsidian.svg`, `rust.svg`, `sqlite.svg`, `python.svg`: Simple Icons, CC0 1.0. In `hero.svg` the Obsidian mark is
+  rendered all white, the brand's permitted single-colour form.
+- The Rust logo artwork is licensed CC-BY 4.0 by the Rust Foundation
+  (https://creativecommons.org/licenses/by/4.0/); `rust.svg` here is recoloured.
+
+## Lobe Icons
+
 The bundled Lobe Icons assets are provided under the MIT License.
 
 MIT License

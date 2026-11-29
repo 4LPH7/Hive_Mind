@@ -291,29 +291,12 @@ pub fn load_config(
     let vault = cli_vault
         .or_else(|| std::env::var("HIVE_VAULT").ok().map(PathBuf::from))
         .or_else(|| toml_data.get("vault").map(PathBuf::from))
-        .unwrap_or_else(|| {
-            if cfg!(windows) && Path::new(r"D:\Valut\OBS").exists() {
-                PathBuf::from(r"D:\Valut\OBS")
-            } else {
-                let doc = PathBuf::from(&home).join("Documents").join("Vault");
-                if doc.exists() {
-                    doc
-                } else {
-                    PathBuf::from(&home).join("Documents").join("Vault")
-                }
-            }
-        });
+        .unwrap_or_else(|| PathBuf::from(&home).join("Documents").join("Vault"));
 
     let projects = cli_projects
         .or_else(|| std::env::var("HIVE_PROJECTS").ok().map(PathBuf::from))
         .or_else(|| toml_data.get("projects").map(PathBuf::from))
-        .unwrap_or_else(|| {
-            if cfg!(windows) && Path::new(r"D:\PROJECTS").exists() {
-                PathBuf::from(r"D:\PROJECTS")
-            } else {
-                PathBuf::from(&home).join("Projects")
-            }
-        });
+        .unwrap_or_else(|| PathBuf::from(&home).join("Projects"));
 
     let db = cli_db
         .or_else(|| std::env::var("HIVE_DB").ok().map(PathBuf::from))
