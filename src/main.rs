@@ -245,6 +245,17 @@ fn hook_input() -> ai_hive::hooks::HookInput {
     ai_hive::hooks::HookInput::parse(&buf)
 }
 
+/// Read a user-supplied input file (delta, codex or handoff record) and name it on failure,
+/// so a missing file is not reported as a bare `Os { code: 2, kind: NotFound }`.
+fn read_input(path: &std::path::Path, command: &str) -> Result<String, String> {
+    fs::read_to_string(path).map_err(|e| {
+        format!(
+            "{command}: cannot read {}: {e} (create the file first, in an earlier step)",
+            path.display()
+        )
+    })
+}
+
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let args: Vec<String> = std::env::args().collect();
     if args.len() <= 1 {
@@ -603,7 +614,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                         record_file,
                     },
             } => {
-                let rec = ai_hive::codex::parse(&fs::read_to_string(&record_file)?)?;
+                let rec = ai_hive::codex::parse(&read_input(&record_file, "codex write")?)?;
                 let (path, proposals) = ai_hive::codex::write_record(
                     &cfg.vault,
                     &cfg.db,
@@ -725,7 +736,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                         record_file,
                     },
             } => {
-                let rec = ai_hive::codex::parse_handoff(&fs::read_to_string(&record_file)?)?;
+                let rec =
+                    ai_hive::codex::parse_handoff(&read_input(&record_file, "handoff write")?)?;
                 let (path, proposals) = ai_hive::codex::write_record(
                     &cfg.vault,
                     &cfg.db,
@@ -757,7 +769,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 match cmd {
                     AceCommands::Apply { scope, ops_file } => {
                         let json_str = if let Some(path) = ops_file {
-                            fs::read_to_string(path)?
+                            read_input(&path, "ace apply")?
                         } else {
                             let mut buf = String::new();
                             io::stdin().read_to_string(&mut buf)?;
