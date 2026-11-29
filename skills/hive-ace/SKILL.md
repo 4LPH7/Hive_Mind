@@ -53,7 +53,7 @@ Write the delta to a temp JSON file (avoids shell escaping) and merge it:
 ```
 
 ```bash
-python -I ace.py apply <scope> <path-to-delta.json>
+hive ace apply <scope> <path-to-delta.json>
 ```
 
 Use forward slashes inside JSON strings. The command prints a report (`added`, `reinforced` for near-duplicates,
@@ -62,8 +62,7 @@ problem; do not retry to force content in.
 
 ## 4. Checkpoint record
 
-After the apply, write a compact session record (CODEX-01; `hive codex write` will persist it once CODEX-02
-lands). Write it as one JSON object to a temp file next to the delta and name its path in your one-line report.
+After the apply, write a compact session record as one JSON object to a temp file next to the delta and name its path in your one-line report. `hive codex write` stores it as an immutable vault note.
 Every field is required; use `[]` or `""` when empty. Write facts only, no secrets.
 
 ```json
@@ -71,7 +70,7 @@ Every field is required; use `[]` or `""` when empty. Write facts only, no secre
  "outcome": "done | partial | blocked: plus one sentence of evidence (commit SHA, test result)",
  "files": ["repo-relative paths changed"],
  "dead_ends": ["approach tried + why it failed, one line each (future DEAD_END traces)"],
- "invariants": ["rules that must keep holding, e.g. eval Recall@5 >= 0.97"],
+ "invariants": ["rules that must keep holding, e.g. only canonical lessons are injected"],
  "open_threads": ["unfinished work or questions for the next session"]}
 ```
 

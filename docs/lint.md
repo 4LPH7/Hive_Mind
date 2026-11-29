@@ -1,15 +1,16 @@
 # Vault lint
 
-`lint.py` checks the vault against the rules in its `AGENTS.md` manual. It is deterministic, stdlib-only and
-read-only: it reports, you or an agent fix.
+The Rust `hive lint` command checks a Markdown vault against its `AGENTS.md` rules. It is deterministic and
+read-only: it reports issues; you or an agent fix them. `lint.py` is a compatibility launcher.
 
-```bash
-python lint.py [vault]        # exit code 1 if any ERROR
-hive lint                    # same report
+```sh
+hive lint [vault]       # exit code 1 when any ERROR is found
+python -I lint.py       # optional launcher
 ```
 
-Both work under `python -I`, the way agents and git hooks launch them. As a git pre-commit hook
-(`examples/vault/.githooks/pre-commit`), lint blocks any vault commit that has an ERROR.
+The example pre-commit hook at
+[`examples/vault/.githooks/pre-commit`](../examples/vault/.githooks/pre-commit)
+runs the staged vault lint check before a commit.
 
 Agents call it as the `hive_lint` MCP tool before declaring a session done.
 
@@ -38,5 +39,5 @@ day it was introduced, so the existing history does not light up with warnings.
 
 ## Changing the rules
 
-Constants at the top of `lint.py`: `ALLOWED`, `REQUIRED`, `LINE_CAPS`, `MEMORY_CAP`, `STALE_DAYS`,
-`CONVENTIONAL_NAMES`, `SOURCE_RULE_FROM`. Add a test in `tests/python/test_lint.py` first.
+Rule fields, thresholds, and handling live in `src/lint.rs`; the Rust unit and integration
+coverage is under `src/lint.rs` and `tests/integration_tests.rs`. Run `cargo test`.

@@ -1,5 +1,5 @@
 //! DETAIL-02 (v2.7.1): large MCP tool output goes to a disposable, content-addressed cache outside the vault
-//! and repos; the response keeps a packed head plus a pointer. Mirror of `artifacts.py`.
+//! and repos; the response keeps a packed head plus a pointer.
 
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
@@ -253,9 +253,9 @@ mod tests {
         let _ = std::fs::remove_dir_all(&tmp);
     }
 
-    /// Signal lines survive offload wherever they sit; bytes pinned = artifacts.excerpt in Python.
+    /// Signal lines survive offload wherever they sit; the legacy excerpt format is pinned by the test.
     #[test]
-    fn test_excerpt_keeps_buried_signal_lines_python_parity() {
+    fn test_excerpt_keeps_buried_signal_lines_legacy_format() {
         let mut lines: Vec<String> = (0..1000)
             .map(|i| {
                 format!(

@@ -255,7 +255,7 @@ pub fn stop(cfg: &HiveConfig, input: &HookInput, scope: Option<&str>) -> Option<
         eprintln!("ace: checkpoint state not saved: {e}");
     }
     Some(serde_json::json!({"decision": "block", "reason": format!(
-        "Hive ACE checkpoint ({tools} tool calls). Run the `hive-ace` skill now for scope `{scope}`: reflect on this session, tag playbook bullets you used, add at most 3 new lessons, apply with ace.py, then finish your previous reply unchanged. Skip if nothing reusable was learned."
+        "Hive ACE checkpoint ({tools} tool calls). Run the `hive-ace` skill now for scope `{scope}`: reflect on this session, tag playbook bullets you used, add at most 3 new lessons, apply with `hive ace apply`, then finish your previous reply unchanged. Skip if nothing reusable was learned."
     )}).to_string())
 }
 

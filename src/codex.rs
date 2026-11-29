@@ -1,7 +1,7 @@
 //! Session codices (v2.6.0, CODEX-02). `hive codex write <project> <json>` turns a hive-ace checkpoint
 //! record into an immutable vault note `codices/<project>/YYYY-MM-DD-<sha8>.md`; its frontmatter carries the
 //! body's sha256 for tamper detection (CODEX-04). Each dead end also becomes a DEAD_END trace.
-//! Rendering is byte-identical to `codex.py`.
+//! Rendering preserves the legacy codex note format.
 
 use rusqlite::Connection;
 use serde::Deserialize;
@@ -86,7 +86,7 @@ fn check_text(name: &str, value: &str) -> Result<(), String> {
 /// A codex record: the 6 codex keys only.
 pub fn parse(json: &str) -> Result<Record, String> {
     let rec = parse_any(json, "codex")?;
-    // key presence, not Some: `"status": null` must be rejected like any extra key (Python parity)
+    // key presence, not Some: `"status": null` must be rejected like any extra key
     let raw: serde_json::Value = serde_json::from_str(json).map_err(|e| e.to_string())?;
     let has_handoff_key = ["status", "role", "completed_plan_items", "artifact_paths"]
         .iter()
@@ -776,8 +776,8 @@ mod tests {
     }
 
     #[test]
-    fn test_render_matches_python_mirror() {
-        // sha from codex.render() in codex.py for the same record (cross-language parity)
+    fn test_render_matches_legacy_format() {
+        // stable digest of the legacy rendering for the same record
         let (sha, _) = render("demo", &parse(REC).unwrap(), "claude", "s1", "2026-11-25");
         assert_eq!(
             sha,
@@ -801,9 +801,9 @@ mod tests {
         tmp
     }
 
-    /// v2.7.2: full note text (frontmatter with provenance_sha256 included) matches codex.py byte for byte.
+    /// v2.7.2: full note text, including provenance_sha256, preserves serialized output byte for byte.
     #[test]
-    fn test_full_text_matches_python_mirror() {
+    fn test_full_text_matches_legacy_format() {
         for (json, want) in [
             (
                 REC.to_string(),
@@ -888,7 +888,7 @@ mod tests {
     }
 
     #[test]
-    fn test_handoff_render_matches_python_mirror() {
+    fn test_handoff_render_matches_legacy_format() {
         let (sha, text) = render(
             "demo",
             &parse_handoff(&hand()).unwrap(),

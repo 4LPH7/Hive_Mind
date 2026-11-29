@@ -130,7 +130,7 @@ pub const PROPOSE_SESSIONS: usize = 2;
 
 /// GOV-04: one inbox/ playbook ADD proposal per active DEAD_END / RECENT_FIX trace left by >= 2 distinct
 /// identifiable sessions (never applied; quarantined traces skipped). The file name is stable per
-/// (project, kind, target), so reruns never duplicate. Returns the paths written. Mirror of traces.py.
+/// (project, kind, target), so reruns never duplicate. Returns the paths written.
 pub fn propose(
     vault: &std::path::Path,
     conn: &Connection,

@@ -728,8 +728,7 @@ pub fn apply_with_lock(vault: &Path, scope: &str, ops: &DeltaOps) -> Result<usiz
 
 /// QUOR-06: record a cross-agent verification of `bullet_id` backed by an artifact sha256. Counts as `verify`
 /// (1.5) only from a different agent and session than the lesson's author, else as the plain kind. Same lock,
-/// conflict gates and displacement as `apply_with_lock`. Returns the bullet's updated record. Mirror of
-/// `hive.tool_verify`.
+/// conflict gates and displacement as `apply_with_lock`. Returns the bullet's updated record.
 pub fn verify_with_lock(
     vault: &Path,
     scope: &str,

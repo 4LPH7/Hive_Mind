@@ -105,7 +105,7 @@ fn move_aside(path: &Path) -> bool {
 
 /// Connection to the disposable index at `path`, healing corruption: a corrupt file is moved aside and rebuilt;
 /// when another process still holds it open, every new process shares `<path>.recovered` instead. Returns
-/// (connection, path actually used). Mirror of hive.py open_db.
+/// (connection, path actually used).
 pub fn open_db(path: &Path) -> Result<(Connection, PathBuf), String> {
     if let Some(parent) = path.parent() {
         fs::create_dir_all(parent).map_err(|e| e.to_string())?;
@@ -390,7 +390,7 @@ impl Index {
         Ok(changed)
     }
 
-    /// BM25 search; heals a corrupt index once (mirror of hive.py Index.search).
+    /// BM25 search; heals a corrupt index once.
     pub fn search(
         &mut self,
         query: &str,

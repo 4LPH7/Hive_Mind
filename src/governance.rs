@@ -1,4 +1,4 @@
-//! Quarantine governance (v2.7.0, GOV-01); mirror of `governance.py`.
+//! Quarantine governance (v2.7.0, GOV-01); preserves the governance record format.
 //! A quarantine is a reversible rule, not an edit: `_meta/quarantine.jsonl` holds one compact JSON line per
 //! rule. An item is quarantined while any rule matches its origin (session, agent, time): traces, scout/quorum
 //! bullets (sidecar origin), inbox proposals and codices (frontmatter). Release deletes the rule only.
@@ -119,7 +119,7 @@ pub fn release(vault: &Path, rule_id: &str) -> Result<usize, String> {
     Ok(rules.len() - keep.len())
 }
 
-// ---------------------------------------------------------------- GOV-03 audit (mirror of governance.py)
+// ---------------------------------------------------------------- GOV-03 audit
 pub const AUDIT_LEDGER_LINES: usize = 10;
 
 fn quarantine_line(rules: &[Rule], session: &str, agent: &str, ts: i64) -> String {
