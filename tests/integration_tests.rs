@@ -1254,3 +1254,38 @@ fn test_corrupt_index_is_rebuilt_in_place() {
     drop(conn);
     let _ = std::fs::remove_dir_all(&tmp);
 }
+
+/// A missing input file must name the path and the command, not print a bare
+/// `Os { code: 2, kind: NotFound }` (49 failed agent calls traced to this).
+#[test]
+fn test_missing_input_file_error_names_the_path() {
+    let tmp = std::env::temp_dir().join(format!("hive_missing_input_{}", std::process::id()));
+    let _ = std::fs::create_dir_all(tmp.join("vault"));
+    let missing = tmp.join("does-not-exist.json");
+    let missing_s = missing.to_string_lossy().to_string();
+    let cases: [&[&str]; 3] = [
+        &["ace", "apply", "global", &missing_s],
+        &["codex", "write", "demo", &missing_s],
+        &["handoff", "write", "demo", &missing_s],
+    ];
+    for args in cases {
+        let out = std::process::Command::new(env!("CARGO_BIN_EXE_hive"))
+            .args(args)
+            .env("HIVE_DB", tmp.join("hive.sqlite"))
+            .env("HIVE_LEDGER", tmp.join("ledger.jsonl"))
+            .env("HIVE_VAULT", tmp.join("vault"))
+            .output()
+            .unwrap();
+        let err = String::from_utf8_lossy(&out.stderr);
+        assert!(!out.status.success(), "{args:?} should fail");
+        assert!(
+            err.contains("does-not-exist.json"),
+            "{args:?} stderr must name the file: {err}"
+        );
+        assert!(
+            !err.contains("Os {"),
+            "{args:?} must not print a raw io::Error: {err}"
+        );
+    }
+    let _ = std::fs::remove_dir_all(&tmp);
+}
