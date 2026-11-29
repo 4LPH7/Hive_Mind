@@ -1,127 +1,133 @@
 <div align="center">
 
-<img src="assets/readme/hero.svg" alt="Hive Mind: one shared, self-improving memory for every coding agent on your machine" width="100%">
+<img src="assets/readme/hero.svg" alt="Hive Mind: one shared, self-improving memory for coding agents. Works with Claude Code, Codex, Google Antigravity and Obsidian." width="100%">
 
 <br>
 
-[![Rust](https://img.shields.io/badge/core-Rust-FF7A1A?style=for-the-badge&logo=rust&logoColor=white&labelColor=0B0F17)](src/)
-[![Python](https://img.shields.io/badge/launchers-Python%20stdlib-FFD43B?style=for-the-badge&logo=python&logoColor=white&labelColor=0B0F17)](hive.py)
-[![MCP](https://img.shields.io/badge/MCP-stdio%20·%20read--only-38BDF8?style=for-the-badge&labelColor=0B0F17)](#-mcp-tools)
-[![Obsidian](https://img.shields.io/badge/memory-Obsidian%20vault-A78BFA?style=for-the-badge&logo=obsidian&logoColor=white&labelColor=0B0F17)](docs/vault-conventions.md)
-[![License: BSL 1.1](https://img.shields.io/badge/license-BSL_1.1-34D399?style=for-the-badge&labelColor=0B0F17)](LICENSE)
+[![Rust](https://img.shields.io/badge/core-Rust-1C1C26?style=for-the-badge&logo=rust&logoColor=EDEDF2&labelColor=050507)](src/)
+[![MCP](https://img.shields.io/badge/MCP-stdio-1C1C26?style=for-the-badge&labelColor=050507)](#mcp-tools)
+[![Obsidian](https://img.shields.io/badge/memory-Obsidian%20vault-1C1C26?style=for-the-badge&logo=obsidian&logoColor=EDEDF2&labelColor=050507)](docs/vault-conventions.md)
+[![Release](https://img.shields.io/github/v/release/4LPH7/Hive_Mind?style=for-the-badge&color=1C1C26&labelColor=050507)](https://github.com/4LPH7/Hive_Mind/releases)
+[![License: BSL 1.1](https://img.shields.io/badge/license-BSL_1.1-8B5CF6?style=for-the-badge&labelColor=050507)](LICENSE)
 
-**[Quick start](#-quick-start)** ·
-**[How it works](#-how-it-works)** ·
-**[Playground](#-try-it-in-your-browser)** ·
-**[MCP tools](#-mcp-tools)** ·
-**[CLI](#%EF%B8%8F-command-line)** ·
-**[Docs](#-documentation)**
+**[Quick start](#quick-start)** &nbsp;/&nbsp;
+**[How it works](#how-it-works)** &nbsp;/&nbsp;
+**[MCP tools](#mcp-tools)** &nbsp;/&nbsp;
+**[CLI](#command-line)** &nbsp;/&nbsp;
+**[Safety](#safety-model)** &nbsp;/&nbsp;
+**[Docs](#documentation)**
 
 </div>
 
 <img src="assets/readme/works.svg" alt="Works with Claude Code, Codex, Antigravity, Obsidian, MCP, Rust, Python and SQLite FTS5" width="100%">
 
-## 🐝 What is this?
+## Overview
 
-Every coding agent you run starts each session with amnesia. **Hive Mind** gives them one shared memory.
+Every coding agent starts each session with no memory of the last one. **Hive Mind** gives all of them a
+single, shared memory.
 
-Your agents write plain Markdown notes into an Obsidian vault. The hive indexes them, ranks them, and
-packs exactly what matters into a token budget. It hands that pack to <img src="assets/readme/logos/claude.svg" height="14" alt=""> **Claude Code**,
+Agents write plain Markdown notes into an Obsidian vault. Hive indexes them, ranks them and packs what
+matters into a fixed token budget, then serves that pack to <img src="assets/readme/logos/claude.svg" height="14" alt=""> **Claude Code**,
 <img src="assets/readme/logos/codex.svg" height="14" alt=""> **Codex** and <img src="assets/readme/logos/antigravity.svg" height="14" alt=""> **Antigravity**
-over a read-only MCP server. Then it learns: each session leaves signals that fade, lessons that must earn
-a quorum, and sealed records that can never be silently edited.
+over MCP on stdio. Vault access through MCP is read-only.
 
-<img src="assets/readme/stats.svg" alt="Under 1 ms cold start, about 4 ms vault search, Recall@5 30 of 30, 6 read-only MCP tools" width="100%">
+It also learns. Each session leaves signals that decay, lessons that must earn a quorum before any agent
+sees them, and sealed records that cannot be edited without detection.
 
-> [!TIP]
-> **Notes stay the single source of truth.** Every index is disposable: delete `hive.sqlite` and the hive
+<img src="assets/readme/stats.svg" alt="Native Rust engine, six MCP tools over stdio, Markdown as the source of truth, no model API calls from the core" width="100%">
+
+> [!NOTE]
+> **Notes are the single source of truth.** Every index is disposable: delete `hive.sqlite` and Hive
 > rebuilds it. A corrupt index is deleted and rebuilt on the next open.
 
-## ⚡ See it think
+## In action
 
 One agent hits a dead end. The next agent, a different model in a different session, sees the warning
 before it repeats the mistake:
 
 <img src="assets/readme/terminal.svg" alt="Codex records a DEAD_END trace; Claude's hive context for the same task shows it, plus a codex open thread and a playbook lesson" width="100%">
 
-## 🧬 How it works
+## How it works
 
 <img src="assets/readme/loop.svg" alt="The learning loop: session, trace, codex, quorum, canonical; hive_context injects only canonical knowledge" width="100%">
 
 | Layer | What it does | Where it lives |
 |---|---|---|
-| 🔎 **Retrieval** | BM25 over SQLite FTS5 (titles ×5, ADRs and memory boosted, weak tail cut), Personalized PageRank over [graphify](https://docs.graphify.com) code graphs, packed to a token budget | `index.rs`, `graph.rs`, `packer.rs` |
-| 🐜 **Stigmergy** | Agents leave `DEAD_END`, `RECENT_FIX` and `HOT_FILE` traces that decay by half-life. Only a *different* real session can reinforce one | `trace.rs`, `traces.py` |
-| 📜 **Codices** | Session checkpoints become immutable notes sealed with `content_sha256`. Editing one is a lint `ERROR` | `codex.rs`, `codex.py` |
-| 📬 **Handoffs** | Role-aware, token-bounded transfer of outcomes, completed steps, files, dead ends and open threads | `hive handoff`, `codex.rs` |
-| ✂️ **Concise output** | Search, graph and lint return short results by default; request full detail when needed | `src/mcp/tools.rs` |
-| 📦 **Artifact offload** | Large MCP results are secret-scrubbed and cached outside the vault and project repositories; old files are purged on writes | `artifact.rs`, `artifacts.py` |
-| 🗳️ **Quorum** | New lessons start as *scouts*. Only bullets backed by 2+ sessions with score ≥ 1.5 become *canonical* and reach agents | `quorum.rs`, `quorum.py` |
-| ⚔️ **Conflicts** | Contradicting lessons are detected; a challenger must beat the incumbent by +1.0. Losers are hidden, never deleted | `quorum.rs`, `_meta/_conflicts.md` |
-| 🛡️ **Governance** | `hive quarantine` pulls a session's or agent's output from every read path at once, reversibly. `hive audit` shows the full provenance chain | `governance.rs` |
-| 🧠 **ACE playbooks** | Deterministic delta merges of lessons with helpful and harmful counters, time decay, and atomic locking | `ace.rs`, `skills/hive-ace` |
+| **Retrieval** | BM25 over SQLite FTS5 (titles weighted x5, ADRs and memory boosted, weak tail cut), Personalized PageRank over [graphify](https://docs.graphify.com) code graphs, packed to a token budget | `src/index.rs`, `src/graph.rs`, `src/packer.rs` |
+| **Stigmergy** | Agents leave `DEAD_END`, `RECENT_FIX` and `HOT_FILE` traces that decay by half-life. Only a *different* real session can reinforce one | `src/trace.rs` |
+| **Codices** | Session checkpoints become immutable notes sealed with `content_sha256`. Editing one is a lint `ERROR` | `src/codex.rs` |
+| **Handoffs** | Role-aware, token-bounded transfer of outcomes, completed steps, files, dead ends and open threads | `hive handoff`, `src/codex.rs` |
+| **Concise output** | Search, graph and lint return short results by default; full detail on request | `src/mcp/tools.rs` |
+| **Artifact offload** | Large MCP results are secret-scrubbed and cached outside the vault and project repositories; files older than 7 days are purged on write | `src/artifact.rs` |
+| **Quorum** | New lessons start as *scouts*. Only lessons backed by 2+ sessions with score 1.5 or higher become *canonical* and reach agents | `src/quorum.rs` |
+| **Conflicts** | Contradicting lessons are detected; a challenger must beat the incumbent by +1.0. Losers are hidden, never deleted | `src/quorum.rs`, `_meta/_conflicts.md` |
+| **Governance** | `hive quarantine` pulls a session's or agent's output from every read path at once, reversibly. `hive audit` shows the full provenance chain | `src/governance.rs` |
+| **ACE playbooks** | Deterministic delta merges of lessons with helpful and harmful counters, time decay and atomic locking | `src/ace.rs`, `skills/hive-ace` |
+| **Ratchet rules** | Canonical lessons that ban a token can be drafted into lint rules; a human accepts each one | `src/ratchet.rs` |
 
 <details>
-<summary><b>📉 Why traces fade instead of piling up</b> (click to expand)</summary>
+<summary><b>Why traces decay instead of piling up</b></summary>
 <br>
 
 <img src="assets/readme/decay.svg" alt="Trace strength curves: HOT_FILE half-life 12 h, DEAD_END 24 h, RECENT_FIX 48 h; hidden below 0.15" width="100%">
 
 A warning that was true yesterday may be wrong next week. Traces live in the disposable index, never in
-the vault. They weaken as `w₀ · 2^(−age / half-life)`, drop out of every read path below `0.15`, and are
-purged after 7 days. A trace that two independent sessions confirm drafts a playbook proposal into
-`inbox/`, where it starts its own climb to canonical.
+the vault. They weaken as `w0 * 2^(-age / half-life)` (half-lives: `HOT_FILE` 12 h, `DEAD_END` 24 h,
+`RECENT_FIX` 48 h), drop out of every read path below `0.15`, and are purged after 7 days. A trace that two
+independent sessions confirm drafts a playbook proposal into `inbox/`, where it starts its own climb to
+canonical.
 
 </details>
 
 <details>
-<summary><b>🗳️ The quorum state machine</b></summary>
+<summary><b>The quorum state machine</b></summary>
 <br>
 
 ```mermaid
+%%{init: {'theme': 'dark', 'themeVariables': {'primaryColor': '#0C0C12', 'primaryBorderColor': '#8B5CF6', 'primaryTextColor': '#EDEDF2', 'lineColor': '#6B6B7B'}}}%%
 stateDiagram-v2
     direction LR
     [*] --> scout: ace apply ADD
-    scout --> quorum: evidence from ≥ 2 sessions
-    quorum --> canonical: score ≥ 1.5 (or incumbent + 1.0 in a conflict)
-    scout --> canonical: ≥ 2 sessions and score ≥ 1.5
+    scout --> quorum: evidence from 2+ sessions
+    quorum --> canonical: score >= 1.5 (or incumbent + 1.0 in a conflict)
+    scout --> canonical: 2+ sessions and score >= 1.5
     canonical --> quorum: beaten by a challenger
     canonical --> retired: pruned
     quorum --> retired: pruned
     note right of canonical: the only state hive_context injects
 ```
 
-Evidence weights: `test_pass` 1.0 · `confirm` 1.0 · `self_tag` 0.35. Each session counts **once**, at its
-strongest evidence. Session and evidence fields in a CLI delta are stripped (trust boundary), so no agent
-can vote for itself twice.
+Evidence weights: `verify` 1.5, `test_pass` 1.0, `confirm` 1.0, `self_tag` 0.35. Each session counts
+**once**, at its strongest evidence. Session and evidence fields in a CLI delta are stripped at the trust
+boundary, so no agent can vote for itself twice.
 
 </details>
 
 <details>
-<summary><b>🏗️ Full architecture</b></summary>
+<summary><b>Full architecture</b></summary>
 <br>
 
 ```mermaid
+%%{init: {'theme': 'dark', 'themeVariables': {'primaryColor': '#0C0C12', 'primaryBorderColor': '#8B5CF6', 'primaryTextColor': '#EDEDF2', 'lineColor': '#6B6B7B', 'clusterBkg': '#050507', 'clusterBorder': '#1C1C26'}}}%%
 flowchart LR
-    subgraph Agents["🤖 Agents"]
+    subgraph Agents["Agents"]
         CC["Claude Code"]
         CX["Codex"]
         AG["Antigravity"]
     end
 
-    subgraph Hive["🐝 hive (Rust engine)"]
+    subgraph Hive["hive (Rust engine)"]
         direction TB
         MCP["read-only stdio MCP<br/>context · search · graph<br/>status · lint · skill"]
         LOOP["learning loop<br/>traces · codices · quorum<br/>governance"]
         IDX[("hive.sqlite<br/>FTS5 + traces<br/>disposable, self-healing")]
     end
 
-    subgraph Truth["📚 Single source of truth"]
+    subgraph Truth["Single source of truth"]
         V[("Obsidian vault<br/>Markdown + playbooks")]
         GJ[("graphify-out/graph.json")]
         LD[("ledger.jsonl")]
     end
-
 
     Agents -- "MCP stdio" --> MCP
     Agents -- "notes, codices" --> V
@@ -134,29 +140,26 @@ flowchart LR
 
 </details>
 
-## 🎮 Try it in your browser
+### Playground
 
-The **[Hive Playground](https://4lph7.github.io/Hive_Mind/playground/)** runs the real decay and quorum rules
-live: drag a trace through time, stack evidence from different sessions, and watch a lesson climb from
-scout to canonical or lose a conflict.
+[`docs/playground/index.html`](docs/playground/index.html) runs the real decay and quorum rules in one
+static, offline page: drag a trace through time, stack evidence from different sessions, and watch a
+lesson climb from scout to canonical or lose a conflict. Open it locally in any browser.
 
-> [!NOTE]
-> The playground is one static file, [`docs/playground/index.html`](docs/playground/index.html). It works
-> offline, so you can open it locally. The link above serves it through GitHub Pages
-> (Settings → Pages → branch `main`, folder `/docs`).
-
-## 🚀 Quick start
+## Quick start
 
 <details open>
-<summary><img src="assets/readme/logos/rust.svg" height="16" alt=""> <b>Native binary</b> (recommended, under 1 ms startup)</summary>
+<summary><img src="assets/readme/logos/rust.svg" height="16" alt=""> <b>Build from source</b> (recommended)</summary>
 
 ```bash
 git clone https://github.com/4LPH7/Hive_Mind.git
 cd Hive_Mind
 cargo build --release          # target/release/hive(.exe), SQLite bundled
-cargo test                     # unit + integration tests, no network
+cargo test                     # unit and integration tests, no network
 cargo run --release -- status  # index the vault, report graph freshness
 ```
+
+A prebuilt Windows x64 binary is attached to each [release](https://github.com/4LPH7/Hive_Mind/releases).
 
 </details>
 
@@ -164,12 +167,11 @@ cargo run --release -- status  # index the vault, report graph freshness
 <summary><img src="assets/readme/logos/python.svg" height="16" alt=""> <b>Python launchers</b> (stdlib only; they run the binary, they are not an engine)</summary>
 
 ```bash
-cargo test                      # unit and integration tests, no network or model
-cargo run --release -- status   # index the vault and report graph freshness
-python hive.py status           # launcher: runs the release binary (build it first)
+python hive.py status           # runs the release binary (build it first)
 ```
 
-Set `HIVE_BIN` to point the launchers at a binary elsewhere. Python is no longer an engine: `hive.py`, `ace.py` and `lint.py` only exec the native binary.
+`hive.py`, `ace.py` and `lint.py` only exec the native binary. Set `HIVE_BIN` to point them at a binary
+elsewhere.
 
 </details>
 
@@ -215,24 +217,26 @@ See [`examples/antigravity-mcp_config.json`](examples/antigravity-mcp_config.jso
 </details>
 
 <details>
-<summary>⚙️ <b>Configuration</b> (CLI flag → env → config.toml → defaults)</summary>
+<summary><b>Configuration</b> (CLI flag, then environment, then config file, then defaults)</summary>
 
 1. **CLI flags:** `--vault`, `--projects`, `--db`, `--config`
-2. **Environment:** `HIVE_VAULT`, `HIVE_PROJECTS`, `HIVE_DB`, `HIVE_ARTIFACTS`
-3. **`~/.config/hive/config.toml`**
+2. **Environment:** `HIVE_VAULT`, `HIVE_PROJECTS`, `HIVE_DB`, `HIVE_LEDGER`, `HIVE_ARTIFACTS`, `HIVE_BIN`
+3. **`config.toml`** in `%APPDATA%\hive\` on Windows, otherwise `$XDG_CONFIG_HOME/hive/` or `~/.config/hive/`
 
    ```toml
    vault = "/path/to/Obsidian/Vault"
    projects = "/path/to/Projects"
    ```
 
-4. **Defaults:** `~/Documents/Vault`, with the index in `%LOCALAPPDATA%\hive\` or `~/.cache/hive/`
+4. **Defaults:** vault `~/Documents/Vault`, projects `~/Projects`; index and ledger in `%LOCALAPPDATA%\hive\`
+   on Windows or `~/.cache/hive/` elsewhere
 
 </details>
 
-## 🧰 MCP tools
+## MCP tools
 
-Vault content is read-only through MCP. `hive_skill` may install a requested skill to the local skills directory, and large results may use the disposable artifact cache.
+Vault content is read-only through MCP. `hive_skill` may install a requested skill into the local skills
+directory, and large results may use the disposable artifact cache.
 
 | Tool | Returns |
 |---|---|
@@ -243,32 +247,37 @@ Vault content is read-only through MCP. `hive_skill` may install a requested ski
 | `hive_status()` | Notes per project, graph size and freshness |
 | `hive_lint(detail?)` | Vault health: frontmatter, links, caps, stale memory, tampered codices |
 
-`hive_search`, `hive_graph` and `hive_lint` accept `detail="detailed"` for full output. Results above about 2,000 estimated tokens are scrubbed and offloaded to a cache outside the vault and project repositories, except `hive_context` and errors. Set `HIVE_ARTIFACTS` to choose its directory. Cache files older than 7 days are purged when a new artifact is written.
+`hive_search`, `hive_graph` and `hive_lint` accept `detail="detailed"` for full output. Results above
+about 2,000 estimated tokens are scrubbed and offloaded to a cache outside the vault and project
+repositories, except `hive_context` and errors. Set `HIVE_ARTIFACTS` to choose its directory.
 
-## ⌨️ Command line
+## Command line
 
 <details>
 <summary><b>Every subcommand</b></summary>
 
 | Command | Purpose |
 |---|---|
-| `hive serve` | MCP stdio server (what agents launch) |
+| `hive serve` | MCP stdio server (what agents launch; the default) |
 | `hive context \| search \| graph \| status \| lint` | The MCP tools, for humans and hooks |
-| `hive trace add <project> <KIND> <target> <summary>` · `trace list` | Leave or list stigmergic traces |
+| `hive trace add <project> <KIND> <target> <summary>` / `trace list` | Leave or list stigmergic traces |
 | `hive codex write <project> <record.json>` | Seal a session checkpoint into an immutable codex |
 | `hive handoff write <project> <record.json>` | Write a bounded handoff; read it with `hive context <project> --handoff <id>` |
-| `hive ace apply <scope> <delta.json>` | Merge playbook lessons deterministically (scouts by default) |
-| `hive quarantine --session <id> \| --agent <a> [--since]` · `--release <rule>` | Reversibly pull a bad actor's output from every read path |
+| `hive ace apply <scope> <delta.json>` / `ace show` | Merge playbook lessons deterministically (scouts by default); show what `hive_context` injects |
+| `hive ace hook-start` / `ace hook-stop` | SessionStart and Stop hooks (hook JSON on stdin) |
+| `hive quarantine --session <id> \| --agent <a> [--since] [--reason]` / `--list` / `--release <rule>` | Reversibly pull a bad actor's output from every read path |
 | `hive audit <bullet-id \| trace:<n> \| codex-stem>` | Provenance chain: who wrote it, which sessions backed it, integrity |
-| `hive ledger [score \| --coverage]` | Session telemetry and objective outcome scoring |
-| `hive mine [--dry-run]` | Cluster zero-hit queries into gap proposals |
-| `hive skill [match \| find \| install]` | Skill routing with a Trojan Source and injection audit gate |
-| `hive eval` · `hive bench` | Recall@5 / MRR on the golden set, and latency benchmarks |
+| `hive ledger [score] [--tail <n>] [--coverage]` | Session telemetry and objective outcome scoring |
+| `hive mine [--dry-run] [--min-count <n>]` | Cluster zero-hit queries into gap proposals |
+| `hive skill <task> [--scope <scope>] [--auto-install <bool>]` | Skill routing behind a Trojan Source and injection audit gate (`--auto-install` defaults to `true`) |
+| `hive eval [golden-file]` / `hive bench` | Evaluate retrieval on a supplied question set; benchmark indexing, search and graph operations |
+| `hive ratchet [scope]` / `ratchet accept <id>` / `ratchet list` / `ratchet release [scope]` | Draft, ship, list and retire lint rules from canonical lessons |
+| `hive verify <scope> <bullet-id> <artifact-file>` | Record a cross-agent verification of a lesson, backed by an artifact |
 | `hive pre-commit` | Lint and tests as one cross-platform gate |
 
 </details>
 
-## 🔒 Safety model
+## Safety model
 
 | Threat | Defence |
 |---|---|
@@ -276,41 +285,35 @@ Vault content is read-only through MCP. `hive_skill` may install a requested ski
 | One agent forges consensus | Quorum counts distinct, non-anonymous sessions; evidence fields in CLI deltas are stripped |
 | A bad session spreads | `hive quarantine` hides its traces, scouts, codices and proposals everywhere, reversibly |
 | Someone rewrites history | Codices carry `content_sha256`; any edit is a lint `ERROR` and shows in `hive audit` |
-| Secrets leak to a model | Pre-egress scrubbing; private projects are hard-locked to local inference |
+| Hive routes private data to a model | The core makes no model API requests; skill discovery is an explicit network action and large cached MCP results are scrubbed |
 | A malicious skill | Unicode bidi, zero-width and injection audit gate, plus a SHA-256 tree lockfile |
-| Network exposure | stdio only, zero open ports, read-only MCP |
+| Path traversal or query injection | Project slugs and repo names are validated and confined to configured roots; search terms are quoted before they reach FTS5 |
+| Network exposure | MCP uses stdio with no listening port; vault content is read-only |
 
-## 📊 Performance
+## Performance
 
-| Operation | Result |
-|---|---|
-| Cold binary start | < 1 ms |
-| Hash-verified vault refresh | ~10 ms (unchanged notes skipped) |
-| BM25 / FTS5 search | ~4 ms |
-| Graph PPR, 1,698 nodes | 7.8 ms |
-| Graph PPR, 3,427 nodes | 32.6 ms |
-| Graph load, 3,427 nodes | ~38 ms (was ~205 ms; regex hoisted in v2.8) |
-| Golden search eval | **Recall@5 30/30** |
-| Live-traces slice for `hive_context` | < 10 ms |
+The v2.8.0 release notes report graph loads of about 38 ms for 3,427 nodes and 26 ms for 2,247 nodes,
+measured with `hive bench`. These are reference measurements, not guarantees. `hive bench`
+force-refreshes the configured local index before timing.
 
-## 🗺️ Roadmap
+## Roadmap
 
-- [x] Native Rust core (Python files are launchers only), read-only MCP
+- [x] Native Rust core (Python files are launchers only), stdio MCP with read-only vault access
 - [x] ACE playbooks, outcome scoring, gap mining
 - [x] **v2.6:** stigmergic traces and immutable codices
 - [x] **v2.7:** quorum promotion, conflict cross-inhibition, quarantine, audit, self-healing index
 - [x] **v2.7.1:** role-aware handoffs, concise MCP responses and large-result artifact offload
-- [x] **v2.8:** ratchet rules from canonical lessons, Rust-only engine, module cycles removed, OmniRoute curator removed, self-healing index deletes corrupt cache
+- [x] **v2.8:** ratchet rules from canonical lessons, Rust-only engine, module cycles removed, OmniRoute curator removed, corrupt index deleted and rebuilt
 - [ ] Learned retrieval weights from scored sessions
 
-## 📚 Documentation
+## Documentation
 
-| | |
+| Guide | Covers |
 |---|---|
 | [Architecture](docs/architecture.md) | Components, data flow, ranking maths |
 | [Setup](docs/setup.md) | From an empty folder to three agents sharing one memory |
 | [Vault conventions](docs/vault-conventions.md) | The folder and frontmatter contract agents follow |
-| [ACE playbooks](docs/ace.md) | How the hive learns lessons from sessions |
+| [ACE playbooks](docs/ace.md) | How Hive learns lessons from sessions |
 | [Lint](docs/lint.md) | Every check, its severity and its fix |
 | [Design decisions](docs/decisions.md) | What was built, what was rejected, and why |
 | [Changelog](CHANGELOG.md) | Release history |
@@ -318,7 +321,8 @@ Vault content is read-only through MCP. `hive_skill` may install a requested ski
 <div align="center">
 <br>
 
-<sub>Shared memory for AI-assisted development. BSL 1.1, converts to Apache-2.0 on 2030-11-27.<br>
-Logos from <a href="https://simpleicons.org">Simple Icons</a> (CC0) and <a href="https://github.com/lobehub/lobe-icons">Lobe Icons</a> (MIT, <a href="assets/readme/logos/THIRD_PARTY_NOTICES.md">notice</a>); trademarks belong to their owners.</sub>
+<sub>Hive Mind is an independent open-source project, not affiliated with, sponsored by, or endorsed by Anthropic, OpenAI, Google, Obsidian (Dynalist Inc.), LF Projects (Model Context Protocol), the Rust Foundation, or SQLite. Product names and logos are trademarks of their respective owners and identify compatibility only.</sub>
+
+<sub>Shared memory for AI-assisted development. Business Source License 1.1; each version converts to GPL-2.0-or-later four years after its first public release. See <a href="LICENSE">LICENSE</a>.</sub>
 
 </div>
