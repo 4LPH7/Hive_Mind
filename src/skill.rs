@@ -568,10 +568,19 @@ pub fn find_npx() -> Option<PathBuf> {
     None
 }
 
+/// The `skills find` query with leading `-` and whitespace trimmed, so it can never read as an option;
+/// None when nothing is left. (`--` is not passed: its handling by `skills` is unverified.)
+fn find_query(query: &str) -> Option<&str> {
+    let q = query
+        .trim_start_matches(|c: char| c == '-' || c.is_whitespace())
+        .trim_end();
+    (!q.is_empty()).then_some(q)
+}
+
 pub fn find_remote_skills(query: &str) -> Vec<RemoteSkillCandidate> {
-    if query.trim().is_empty() {
+    let Some(query) = find_query(query) else {
         return Vec::new();
-    }
+    };
 
     let npx_bin = match find_npx() {
         Some(b) => b,
@@ -584,8 +593,8 @@ pub fn find_remote_skills(query: &str) -> Vec<RemoteSkillCandidate> {
     };
 
     let mut child = match std::process::Command::new(npx_bin)
-        // `--` ends option parsing: a query starting with `-` stays a positional argument.
-        .args(["--yes", "skills", "find", "--json", "--", query])
+        // find_query guarantees the query does not start with `-`.
+        .args(["--yes", "skills", "find", "--json", query])
         .stdout(std::process::Stdio::piped())
         .stderr(std::process::Stdio::piped())
         .spawn()
@@ -728,7 +737,7 @@ pub fn install_skill(
             "add",
             "--dest",
             &staging_dir.display().to_string(),
-            "--",
+            // is_valid_package_name: never starts with `-`; the staging dir is an absolute path.
             package_name,
         ])
         .stdout(std::process::Stdio::piped())
@@ -1048,6 +1057,23 @@ mod tests {
         ] {
             assert_eq!(is_valid_package_name(name), ok, "{name:?}");
         }
+    }
+
+    #[test]
+    fn test_find_query_never_starts_with_dash() {
+        for (q, want) in [
+            (" - -x", Some("x")),
+            ("--registry=http://evil", Some("registry=http://evil")),
+            ("a-b", Some("a-b")),
+            ("  postgres tuning  ", Some("postgres tuning")),
+            ("---", None),
+            ("  ", None),
+            ("", None),
+            ("- \t-", None),
+        ] {
+            assert_eq!(find_query(q), want, "{q:?}");
+        }
+        assert!(find_remote_skills("---").is_empty());
     }
 
     #[test]
