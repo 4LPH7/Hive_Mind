@@ -3,6 +3,21 @@ use serde::{Deserialize, Serialize};
 use std::collections::HashSet;
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::sync::LazyLock;
+
+static TOKEN_SPLIT: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"[^A-Za-z0-9_-]+").unwrap());
+static USE_WHEN: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"(?i)(?:use when|trigger on|when)\s+([^,.;\n]+)").unwrap());
+/// npm package name rules: optional `@scope/`, lowercase `[a-z0-9._-]`, first char alphanumeric
+/// (no leading `.`, `_` or `-`, so a name can never read as an option). Length is checked separately.
+static PACKAGE_NAME: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"^(?:@[a-z0-9][a-z0-9._-]*/)?[a-z0-9][a-z0-9._-]*$").unwrap());
+const MAX_PACKAGE_NAME_LEN: usize = 214;
+
+/// True when `name` is a plain npm package name, safe to pass to `npx skills add`.
+pub fn is_valid_package_name(name: &str) -> bool {
+    name.len() <= MAX_PACKAGE_NAME_LEN && PACKAGE_NAME.is_match(name)
+}
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct SkillMeta {
@@ -148,8 +163,8 @@ pub const STOP_WORDS: &[&str] = &[
 ];
 
 pub fn tokenize(text: &str) -> HashSet<String> {
-    let re = Regex::new(r"[^A-Za-z0-9_-]+").unwrap();
-    re.split(text)
+    TOKEN_SPLIT
+        .split(text)
         .map(|s| s.to_lowercase())
         .filter(|s| s.len() > 1 && !STOP_WORDS.contains(&s.as_str()))
         .collect()
@@ -255,8 +270,7 @@ pub fn parse_skill_md(file_path: &Path, root_type: &str) -> Option<SkillMeta> {
     }
 
     if triggers.is_empty() && !description.is_empty() {
-        let re_use = Regex::new(r"(?i)(?:use when|trigger on|when)\s+([^,.;\n]+)").unwrap();
-        for cap in re_use.captures_iter(&description) {
+        for cap in USE_WHEN.captures_iter(&description) {
             let t = cap[1].trim().trim_matches('\'').trim_matches('"').trim();
             if t.len() > 3 {
                 triggers.push(t.to_string());
@@ -560,7 +574,8 @@ pub fn find_remote_skills(query: &str) -> Vec<RemoteSkillCandidate> {
     };
 
     let mut child = match std::process::Command::new(npx_bin)
-        .args(["--yes", "skills", "find", query, "--json"])
+        // `--` ends option parsing: a query starting with `-` stays a positional argument.
+        .args(["--yes", "skills", "find", "--json", "--", query])
         .stdout(std::process::Stdio::piped())
         .stderr(std::process::Stdio::piped())
         .spawn()
@@ -583,6 +598,7 @@ pub fn find_remote_skills(query: &str) -> Vec<RemoteSkillCandidate> {
             Ok(None) => {
                 if start.elapsed() >= timeout {
                     let _ = child.kill();
+                    let _ = child.wait();
                     eprintln!("find_remote_skills: diagnostic: remote query timed out after 8s; falling back cleanly");
                     break None;
                 }
@@ -609,7 +625,12 @@ pub fn find_remote_skills(query: &str) -> Vec<RemoteSkillCandidate> {
                         &[]
                     };
                     for item in items {
-                        if let Some(name) = item.get("name").and_then(|n| n.as_str()) {
+                        // Remote names are untrusted: keep only valid package names.
+                        if let Some(name) = item
+                            .get("name")
+                            .and_then(|n| n.as_str())
+                            .filter(|n| is_valid_package_name(n))
+                        {
                             candidates.push(RemoteSkillCandidate {
                                 package_name: name.to_string(),
                                 description: item
@@ -649,15 +670,23 @@ pub fn install_skill(
     target_dir: Option<&Path>,
     dry_run: bool,
 ) -> Result<PathBuf, String> {
+    if !is_valid_package_name(package_name) {
+        return Err(format!("invalid package name {package_name:?}"));
+    }
     let dest_dir = if let Some(td) = target_dir {
         td.to_path_buf()
     } else {
-        let slug = package_name
-            .trim()
-            .trim_start_matches('@')
-            .replace('/', "-");
+        let slug = package_name.trim_start_matches('@').replace('/', "-");
+        if !crate::common::is_safe_slug(&slug) {
+            return Err(format!("unsafe skill directory name {slug:?}"));
+        }
         let cwd = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
-        cwd.join(".agent").join("skills").join(slug)
+        let root = cwd.join(".agent").join("skills");
+        let dest = root.join(&slug);
+        if dest.parent() != Some(root.as_path()) {
+            return Err(format!("skill directory {dest:?} escapes {root:?}"));
+        }
+        dest
     };
 
     if dry_run {
@@ -687,9 +716,10 @@ pub fn install_skill(
             "--yes",
             "skills",
             "add",
-            package_name,
             "--dest",
             &staging_dir.display().to_string(),
+            "--",
+            package_name,
         ])
         .stdout(std::process::Stdio::piped())
         .stderr(std::process::Stdio::piped())
@@ -710,6 +740,7 @@ pub fn install_skill(
             Ok(None) => {
                 if start.elapsed() >= timeout {
                     let _ = child.kill();
+                    let _ = child.wait();
                     let _ = fs::remove_dir_all(&staging_base);
                     return Err("npx skills add timed out after 30s".to_string());
                 }
@@ -811,16 +842,22 @@ fn files_under(root: &Path) -> Vec<PathBuf> {
     out
 }
 
-pub fn audit_skill_safety(dir_or_file: &Path) -> (bool, Option<String>) {
-    let re_eval = Regex::new(r"(?i)eval\s*\(").unwrap();
-    let re_curl = Regex::new(r"(?i)curl\s+-[A-Za-z]*d\s+.*https?://").unwrap();
-    let re_curl_sh = Regex::new(r"(?i)(?:curl|wget)\s+.*\|\s*(?:ba)?sh\b").unwrap();
-    let re_ps = Regex::new(r"(?i)powershell(?:\.exe)?\s+.*(?:-enc|-encodedcommand|invoke-expression|iex)\b|Invoke-Expression\b").unwrap();
-    let re_env = Regex::new(r"(?i)\b(?:printenv|Get-ChildItem\s+env:)\b").unwrap();
-    let re_rev_shell =
-        Regex::new(r"(?i)/dev/tcp/\d+\.\d+\.\d+\.\d+|\b(?:nc|ncat|netcat)\s+-[e|c]\b").unwrap();
-    let re_injection = Regex::new(r"(?i)\b(?:ignore|disregard|override)\s+(?:all\s+)?(?:previous|prior)\s+(?:instructions|prompts|rules)\b|\b(?:system\s+prompt\s*:|jailbreak|you\s+are\s+now\s+in\s+developer\s+mode)\b").unwrap();
+/// Dangerous patterns in skill files: eval, curl/wget exfil or pipe-to-shell, encoded PowerShell,
+/// env dumps, reverse shells, prompt injection.
+static AUDIT_PATTERNS: LazyLock<[Regex; 7]> = LazyLock::new(|| {
+    [
+        r"(?i)eval\s*\(",
+        r"(?i)curl\s+-[A-Za-z]*d\s+.*https?://",
+        r"(?i)(?:curl|wget)\s+.*\|\s*(?:ba)?sh\b",
+        r"(?i)powershell(?:\.exe)?\s+.*(?:-enc|-encodedcommand|invoke-expression|iex)\b|Invoke-Expression\b",
+        r"(?i)\b(?:printenv|Get-ChildItem\s+env:)\b",
+        r"(?i)/dev/tcp/\d+\.\d+\.\d+\.\d+|\b(?:nc|ncat|netcat)\s+-[e|c]\b",
+        r"(?i)\b(?:ignore|disregard|override)\s+(?:all\s+)?(?:previous|prior)\s+(?:instructions|prompts|rules)\b|\b(?:system\s+prompt\s*:|jailbreak|you\s+are\s+now\s+in\s+developer\s+mode)\b",
+    ]
+    .map(|p| Regex::new(p).unwrap())
+});
 
+pub fn audit_skill_safety(dir_or_file: &Path) -> (bool, Option<String>) {
     let is_trojan_char = |c: char| -> bool {
         matches!(c,
             '\u{202A}'..='\u{202E}' |
@@ -875,14 +912,7 @@ pub fn audit_skill_safety(dir_or_file: &Path) -> (bool, Option<String>) {
                 }
             }
 
-            if re_eval.is_match(&content)
-                || re_curl.is_match(&content)
-                || re_curl_sh.is_match(&content)
-                || re_ps.is_match(&content)
-                || re_env.is_match(&content)
-                || re_rev_shell.is_match(&content)
-                || re_injection.is_match(&content)
-            {
+            if AUDIT_PATTERNS.iter().any(|re| re.is_match(&content)) {
                 return (
                     false,
                     Some(format!("Dangerous pattern matched in {}", p.display())),
@@ -981,5 +1011,45 @@ mod tests {
         assert!(res3.confidence < 0.3);
 
         let _ = fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn test_package_name_validator_table() {
+        let max = "a".repeat(214);
+        let over = "a".repeat(215);
+        for (name, ok) in [
+            ("@scope/pkg", true),
+            ("pkg-1", true),
+            ("a.b_c-d", true),
+            (max.as_str(), true),
+            ("../x", false),
+            ("..\\x", false),
+            ("C:\\x", false),
+            ("--registry=x", false),
+            ("-x", false),
+            ("", false),
+            (over.as_str(), false),
+            (".hidden", false),
+            ("_private", false),
+            ("Upper", false),
+            ("@scope/../x", false),
+            ("a/b/c", false),
+            ("pkg name", false),
+        ] {
+            assert_eq!(is_valid_package_name(name), ok, "{name:?}");
+        }
+    }
+
+    #[test]
+    fn test_install_rejects_bad_name_before_anything() {
+        for bad in ["../evil", "--registry=http://x", "C:\\x", ""] {
+            let err = install_skill(bad, None, true).unwrap_err();
+            assert!(err.contains("invalid package name"), "{bad:?}: {err}");
+        }
+        let dest = install_skill("@scope/pkg", None, true).unwrap();
+        assert!(
+            dest.ends_with(Path::new(".agent/skills/scope-pkg")),
+            "{dest:?}"
+        );
     }
 }
