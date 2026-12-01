@@ -13,6 +13,16 @@ static USE_WHEN: LazyLock<Regex> =
 static PACKAGE_NAME: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"^(?:@[a-z0-9][a-z0-9._-]*/)?[a-z0-9][a-z0-9._-]*$").unwrap());
 const MAX_PACKAGE_NAME_LEN: usize = 214;
+/// ANSI/VT escape sequences: OSC (ESC ] ... BEL or ST), CSI (ESC [ or C1 0x9b), and other ESC forms
+/// (ESC, optional intermediates 0x20-0x2f, final 0x30-0x7e). Alternation is leftmost-first.
+static ANSI_ESCAPE: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(
+        r"\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)?|(?:\x1b\[|\x{9b})[0-?]*[ -/]*[@-~]|\x1b[ -/]*[0-~]",
+    )
+    .unwrap()
+});
+/// Max chars kept of each remote candidate text field (description, author, url).
+const MAX_REMOTE_TEXT_CHARS: usize = 200;
 
 /// True when `name` is a plain npm package name, safe to pass to `npx skills add`.
 pub fn is_valid_package_name(name: &str) -> bool {
@@ -611,58 +621,58 @@ pub fn find_remote_skills(query: &str) -> Vec<RemoteSkillCandidate> {
         }
     };
 
-    if let Some(s) = status {
-        if s.success() {
-            if let Ok(output) = child.wait_with_output() {
-                let stdout = String::from_utf8_lossy(&output.stdout);
-                if let Ok(val) = serde_json::from_str::<serde_json::Value>(&stdout) {
-                    let mut candidates = Vec::new();
-                    let items = if let Some(arr) = val.as_array() {
-                        arr.as_slice()
-                    } else if let Some(arr) = val.get("skills").and_then(|s| s.as_array()) {
-                        arr.as_slice()
-                    } else {
-                        &[]
-                    };
-                    for item in items {
-                        // Remote names are untrusted: keep only valid package names.
-                        if let Some(name) = item
-                            .get("name")
-                            .and_then(|n| n.as_str())
-                            .filter(|n| is_valid_package_name(n))
-                        {
-                            candidates.push(RemoteSkillCandidate {
-                                package_name: name.to_string(),
-                                description: item
-                                    .get("description")
-                                    .and_then(|d| d.as_str())
-                                    .unwrap_or("")
-                                    .to_string(),
-                                author: item
-                                    .get("author")
-                                    .and_then(|a| a.as_str())
-                                    .unwrap_or("")
-                                    .to_string(),
-                                stars: item.get("stars").and_then(|s| s.as_u64()).unwrap_or(0),
-                                downloads: item
-                                    .get("downloads")
-                                    .and_then(|d| d.as_u64())
-                                    .unwrap_or(0),
-                                source_url: item
-                                    .get("url")
-                                    .and_then(|u| u.as_str())
-                                    .unwrap_or("")
-                                    .to_string(),
-                            });
-                        }
-                    }
-                    return candidates;
-                }
-            }
-        }
+    match status {
+        Some(s) if s.success() => child
+            .wait_with_output()
+            .map(|o| parse_candidates(&String::from_utf8_lossy(&o.stdout)))
+            .unwrap_or_default(),
+        _ => Vec::new(),
     }
+}
 
-    Vec::new()
+/// Remote text is untrusted terminal output: drop ANSI escapes and control chars, cap at `max_chars`.
+fn clean_remote_text(s: &str, max_chars: usize) -> String {
+    ANSI_ESCAPE
+        .replace_all(s, "")
+        .chars()
+        .filter(|c| !c.is_control())
+        .take(max_chars)
+        .collect()
+}
+
+/// Candidates from `npx skills find --json` output. Invalid package names are dropped and every
+/// text field is cleaned with `clean_remote_text`.
+fn parse_candidates(stdout: &str) -> Vec<RemoteSkillCandidate> {
+    let Ok(val) = serde_json::from_str::<serde_json::Value>(stdout) else {
+        return Vec::new();
+    };
+    let items = val
+        .as_array()
+        .or_else(|| val.get("skills").and_then(|s| s.as_array()));
+    let text = |item: &serde_json::Value, key: &str| {
+        clean_remote_text(
+            item.get(key).and_then(|v| v.as_str()).unwrap_or(""),
+            MAX_REMOTE_TEXT_CHARS,
+        )
+    };
+    items
+        .into_iter()
+        .flatten()
+        .filter_map(|item| {
+            let name = item
+                .get("name")?
+                .as_str()
+                .filter(|n| is_valid_package_name(n))?;
+            Some(RemoteSkillCandidate {
+                package_name: name.to_string(),
+                description: text(item, "description"),
+                author: text(item, "author"),
+                stars: item.get("stars").and_then(|s| s.as_u64()).unwrap_or(0),
+                downloads: item.get("downloads").and_then(|d| d.as_u64()).unwrap_or(0),
+                source_url: text(item, "url"),
+            })
+        })
+        .collect()
 }
 
 pub fn install_skill(
@@ -1038,6 +1048,31 @@ mod tests {
         ] {
             assert_eq!(is_valid_package_name(name), ok, "{name:?}");
         }
+    }
+
+    #[test]
+    fn test_remote_candidates_are_sanitized() {
+        let long = "é".repeat(500);
+        let stdout = serde_json::json!({"skills": [
+            {"name": "good-pkg", "stars": 3,
+             "description": "\u{1b}[31mred\u{1b}[0m bell\u{7} line\r\nnext \u{9b}2Jgone",
+             "author": "\u{1b}]0;title\u{7}bob\u{1b}c",
+             "url": "\u{1b}]8;;http://evil\u{1b}\\link"},
+            {"name": "long-pkg", "description": long},
+            {"name": "--registry=x", "description": "dropped"},
+            {"description": "no name"}
+        ]})
+        .to_string();
+        let c = parse_candidates(&stdout);
+        assert_eq!(c.len(), 2, "{c:?}");
+        assert_eq!(c[0].package_name, "good-pkg");
+        assert_eq!(c[0].stars, 3);
+        assert_eq!(c[0].description, "red bell linenext gone");
+        assert_eq!(c[0].author, "bob");
+        assert_eq!(c[0].source_url, "link");
+        assert_eq!(c[1].description.chars().count(), MAX_REMOTE_TEXT_CHARS);
+        assert!(parse_candidates("not json").is_empty());
+        assert_eq!(parse_candidates(r#"[{"name": "a"}]"#).len(), 1);
     }
 
     #[test]
