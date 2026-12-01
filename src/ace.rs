@@ -792,11 +792,19 @@ pub fn load_injectable(vault: &Path, scope: &str) -> Result<HashMap<String, Vec<
 }
 
 fn select_tokens(text: &str) -> HashSet<String> {
-    crate::tokens::alnum_words(text, 3).into_iter().collect()
+    crate::tokens::alnum_words(text, 3)
+        .into_iter()
+        .filter(|w| !crate::tokens::is_stopword(w))
+        .collect()
 }
 
+/// Global bullets kept for any task, by highest positive net, ties by id.
+pub const PINNED_GLOBAL: usize = 2;
+
 /// (scope, section, bullet) rows of the top injectable lessons across scopes: net evidence (minus decay)
-/// first, task-term overlap as a multiplier. The one selection used by hooks, `ace show` and `hive_context`.
+/// first, task-term overlap as a multiplier, ties by id. With a task, bullets sharing no content word with it
+/// are dropped, except the PINNED_GLOBAL best global ones. The one selection used by hooks, `ace show` and
+/// `hive_context`.
 pub fn select(
     vault: &Path,
     scopes: &[String],
@@ -816,6 +824,8 @@ pub fn select(
                 let overlap = want.intersection(&select_tokens(&b.content)).count() as i64;
                 pool.push((
                     (net + 1) * (1 + overlap),
+                    overlap,
+                    net,
                     scope.clone(),
                     name.to_string(),
                     b.clone(),
@@ -823,10 +833,26 @@ pub fn select(
             }
         }
     }
-    pool.sort_by_key(|(score, ..)| std::cmp::Reverse(*score));
+    if !want.is_empty() {
+        let mut globals: Vec<(i64, &str)> = pool
+            .iter()
+            .filter(|(_, _, net, scope, ..)| scope == "global" && *net > 0)
+            .map(|(_, _, net, _, _, b)| (*net, b.id.as_str()))
+            .collect();
+        globals.sort_by(|a, b| b.0.cmp(&a.0).then(a.1.cmp(b.1)));
+        let pinned: HashSet<String> = globals
+            .into_iter()
+            .take(PINNED_GLOBAL)
+            .map(|(_, id)| id.to_string())
+            .collect();
+        pool.retain(|(_, overlap, _, scope, _, b)| {
+            *overlap > 0 || (scope == "global" && pinned.contains(&b.id))
+        });
+    }
+    pool.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| a.5.id.cmp(&b.5.id)));
     pool.into_iter()
         .take(limit)
-        .map(|(_, s, n, b)| (s, n, b))
+        .map(|(_, _, _, s, n, b)| (s, n, b))
         .collect()
 }
 
@@ -879,6 +905,36 @@ pub fn apply_recorded(
 mod tests {
     use crate::quorum::*;
     use std::collections::BTreeMap;
+
+    /// A task filters out bullets that share no content word with it ("the" does not count); the two
+    /// highest-net global bullets stay pinned.
+    #[test]
+    fn test_select_drops_unrelated_bullets_keeps_two_pins() {
+        let vault = std::env::temp_dir().join(format!("hive_ace_select_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&vault);
+        std::fs::create_dir_all(vault.join("_meta")).unwrap();
+        std::fs::write(
+            vault.join("_meta").join("playbook.md"),
+            "## strategies\n- [str-00003] seen=5 helpful=5 harmful=0 :: Hive ranking of the search results uses a coverage boost\n\
+             ## pitfalls\n- [pit-00004] seen=1 helpful=1 harmful=0 :: Caption timing drifts when the subtitle offset is wrong\n\
+             ## commands\n- [cmd-00001] seen=9 helpful=9 harmful=0 :: Write scripts to files before running them\n\
+             ## conventions\n- [con-00002] seen=8 helpful=8 harmful=0 :: Keep commits small and conventional\n\
+             - [con-00005] seen=8 helpful=8 harmful=0 :: Prefer early returns over nesting\n",
+        )
+        .unwrap();
+        let ids = |task: &str| {
+            super::select(&vault, &["global".to_string()], task, super::INJECT_LIMIT)
+                .into_iter()
+                .map(|(_, _, b)| b.id)
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(
+            ids("fix the caption timing"),
+            vec!["cmd-00001", "con-00002", "pit-00004"]
+        );
+        assert_eq!(ids("").len(), 5, "no task, no filter");
+        let _ = std::fs::remove_dir_all(&vault);
+    }
 
     #[test]
     fn test_evidence_weights_and_same_session_repeat() {
