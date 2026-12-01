@@ -26,7 +26,10 @@ const MAX_REMOTE_TEXT_CHARS: usize = 200;
 
 /// True when `name` is a plain npm package name, safe to pass to `npx skills add`.
 pub fn is_valid_package_name(name: &str) -> bool {
-    name.len() <= MAX_PACKAGE_NAME_LEN && PACKAGE_NAME.is_match(name)
+    let last = name.rsplit('/').next().unwrap_or(name);
+    name.len() <= MAX_PACKAGE_NAME_LEN
+        && PACKAGE_NAME.is_match(name)
+        && !crate::common::is_windows_reserved_name(last)
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -696,7 +699,7 @@ pub fn install_skill(
         td.to_path_buf()
     } else {
         let slug = package_name.trim_start_matches('@').replace('/', "-");
-        if !crate::common::is_safe_slug(&slug) {
+        if !crate::common::is_safe_slug(&slug) || crate::common::is_windows_reserved_name(&slug) {
             return Err(format!("unsafe skill directory name {slug:?}"));
         }
         let cwd = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
@@ -1054,6 +1057,14 @@ mod tests {
             ("@scope/../x", false),
             ("a/b/c", false),
             ("pkg name", false),
+            ("con", false),
+            ("nul.js", false),
+            ("com1", false),
+            ("lpt9.x", false),
+            ("@scope/aux", false),
+            ("@con/pkg", true),
+            ("console", true),
+            ("com10", true),
         ] {
             assert_eq!(is_valid_package_name(name), ok, "{name:?}");
         }

@@ -23,6 +23,22 @@ pub fn is_safe_slug(s: &str) -> bool {
     SAFE_SLUG.is_match(s) && s != "." && s != ".."
 }
 
+/// True for a Windows reserved device name (`con`, `prn`, `aux`, `nul`, `com1`-`com9`, `lpt1`-`lpt9`),
+/// in any case and with or without an extension (`NUL.txt`). Such a path segment opens a device.
+pub fn is_windows_reserved_name(segment: &str) -> bool {
+    let stem = segment
+        .split('.')
+        .next()
+        .unwrap_or("")
+        .trim_end()
+        .to_ascii_lowercase();
+    match stem.as_bytes() {
+        b"con" | b"prn" | b"aux" | b"nul" => true,
+        [b'c', b'o', b'm', d] | [b'l', b'p', b't', d] => (b'1'..=b'9').contains(d),
+        _ => false,
+    }
+}
+
 pub fn validate_slug(name: &str) -> Result<String, String> {
     let s = slugify(name);
     if !is_safe_slug(&s) {
@@ -444,6 +460,34 @@ mod tests {
         assert!(validate_slug(".").is_err());
         assert!(validate_slug("..").is_err());
         assert!(validate_slug("a/b").is_err());
+    }
+
+    #[test]
+    fn test_windows_reserved_names() {
+        for (name, reserved) in [
+            ("con", true),
+            ("CON", true),
+            ("Prn", true),
+            ("aux", true),
+            ("nul", true),
+            ("Nul.txt", true),
+            ("con.tar.gz", true),
+            ("com1", true),
+            ("COM9", true),
+            ("lpt1", true),
+            ("LPT9.log", true),
+            ("con ", true),
+            ("com0", false),
+            ("lpt10", false),
+            ("com", false),
+            ("console", false),
+            ("nul-pkg", false),
+            ("auxiliary", false),
+            ("my.con", false),
+            ("", false),
+        ] {
+            assert_eq!(is_windows_reserved_name(name), reserved, "{name:?}");
+        }
     }
 
     #[test]
