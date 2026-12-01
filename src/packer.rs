@@ -51,27 +51,50 @@ fn memory_rank(heading: &str) -> usize {
         .unwrap_or(MEMORY_PRIORITY.len())
 }
 
+/// `_memory.md` blocks that are never dropped, whatever the budget: what is broken and what to do next.
+pub const MEMORY_NEVER_DROP: &[&str] = &["open problems", "next steps"];
+
+fn never_drop(heading: &str) -> bool {
+    let h = heading.to_lowercase();
+    MEMORY_NEVER_DROP.iter().any(|p| h.starts_with(p))
+}
+
 /// The H2 blocks of `body`, MEMORY_PRIORITY ones first and the rest in source order, minus as many
-/// lowest-priority whole blocks as it takes for `render(kept)` to fit `allow` tokens. Dropped headings are
-/// listed in a last `[dropped: ...]` line of the kept text; `render` adds the parts that are never cut.
+/// lowest-priority whole blocks as it takes for `render(kept)` to fit `allow` tokens. MEMORY_NEVER_DROP
+/// blocks always stay, so the result can exceed `allow` when they alone do. Dropped headings are listed in
+/// a last `[dropped: ...]` line of the kept text; `render` adds the parts that are never cut.
 pub fn fit_blocks(body: &str, allow: usize, render: impl Fn(&str) -> String) -> String {
     let mut blocks = split_h2(body);
     blocks.sort_by_key(|(h, _)| memory_rank(h)); // stable: source order within a rank
-    let mut keep = blocks.len();
+    let mut kept = vec![true; blocks.len()];
+    // Drop candidates, lowest priority first.
+    let mut drop_order = (0..blocks.len())
+        .rev()
+        .filter(|&i| !never_drop(&blocks[i].0));
     loop {
-        let mut text: String = blocks[..keep].iter().map(|(_, t)| t.as_str()).collect();
-        let dropped: Vec<&str> = blocks[keep..]
+        let mut text: String = blocks
             .iter()
-            .map(|(h, _)| if h.is_empty() { "(intro)" } else { h.as_str() })
+            .zip(&kept)
+            .filter(|(_, k)| **k)
+            .map(|((_, t), _)| t.as_str())
+            .collect();
+        let dropped: Vec<&str> = blocks
+            .iter()
+            .zip(&kept)
+            .filter(|(_, k)| !**k)
+            .map(|((h, _), _)| if h.is_empty() { "(intro)" } else { h.as_str() })
             .collect();
         if !dropped.is_empty() {
             text.push_str(&format!("[dropped: {}]\n", dropped.join(", ")));
         }
         let out = render(&text);
-        if keep == 0 || est_tokens(&out) <= allow {
+        if est_tokens(&out) <= allow {
             return out;
         }
-        keep -= 1;
+        match drop_order.next() {
+            Some(i) => kept[i] = false,
+            None => return out,
+        }
     }
 }
 
@@ -247,6 +270,20 @@ mod tests {
         );
         let want = "## Current status\ns\n## Next steps\nx\n[dropped: (intro), Notes]\n";
         assert_eq!(fit_blocks(&body, est_tokens(want), |t| t.to_string()), want);
+    }
+
+    #[test]
+    fn test_fit_blocks_never_drops_open_problems_or_next_steps() {
+        let long = "word ".repeat(300);
+        let body = format!(
+            "## Current status\n{long}\n## Open problems\nbug\n## Next steps\nfix it\n## Notes\n{long}\n"
+        );
+        // A budget too small even for the pinned blocks still keeps them and drops everything else.
+        let out = fit_blocks(&body, 1, |t| t.to_string());
+        assert_eq!(
+            out,
+            "## Open problems\nbug\n## Next steps\nfix it\n[dropped: Current status, Notes]\n"
+        );
     }
 
     #[test]
