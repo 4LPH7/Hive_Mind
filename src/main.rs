@@ -1,7 +1,7 @@
 use ai_hive::ace::DeltaOps;
 use ai_hive::bench::run_bench;
 use ai_hive::common::{default_db_path, load_config};
-use ai_hive::eval::run_eval;
+use ai_hive::eval::{evaluate, format_report as format_eval, load_cases, load_report};
 use ai_hive::index::Index;
 use ai_hive::lint::{format_report, git_staged_files, lint};
 use ai_hive::mcp::{serve, tool_context, tool_graph};
@@ -74,11 +74,20 @@ enum Commands {
         #[arg(long)]
         staged: bool,
     },
-    /// Run golden retrieval evaluation suite
+    /// Run golden retrieval evaluation suite (vault from the global --vault)
     Eval {
         golden: Option<PathBuf>,
+        /// Golden file (same as the positional argument)
+        #[arg(long = "golden")]
+        golden_flag: Option<PathBuf>,
         #[arg(short, default_value = "5")]
         k: usize,
+        /// Previous --json result to diff per-query ranks against
+        #[arg(long)]
+        baseline: Option<PathBuf>,
+        /// Write the full result as JSON to this file
+        #[arg(long)]
+        json: Option<PathBuf>,
     },
     /// Run index, search and graph benchmarks
     Bench,
@@ -351,11 +360,25 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     std::process::exit(1);
                 }
             }
-            Commands::Eval { golden, k } => {
+            Commands::Eval {
+                golden,
+                golden_flag,
+                k,
+                baseline,
+                json,
+            } => {
                 let mut idx = Index::new(Some(cfg.vault), Some(cfg.db))?;
-                let golden_p = golden.unwrap_or_else(|| PathBuf::from("eval_golden.json"));
-                let res = run_eval(&mut idx, &golden_p, k)?;
-                println!("{}", res);
+                let golden_p = golden_flag
+                    .or(golden)
+                    .unwrap_or_else(|| PathBuf::from("eval_golden.json"));
+                let report = evaluate(&mut idx, &load_cases(&golden_p)?, k)?;
+                let base = baseline.as_deref().map(load_report).transpose()?;
+                println!("{}", format_eval(&report, base.as_ref()));
+                if let Some(out) = json {
+                    let body = serde_json::to_string_pretty(&report)?;
+                    fs::write(&out, body)
+                        .map_err(|e| format!("failed writing {}: {}", out.display(), e))?;
+                }
             }
             Commands::Bench => {
                 let mut idx = Index::new(Some(cfg.vault), Some(cfg.db))?;
