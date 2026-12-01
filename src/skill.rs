@@ -2,7 +2,7 @@ use regex::Regex;
 use serde::{Deserialize, Serialize};
 use std::collections::HashSet;
 use std::fs;
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 use std::sync::LazyLock;
 
 static TOKEN_SPLIT: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"[^A-Za-z0-9_-]+").unwrap());
@@ -687,6 +687,18 @@ fn parse_candidates(stdout: &str) -> Vec<RemoteSkillCandidate> {
         .collect()
 }
 
+/// `root/slug`, once `slug` is a safe, non-reserved single segment and the result is a direct child of `root`.
+fn skill_dest(root: &Path, slug: &str) -> Result<PathBuf, String> {
+    if !crate::common::is_safe_slug(slug) || crate::common::is_windows_reserved_name(slug) {
+        return Err(format!("unsafe skill directory name {slug:?}"));
+    }
+    let dest = root.join(slug);
+    if dest.parent() != Some(root) {
+        return Err(format!("skill directory {dest:?} escapes {root:?}"));
+    }
+    Ok(dest)
+}
+
 pub fn install_skill(
     package_name: &str,
     target_dir: Option<&Path>,
@@ -696,19 +708,22 @@ pub fn install_skill(
         return Err(format!("invalid package name {package_name:?}"));
     }
     let dest_dir = if let Some(td) = target_dir {
-        td.to_path_buf()
+        // The caller's directory gets the same check: one safe segment directly under its parent.
+        if td
+            .components()
+            .any(|c| matches!(c, Component::CurDir | Component::ParentDir))
+        {
+            return Err(format!("skill directory {td:?} contains . or .."));
+        }
+        let (Some(root), Some(slug)) = (td.parent(), td.file_name().and_then(|n| n.to_str()))
+        else {
+            return Err(format!("skill directory {td:?} has no parent or name"));
+        };
+        skill_dest(root, slug)?
     } else {
         let slug = package_name.trim_start_matches('@').replace('/', "-");
-        if !crate::common::is_safe_slug(&slug) || crate::common::is_windows_reserved_name(&slug) {
-            return Err(format!("unsafe skill directory name {slug:?}"));
-        }
         let cwd = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
-        let root = cwd.join(".agent").join("skills");
-        let dest = root.join(&slug);
-        if dest.parent() != Some(root.as_path()) {
-            return Err(format!("skill directory {dest:?} escapes {root:?}"));
-        }
-        dest
+        skill_dest(&cwd.join(".agent").join("skills"), &slug)?
     };
 
     if dry_run {
@@ -1067,6 +1082,27 @@ mod tests {
             ("com10", true),
         ] {
             assert_eq!(is_valid_package_name(name), ok, "{name:?}");
+        }
+    }
+
+    #[test]
+    fn test_install_target_dir_is_contained() {
+        let root = std::env::temp_dir().join("hive_skill_target");
+        let ok = root.join("my-skill");
+        assert_eq!(install_skill("pkg", Some(&ok), true).unwrap(), ok);
+        for bad in [
+            root.join("x").join(".."),
+            root.join("a").join("..").join("b"),
+            PathBuf::from("./b"),
+            PathBuf::from("../b"),
+            root.join("con"),
+            root.join("NUL.txt"),
+            root.join("Upper"),
+            root.join("sp ace"),
+            PathBuf::from("/"),
+            PathBuf::from(""),
+        ] {
+            assert!(install_skill("pkg", Some(&bad), true).is_err(), "{bad:?}");
         }
     }
 
