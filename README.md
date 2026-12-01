@@ -1,6 +1,6 @@
 <div align="center">
 
-<img src="assets/readme/hero.svg" alt="Hive Mind: one shared, self-improving memory for coding agents. Works with Claude Code, Codex, Google Antigravity and Obsidian." width="100%">
+<img src="assets/readme/hero.svg" alt="Hive Mind: one shared, self-improving memory for every coding agent on your machine. Claude Code, Codex, Google Antigravity and Obsidian connect to the hive core over MCP." width="100%">
 
 <br>
 
