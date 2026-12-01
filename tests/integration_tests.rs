@@ -1378,5 +1378,30 @@ fn test_mcp_hive_skill_default_spawns_nothing() {
         !written.contains(".agent"),
         "ledger shows an install: {written}"
     );
+
+    // Positive control: scope "all" runs remote discovery, so the fake npx must leave its marker.
+    // Without this, a fake that never runs would make the assertions above pass vacuously.
+    let mut child = std::process::Command::new(env!("CARGO_BIN_EXE_hive"))
+        .args(["--config", cfg.to_str().unwrap(), "serve"])
+        .current_dir(&tmp)
+        .env("PATH", &bin)
+        .env("HIVE_SESSION_ID", "nospawn-test")
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::piped())
+        .spawn()
+        .unwrap();
+    let all_req = serde_json::json!({"jsonrpc": "2.0", "id": 3, "method": "tools/call",
+        "params": {"name": "hive_skill", "arguments": {"task": "zebra quantum ledger check", "scope": "all"}}});
+    child
+        .stdin
+        .take()
+        .unwrap()
+        .write_all(format!("{all_req}\n").as_bytes())
+        .unwrap();
+    let out = String::from_utf8_lossy(&child.wait_with_output().unwrap().stdout).to_string();
+    assert!(
+        marker.exists(),
+        "fake npx never ran; detector is blind: {out}"
+    );
     let _ = std::fs::remove_dir_all(&tmp);
 }
