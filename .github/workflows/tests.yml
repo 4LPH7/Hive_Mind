@@ -55,10 +55,12 @@ jobs:
         run: python scripts/testcache.py run $env:TESTCACHE_FORCE -- cargo clippy --all-targets -- -D warnings
       - name: Run Rust unit and integration tests
         run: python scripts/testcache.py run $env:TESTCACHE_FORCE -- cargo test --verbose
+      - name: Install cargo-audit
+        run: cargo install cargo-audit --locked
+      - name: Audit dependencies (RustSec)
+        run: cargo audit
       - name: Build release binary
         run: cargo build --release
       - name: Launcher smoke test
         shell: bash
         run: python -I hive.py --version
-      - name: Build release binary
-        run: cargo build --release
