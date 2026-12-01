@@ -1,0 +1,24 @@
+{
+ "version": 1,
+ "created": "2026-01-01",
+ "cases": [
+  {"query": "daemon will not start, port already bound", "scope": "all", "project": null, "category": "symptom",
+   "expect": [{"path": "_meta/playbook.md", "grade": 3}, {"path": "journal/2026-01-02.md", "grade": 2}]},
+  {"query": "timer drifts when the phone sleeps", "scope": "project", "project": "teapot", "category": "symptom",
+   "expect": [{"path": "projects/teapot/playbook.md", "grade": 3}, {"path": "projects/teapot/_memory.md", "grade": 2}]},
+  {"query": "why do readings get pushed instead of fetched by clients", "scope": "project", "project": "kettle", "category": "paraphrase",
+   "expect": [{"path": "projects/kettle/adrs/0001-mqtt-over-http.md", "grade": 3}]},
+  {"query": "keep working without network in the shed", "scope": "project", "project": "teapot", "category": "paraphrase",
+   "expect": [{"path": "projects/teapot/adrs/0001-sqlite-for-recipes.md", "grade": 3}]},
+  {"query": "zombie daemon held the socket", "scope": "all", "project": null, "category": "journal_playbook",
+   "expect": [{"path": "journal/2026-01-02.md", "grade": 3}, {"path": "_meta/playbook.md", "grade": 1}]},
+  {"query": "rotate logs so the disk does not fill", "scope": "all", "project": null, "category": "journal_playbook",
+   "expect": [{"path": "_meta/playbook.md", "grade": 3}]},
+  {"query": "which app reads the kettle temperature feed", "scope": "all", "project": null, "category": "cross_project",
+   "expect": [{"path": "projects/teapot/_memory.md", "grade": 3}, {"path": "projects/kettle/_memory.md", "grade": 1}]},
+  {"query": "descaling", "project": "kettle", "category": "exact",
+   "expect": ["projects/kettle/_memory.md"]},
+  {"query": "secrets", "scope": "all", "project": null, "category": "exact",
+   "expect": ["AGENTS.md"]}
+ ]
+}

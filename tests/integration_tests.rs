@@ -1420,3 +1420,70 @@ fn test_mcp_hive_skill_default_spawns_nothing() {
     );
     let _ = std::fs::remove_dir_all(&tmp);
 }
+
+/// EVAL CI gate: `hive eval` on the synthetic fixture vault must not drop below the pinned baseline.
+#[test]
+fn test_eval_fixture_meets_pinned_baseline() {
+    // Pinned from the first run on this fixture (Phase 2 harness, before ranking changes).
+    const MIN_RECALL: f64 = 1.0;
+    const MIN_MRR: f64 = 1.0;
+    const MIN_NDCG5: f64 = 0.97;
+    const MIN_P3: f64 = 0.94;
+    const CATEGORIES: [&str; 5] = [
+        "cross_project",
+        "exact",
+        "journal_playbook",
+        "paraphrase",
+        "symptom",
+    ];
+
+    let fixtures = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures");
+    let tmp = std::env::temp_dir().join(format!("hive_eval_fixture_{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&tmp);
+    std::fs::create_dir_all(&tmp).unwrap();
+    let out_json = tmp.join("result.json");
+    let run = |extra: &[&str]| {
+        let mut args = vec![
+            "--vault".to_string(),
+            fixtures.join("eval_vault").display().to_string(),
+            "eval".to_string(),
+            "--golden".to_string(),
+            fixtures.join("eval_fixture.json").display().to_string(),
+        ];
+        args.extend(extra.iter().map(|s| s.to_string()));
+        std::process::Command::new(env!("CARGO_BIN_EXE_hive"))
+            .args(&args)
+            .env("HIVE_DB", tmp.join("hive.sqlite"))
+            .env("HIVE_LEDGER", tmp.join("ledger.jsonl"))
+            .env("HIVE_ARTIFACTS", tmp.join("artifacts"))
+            .output()
+            .unwrap()
+    };
+
+    let out = run(&["--json", out_json.to_str().unwrap()]);
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let report: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(&out_json).unwrap()).unwrap();
+    let overall = &report["overall"];
+    let metric = |k: &str| overall[k].as_f64().unwrap();
+    assert_eq!(overall["n"], 9, "{overall}");
+    assert!(metric("recall") >= MIN_RECALL, "{overall}");
+    assert!(metric("mrr") >= MIN_MRR, "{overall}");
+    assert!(metric("ndcg5") >= MIN_NDCG5, "{overall}");
+    assert!(metric("p3") >= MIN_P3, "{overall}");
+    for cat in CATEGORIES {
+        assert_eq!(report["categories"][cat]["recall"], 1.0, "{cat}: {report}");
+    }
+
+    let diff = run(&["--baseline", out_json.to_str().unwrap()]);
+    let text = String::from_utf8_lossy(&diff.stdout);
+    assert!(
+        text.contains("vs baseline: 0 improved, 0 regressed"),
+        "{text}"
+    );
+    let _ = std::fs::remove_dir_all(&tmp);
+}
