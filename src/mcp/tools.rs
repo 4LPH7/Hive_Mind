@@ -354,6 +354,23 @@ pub fn tool_context(
     Ok(pack(&sections, budget))
 }
 
+/// Fixed install hint: the untrusted task is never interpolated into a command line.
+const REMOTE_INSTALL_HINT: &str =
+    "To install (audited): rerun the same hive skill command with --auto-install true in a terminal";
+
+/// Top remote candidates and the install hint. The task is not echoed back.
+fn remote_candidates_text(candidates: &[crate::skill::RemoteSkillCandidate]) -> String {
+    let mut lines = vec!["No matching local skill. Top remote candidates:".to_string()];
+    for c in candidates.iter().take(3) {
+        lines.push(format!(
+            "- `{}` ({} stars): {}",
+            c.package_name, c.stars, c.description
+        ));
+    }
+    lines.push(format!("\n{REMOTE_INSTALL_HINT}"));
+    lines.join("\n")
+}
+
 pub fn tool_skill(task: &str, auto_install: bool, scope: &str) -> Result<String, String> {
     let t0 = std::time::Instant::now();
     let task_str = task.trim();
@@ -428,21 +445,7 @@ pub fn tool_skill(task: &str, auto_install: bool, scope: &str) -> Result<String,
                 None,
                 None,
             );
-            let mut lines = vec![format!(
-                "No matching local skill for task: {:?}. Top remote candidates:",
-                task_str
-            )];
-            for c in candidates.iter().take(3) {
-                lines.push(format!(
-                    "- `{}` ({} stars): {}",
-                    c.package_name, c.stars, c.description
-                ));
-            }
-            lines.push(format!(
-                "\nTo install (audited, CLI only): hive skill {:?} --scope all",
-                task_str
-            ));
-            return Ok(lines.join("\n"));
+            return Ok(remote_candidates_text(&candidates));
         }
     }
 
@@ -462,4 +465,25 @@ pub fn tool_skill(task: &str, auto_install: bool, scope: &str) -> Result<String,
         "no local or remote skills found matching task: {:?}",
         task_str
     ))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_remote_hint_never_contains_task() {
+        let c = crate::skill::RemoteSkillCandidate {
+            package_name: "pkg".to_string(),
+            description: "d".to_string(),
+            author: String::new(),
+            stars: 1,
+            downloads: 0,
+            source_url: String::new(),
+        };
+        let text = remote_candidates_text(&[c]);
+        assert!(text.contains("`pkg` (1 stars): d"), "{text}");
+        assert!(text.ends_with(REMOTE_INSTALL_HINT), "{text}");
+        assert!(!REMOTE_INSTALL_HINT.contains('{'));
+    }
 }
