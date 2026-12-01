@@ -1,5 +1,7 @@
 //! MCP tool descriptors (`tools/list`) and protocol constants.
 
+use super::validate::{MAX_BUDGET, MAX_ID_CHARS, MAX_TEXT_CHARS, MIN_BUDGET};
+use crate::index::MAX_SEARCH_LIMIT;
 use serde_json::{json, Value};
 
 pub const SERVER_NAME: &str = "hive";
@@ -30,10 +32,10 @@ pub fn tool_list() -> Value {
                 "type": "object",
                 "required": ["project"],
                 "properties": {
-                    "project": {"type": "string", "description": "Project slug: folder name under projects root, lowercased, spaces to hyphens"},
-                    "task": {"type": "string", "description": "What you are about to do (optional, improves ranking)"},
-                    "budget": {"type": "integer", "description": "Max tokens to return (default 1500)"},
-                    "handoff": {"type": "string", "description": "Handoff id from `hive handoff write`; returns only that envelope, budgeted by the writer's role"}
+                    "project": {"type": "string", "maxLength": MAX_ID_CHARS, "description": "Project slug: folder name under projects root, lowercased, spaces to hyphens"},
+                    "task": {"type": "string", "maxLength": MAX_TEXT_CHARS, "description": "What you are about to do (optional, improves ranking)"},
+                    "budget": {"type": "integer", "minimum": MIN_BUDGET, "maximum": MAX_BUDGET, "description": "Max tokens (default 1500; clamped)"},
+                    "handoff": {"type": "string", "maxLength": MAX_ID_CHARS, "description": "Handoff id from `hive handoff write`; returns only that envelope"}
                 },
                 "additionalProperties": false
             },
@@ -47,10 +49,10 @@ pub fn tool_list() -> Value {
                 "type": "object",
                 "required": ["query"],
                 "properties": {
-                    "query": {"type": "string", "description": "Keywords"},
-                    "project": {"type": "string", "description": "Project slug to filter/boost (optional)"},
-                    "scope": {"type": "string", "description": "Search scope: 'project' (default, project + global) or 'all' (cross-project)"},
-                    "limit": {"type": "integer", "description": "Max hits (default 8)"},
+                    "query": {"type": "string", "maxLength": MAX_TEXT_CHARS, "description": "Keywords"},
+                    "project": {"type": "string", "maxLength": MAX_ID_CHARS, "description": "Project slug to filter/boost (optional)"},
+                    "scope": {"type": "string", "description": "'project' (default, project + global) or 'all' (cross-project)"},
+                    "limit": {"type": "integer", "maximum": MAX_SEARCH_LIMIT, "description": "Max hits (default 8)"},
                     "detail": detail_prop
                 },
                 "additionalProperties": false
@@ -64,9 +66,9 @@ pub fn tool_list() -> Value {
                 "type": "object",
                 "required": ["repo", "query"],
                 "properties": {
-                    "repo": {"type": "string", "description": "Repo folder name or slug under projects root, or a path"},
-                    "query": {"type": "string", "description": "Symbol names or keywords"},
-                    "limit": {"type": "integer", "description": "Max symbols (default 15)"},
+                    "repo": {"type": "string", "maxLength": MAX_ID_CHARS, "description": "Repo folder name or slug under projects root, or a path"},
+                    "query": {"type": "string", "maxLength": MAX_TEXT_CHARS, "description": "Symbol names or keywords"},
+                    "limit": {"type": "integer", "maximum": MAX_SEARCH_LIMIT, "description": "Max symbols (default 15)"},
                     "detail": detail_prop
                 },
                 "additionalProperties": false
@@ -102,7 +104,7 @@ pub fn tool_list() -> Value {
                 "type": "object",
                 "required": ["task"],
                 "properties": {
-                    "task": {"type": "string", "description": "Task or prompt"},
+                    "task": {"type": "string", "maxLength": MAX_TEXT_CHARS, "description": "Task or prompt"},
                     "auto_install": {"type": "boolean", "description": "Only false; install via CLI"},
                     "scope": {"type": "string", "description": "'local' (default) or 'all' (adds remote search)"}
                 },

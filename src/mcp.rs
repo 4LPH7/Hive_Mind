@@ -95,10 +95,7 @@ pub fn handle_rpc(idx: &mut Index, req: &Value) -> Option<Value> {
                         .and_then(|v| v.as_str())
                         .unwrap_or("");
                     let task = tool_args.get("task").and_then(|v| v.as_str()).unwrap_or("");
-                    let budget = tool_args
-                        .get("budget")
-                        .and_then(|v| v.as_u64())
-                        .unwrap_or(1500) as usize;
+                    let budget = budget_arg(tool_args);
                     let handoff = tool_args
                         .get("handoff")
                         .and_then(|v| v.as_str())
@@ -121,8 +118,7 @@ pub fn handle_rpc(idx: &mut Index, req: &Value) -> Option<Value> {
                             "all"
                         }
                     });
-                    let limit =
-                        tool_args.get("limit").and_then(|v| v.as_u64()).unwrap_or(8) as usize;
+                    let limit = limit_arg(tool_args, 8);
                     match idx.search(query, project, limit, scope) {
                         Ok(hits) => {
                             if hits.is_empty() {
@@ -163,10 +159,7 @@ pub fn handle_rpc(idx: &mut Index, req: &Value) -> Option<Value> {
                         .get("query")
                         .and_then(|v| v.as_str())
                         .unwrap_or("");
-                    let limit = tool_args
-                        .get("limit")
-                        .and_then(|v| v.as_u64())
-                        .unwrap_or(15) as usize;
+                    let limit = limit_arg(tool_args, 15);
                     tool_graph(idx, repo, query, limit, is_concise(tool_args))
                 }
                 "hive_status" => {
@@ -381,6 +374,70 @@ mod tests {
             }
         }
         assert!(tools[0]["inputSchema"]["properties"]["handoff"].is_object());
+    }
+
+    #[test]
+    fn test_mcp_argument_bounds() {
+        let ok_text = "a".repeat(4000);
+        let long_text = "a".repeat(4001);
+        let ok_id = "a".repeat(128);
+        let long_id = "a".repeat(129);
+        // multi-byte chars count as one each: 4000 'é' is within the cap
+        let ok_unicode = "é".repeat(4000);
+        for (name, base, text_key, id_key) in [
+            ("hive_context", json!({"project": "p"}), "task", "project"),
+            ("hive_search", json!({"query": "q"}), "query", "project"),
+            (
+                "hive_graph",
+                json!({"repo": "r", "query": "q"}),
+                "query",
+                "repo",
+            ),
+            ("hive_skill", json!({"task": "t"}), "task", "scope"),
+        ] {
+            for (key, val, ok) in [
+                (text_key, &ok_text, true),
+                (text_key, &ok_unicode, true),
+                (text_key, &long_text, false),
+                (id_key, &ok_id, true),
+                (id_key, &long_id, false),
+            ] {
+                let mut args = base.clone();
+                args[key] = json!(val);
+                assert_eq!(
+                    validate_tool_args(name, &args).is_ok(),
+                    ok,
+                    "{name}.{key} len {}",
+                    val.chars().count()
+                );
+            }
+        }
+        let mut args = json!({"project": "p"});
+        args["handoff"] = json!(long_id);
+        assert!(validate_tool_args("hive_context", &args).is_err());
+
+        assert_eq!(budget_arg(&json!({"budget": 1_000_000})), 20_000);
+        assert_eq!(budget_arg(&json!({"budget": 5})), 100);
+        assert_eq!(budget_arg(&json!({"budget": 3000})), 3000);
+        assert_eq!(budget_arg(&json!({})), 1500);
+        assert_eq!(
+            limit_arg(&json!({"limit": 1_000_000}), 15),
+            crate::index::MAX_SEARCH_LIMIT
+        );
+        assert_eq!(
+            limit_arg(&json!({"limit": u64::MAX}), 15),
+            crate::index::MAX_SEARCH_LIMIT
+        );
+        assert_eq!(limit_arg(&json!({}), 15), 15);
+
+        let tools = tool_list();
+        let ctx = &tools[0]["inputSchema"]["properties"];
+        assert_eq!(ctx["task"]["maxLength"], 4000);
+        assert_eq!(ctx["project"]["maxLength"], 128);
+        assert_eq!(ctx["budget"]["minimum"], 100);
+        assert_eq!(ctx["budget"]["maximum"], 20000);
+        let graph = &tools[2]["inputSchema"]["properties"];
+        assert_eq!(graph["limit"]["maximum"], crate::index::MAX_SEARCH_LIMIT);
     }
 
     /// MCP-01/02 (Phase 9 gate): at most 6 tools and a fixed schema token budget (measured at v2.7.2 + 10%).

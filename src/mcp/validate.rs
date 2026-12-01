@@ -1,10 +1,19 @@
-//! Argument validation for MCP tool calls.
+//! Argument validation and bounds for MCP tool calls.
 
+use crate::index::MAX_SEARCH_LIMIT;
 use serde_json::Value;
 
 /// hive_skill never installs over MCP; installing runs third-party code and stays a CLI action.
 const MCP_NO_INSTALL: &str = "auto_install:true is not supported over MCP; \
     install from the CLI: hive skill \"<task>\" --scope all";
+
+/// Max chars of free text (task, query) an MCP caller may send.
+pub const MAX_TEXT_CHARS: usize = 4000;
+/// Max chars of an identifier (project, repo, handoff id, scope).
+pub const MAX_ID_CHARS: usize = 128;
+pub const MIN_BUDGET: usize = 100;
+pub const MAX_BUDGET: usize = 20_000;
+pub const DEFAULT_BUDGET: usize = 1500;
 
 /// DETAIL-01: MCP responses of hive_search/graph/lint default to concise; tool_* and the CLI stay detailed.
 pub(crate) fn check_detail(v: &Value) -> Result<(), String> {
@@ -19,6 +28,40 @@ pub(crate) fn check_detail(v: &Value) -> Result<(), String> {
 /// `detail` from MCP args; concise unless the caller asks for detailed.
 pub(crate) fn is_concise(args: &Value) -> bool {
     args.get("detail").and_then(|v| v.as_str()) != Some("detailed")
+}
+
+/// hive_context `budget`, clamped to MIN_BUDGET..=MAX_BUDGET (never an error for large values).
+pub fn budget_arg(args: &Value) -> usize {
+    args.get("budget")
+        .and_then(|v| v.as_u64())
+        .map_or(DEFAULT_BUDGET, |b| usize::try_from(b).unwrap_or(usize::MAX))
+        .clamp(MIN_BUDGET, MAX_BUDGET)
+}
+
+/// `limit` for search/graph, capped at MAX_SEARCH_LIMIT.
+pub fn limit_arg(args: &Value, default: usize) -> usize {
+    args.get("limit")
+        .and_then(|v| v.as_u64())
+        .map_or(default, |l| usize::try_from(l).unwrap_or(usize::MAX))
+        .min(MAX_SEARCH_LIMIT)
+}
+
+fn check_str(k: &str, v: &Value, max: usize) -> Result<(), String> {
+    let s = v
+        .as_str()
+        .ok_or_else(|| format!("argument '{k}' must be string"))?;
+    let n = s.chars().count();
+    if n > max {
+        return Err(format!("argument '{k}' is {n} chars; max {max}"));
+    }
+    Ok(())
+}
+
+fn check_int(k: &str, v: &Value) -> Result<(), String> {
+    if !v.is_i64() && !v.is_u64() {
+        return Err(format!("argument '{k}' must be integer"));
+    }
+    Ok(())
 }
 
 pub fn validate_tool_args(name: &str, args: &Value) -> Result<(), String> {
@@ -36,20 +79,10 @@ pub fn validate_tool_args(name: &str, args: &Value) -> Result<(), String> {
             }
             for (k, v) in obj {
                 match k.as_str() {
-                    "project" => {
-                        if !v.is_string() {
-                            return Err("argument 'project' must be string".to_string());
-                        }
-                    }
-                    "task" | "handoff" => {
-                        if !v.is_string() {
-                            return Err(format!("argument '{k}' must be string"));
-                        }
-                    }
+                    "project" | "handoff" => check_str(k, v, MAX_ID_CHARS)?,
+                    "task" => check_str(k, v, MAX_TEXT_CHARS)?,
                     "budget" => {
-                        if !v.is_i64() && !v.is_u64() {
-                            return Err("argument 'budget' must be integer".to_string());
-                        }
+                        check_int(k, v)?;
                         if v.as_i64().is_some_and(|b| b < 0) {
                             return Err(format!("argument 'budget' must be >= 0, got {v}"));
                         }
@@ -69,26 +102,9 @@ pub fn validate_tool_args(name: &str, args: &Value) -> Result<(), String> {
             }
             for (k, v) in obj {
                 match k.as_str() {
-                    "query" => {
-                        if !v.is_string() {
-                            return Err("argument 'query' must be string".to_string());
-                        }
-                    }
-                    "project" => {
-                        if !v.is_string() {
-                            return Err("argument 'project' must be string".to_string());
-                        }
-                    }
-                    "scope" => {
-                        if !v.is_string() {
-                            return Err("argument 'scope' must be string".to_string());
-                        }
-                    }
-                    "limit" => {
-                        if !v.is_i64() && !v.is_u64() {
-                            return Err("argument 'limit' must be integer".to_string());
-                        }
-                    }
+                    "query" => check_str(k, v, MAX_TEXT_CHARS)?,
+                    "project" | "scope" => check_str(k, v, MAX_ID_CHARS)?,
+                    "limit" => check_int(k, v)?,
                     "detail" => check_detail(v)?,
                     other => {
                         return Err(format!(
@@ -108,21 +124,9 @@ pub fn validate_tool_args(name: &str, args: &Value) -> Result<(), String> {
             }
             for (k, v) in obj {
                 match k.as_str() {
-                    "repo" => {
-                        if !v.is_string() {
-                            return Err("argument 'repo' must be string".to_string());
-                        }
-                    }
-                    "query" => {
-                        if !v.is_string() {
-                            return Err("argument 'query' must be string".to_string());
-                        }
-                    }
-                    "limit" => {
-                        if !v.is_i64() && !v.is_u64() {
-                            return Err("argument 'limit' must be integer".to_string());
-                        }
-                    }
+                    "repo" => check_str(k, v, MAX_ID_CHARS)?,
+                    "query" => check_str(k, v, MAX_TEXT_CHARS)?,
+                    "limit" => check_int(k, v)?,
                     "detail" => check_detail(v)?,
                     other => {
                         return Err(format!(
@@ -134,8 +138,7 @@ pub fn validate_tool_args(name: &str, args: &Value) -> Result<(), String> {
             }
         }
         "hive_status" => {
-            if !obj.is_empty() {
-                let first_key = obj.keys().next().unwrap();
+            if let Some(first_key) = obj.keys().next() {
                 return Err(format!("unexpected argument {:?}; allowed: []", first_key));
             }
         }
@@ -158,21 +161,13 @@ pub fn validate_tool_args(name: &str, args: &Value) -> Result<(), String> {
             }
             for (k, v) in obj {
                 match k.as_str() {
-                    "task" => {
-                        if !v.is_string() {
-                            return Err("argument 'task' must be string".to_string());
-                        }
-                    }
+                    "task" => check_str(k, v, MAX_TEXT_CHARS)?,
                     "auto_install" => match v.as_bool() {
                         Some(false) => {}
                         Some(true) => return Err(MCP_NO_INSTALL.to_string()),
                         None => return Err("argument 'auto_install' must be boolean".to_string()),
                     },
-                    "scope" => {
-                        if !v.is_string() {
-                            return Err("argument 'scope' must be string".to_string());
-                        }
-                    }
+                    "scope" => check_str(k, v, MAX_ID_CHARS)?,
                     other => {
                         return Err(format!(
                             "unexpected argument {:?}; allowed: [\"auto_install\", \"scope\", \"task\"]",

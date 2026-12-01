@@ -302,7 +302,7 @@ pub fn tool_context(
 
     let now = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_secs() as i64)
+        .map(|d| i64::try_from(d.as_secs()).unwrap_or(i64::MAX))
         .unwrap_or(0);
     let traces_section = match crate::trace::active(&idx.conn, &slug, now) {
         // GOV-02: quarantined traces never reach agents
