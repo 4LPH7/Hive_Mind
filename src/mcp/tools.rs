@@ -261,7 +261,7 @@ pub fn tool_context(
         Ok(adrs) if !adrs.is_empty() => {
             let adr_lines: Vec<String> = adrs
                 .into_iter()
-                .map(|(p, t, _, _)| format!("- {} {}", adr_id(&p), t))
+                .map(|(p, t, _, _)| adr_line(&p, &t))
                 .collect();
             format!("## ADRs\n{}", adr_lines.join("\n"))
         }
@@ -492,6 +492,16 @@ pub fn search_concise(idx: &Index, hits: &[crate::index::Hit], query: &str) -> S
         .join("\n")
 }
 
+/// `- 0007 Title` for an ADR; a title that already starts with its id is not prefixed twice.
+fn adr_line(path: &str, title: &str) -> String {
+    let id = adr_id(path);
+    let rest = title
+        .strip_prefix(id)
+        .map(|r| r.trim_start_matches([' ', '-', ':', '.']))
+        .unwrap_or(title);
+    format!("- {id} {rest}")
+}
+
 /// `0007` for `projects/x/adrs/0007-some-title.md`; the file stem when it has no leading number.
 fn adr_id(path: &str) -> &str {
     let stem = Path::new(path)
@@ -630,6 +640,13 @@ mod tests {
         let mut idx = Index::new(Some(dir.clone()), Some(dir.join("t.sqlite"))).unwrap();
         idx.refresh(true).unwrap();
         (idx, dir)
+    }
+
+    #[test]
+    fn test_adr_line_does_not_repeat_id() {
+        let p = "projects/x/adrs/0007-pick.md";
+        assert_eq!(adr_line(p, "0007 - Pick gears"), "- 0007 Pick gears");
+        assert_eq!(adr_line(p, "Pick gears"), "- 0007 Pick gears");
     }
 
     /// `hive status` reports each active-work repo's graph as current, stale vs HEAD or missing.
