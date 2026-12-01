@@ -647,7 +647,7 @@ fn clean_remote_text(s: &str, max_chars: usize) -> String {
     ANSI_ESCAPE
         .replace_all(s, "")
         .chars()
-        .filter(|c| !c.is_control())
+        .filter(|&c| !c.is_control() && !is_trojan_char(c))
         .take(max_chars)
         .collect()
 }
@@ -797,7 +797,10 @@ pub fn install_skill(
                 .map(|o| String::from_utf8_lossy(&o.stderr).to_string())
                 .unwrap_or_default();
             let _ = fs::remove_dir_all(&staging_base);
-            return Err(format!("skills add failed: {}", stderr.trim()));
+            return Err(format!(
+                "skills add failed: {}",
+                clean_remote_text(stderr.trim(), 500)
+            ));
         }
     } else {
         let _ = fs::remove_dir_all(&staging_base);
@@ -894,16 +897,17 @@ static AUDIT_PATTERNS: LazyLock<[Regex; 7]> = LazyLock::new(|| {
     .map(|p| Regex::new(p).unwrap())
 });
 
-pub fn audit_skill_safety(dir_or_file: &Path) -> (bool, Option<String>) {
-    let is_trojan_char = |c: char| -> bool {
-        matches!(c,
-            '\u{202A}'..='\u{202E}' |
-            '\u{2066}'..='\u{2069}' |
-            '\u{061C}' | '\u{200E}' | '\u{200F}' |
-            '\u{200B}'..='\u{200D}'
-        )
-    };
+/// Bidi overrides and zero-width characters that make text read differently than it runs.
+fn is_trojan_char(c: char) -> bool {
+    matches!(c,
+        '\u{202A}'..='\u{202E}' |
+        '\u{2066}'..='\u{2069}' |
+        '\u{061C}' | '\u{200E}' | '\u{200F}' |
+        '\u{200B}'..='\u{200D}'
+    )
+}
 
+pub fn audit_skill_safety(dir_or_file: &Path) -> (bool, Option<String>) {
     let mut paths = Vec::new();
     if dir_or_file.is_file() {
         paths.push(dir_or_file.to_path_buf());
@@ -1146,6 +1150,12 @@ mod tests {
         assert_eq!(c[1].description.chars().count(), MAX_REMOTE_TEXT_CHARS);
         assert!(parse_candidates("not json").is_empty());
         assert_eq!(parse_candidates(r#"[{"name": "a"}]"#).len(), 1);
+    }
+
+    #[test]
+    fn test_clean_remote_text_drops_bidi_and_zero_width() {
+        let s = "safe\u{202E}txt.exe\u{2066}x\u{200B}y\u{061C}z";
+        assert_eq!(clean_remote_text(s, 100), "safetxt.exexyz");
     }
 
     #[test]

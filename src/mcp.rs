@@ -12,6 +12,9 @@ pub use schema::*;
 pub use tools::*;
 pub use validate::*;
 
+/// Cap on validation error text: it echoes caller-supplied keys and tool names.
+pub const MAX_ERROR_CHARS: usize = 300;
+
 pub fn handle_rpc(idx: &mut Index, req: &Value) -> Option<Value> {
     let id = req.get("id");
     let method = req.get("method")?.as_str()?;
@@ -82,7 +85,11 @@ pub fn handle_rpc(idx: &mut Index, req: &Value) -> Option<Value> {
                         "isError": true,
                         "content": [{
                             "type": "text",
-                            "text": format!("invalid arguments for {}: {}", tool_name, err)
+                            // Keys and tool names are caller-controlled and not length-checked.
+                            "text": format!("invalid arguments for {:?}: {}", tool_name, err)
+                                .chars()
+                                .take(MAX_ERROR_CHARS)
+                                .collect::<String>()
                         }]
                     }
                 }));
@@ -304,6 +311,21 @@ mod tests {
         handle_rpc(&mut idx, &init_req).unwrap();
         // only this test sets process context, so the result is deterministic under parallel tests
         assert_eq!(crate::ledger::resolve_agent(None), "claude");
+    }
+
+    #[test]
+    fn test_invalid_argument_error_is_capped() {
+        let mut idx = Index::in_memory().unwrap();
+        let huge = "k".repeat(10_000);
+        let req = json!({
+            "jsonrpc": "2.0", "id": 1, "method": "tools/call",
+            "params": {"name": "hive_status", "arguments": {huge.clone(): 1}}
+        });
+        let resp = handle_rpc(&mut idx, &req).unwrap();
+        assert_eq!(resp["result"]["isError"], true);
+        let text = resp["result"]["content"][0]["text"].as_str().unwrap();
+        assert!(text.chars().count() <= MAX_ERROR_CHARS);
+        assert!(text.starts_with("invalid arguments for \"hive_status\""));
     }
 
     #[test]
