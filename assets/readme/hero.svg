@@ -22,6 +22,7 @@ text{font-family:'Inter','Segoe UI Variable Display','Segoe UI',-apple-system,Bl
 .pout{stroke-dasharray:9 200;stroke-dashoffset:-100;animation:flowOut 3.2s cubic-bezier(.45,0,.55,1) infinite}
 .p1{animation-delay:2.2s}.p2{animation-delay:3s}.p3{animation-delay:3.8s}.p4{animation-delay:2.6s}
 .p5{animation-delay:3.9s}.p6{animation-delay:4.7s}.p7{animation-delay:3.4s}.p8{animation-delay:4.3s}
+.cell{fill-opacity:.22;animation:cellwave 6s ease-in-out infinite both}
 .tw{opacity:.45;animation:twinkle 4s ease-in-out infinite both}
 .blink{animation:blink 1.1s steps(1) infinite}
 .glowpulse{opacity:.4;animation:glowpulse 4s ease-in-out infinite both}
@@ -37,6 +38,7 @@ text{font-family:'Inter','Segoe UI Variable Display','Segoe UI',-apple-system,Bl
 @keyframes breathe{0%,100%{opacity:.7;transform:scale(.97)}50%{opacity:1;transform:scale(1.03)}}
 @keyframes flowIn{0%{stroke-dashoffset:9}70%,100%{stroke-dashoffset:-100}}
 @keyframes flowOut{0%{stroke-dashoffset:-100}70%,100%{stroke-dashoffset:9}}
+@keyframes cellwave{0%,100%{fill-opacity:.22}12%{fill-opacity:.95}30%{fill-opacity:.22}}
 @keyframes twinkle{0%,100%{opacity:.12}50%{opacity:.85}}
 @keyframes blink{50%{opacity:0}}
 @keyframes glowpulse{0%,100%{opacity:.25}50%{opacity:.7}}
@@ -70,6 +72,7 @@ text{font-family:'Inter','Segoe UI Variable Display','Segoe UI',-apple-system,Bl
   <clipPath id="hexclip"><polygon points="1290,188 1387,244 1387,356 1290,412 1193,356 1193,244"/></clipPath>
   <clipPath id="mindclip"><text x="446" y="292" font-size="136" font-weight="900" textLength="400" lengthAdjust="spacing" letter-spacing="-2">MIND</text></clipPath>
   <pattern id="comb" width="17.32" height="30" patternUnits="userSpaceOnUse"><path fill="none" stroke="#B9A6FF" stroke-width=".8" d="M0 -10L8.66 -5L8.66 5L0 10L-8.66 5L-8.66 -5ZM17.32 -10L25.98 -5L25.98 5L17.32 10L8.66 5L8.66 -5ZM8.66 5L17.32 10L17.32 20L8.66 25L0 20L0 10ZM0 20L8.66 25L8.66 35L0 40L-8.66 35L-8.66 25ZM17.32 20L25.98 25L25.98 35L17.32 40L8.66 35L8.66 25Z"/></pattern>
+  <path id="cell" d="M0-10L8.66-5L8.66 5L0 10L-8.66 5L-8.66-5Z"/>
   <path id="obs" d="M19.355 18.538a68.967 68.959 0 0 0 1.858-2.954.81.81 0 0 0-.062-.9c-.516-.685-1.504-2.075-2.042-3.362-.553-1.321-.636-3.375-.64-4.377a1.707 1.707 0 0 0-.358-1.05l-3.198-4.064a3.744 3.744 0 0 1-.076.543c-.106.503-.307 1.004-.536 1.5-.134.29-.29.6-.446.914l-.31.626c-.516 1.068-.997 2.227-1.132 3.59-.124 1.26.046 2.73.815 4.481.128.011.257.025.386.044a6.363 6.363 0 0 1 3.326 1.505c.916.79 1.744 1.922 2.415 3.5zM8.199 22.569c.073.012.146.02.22.02.78.024 2.095.092 3.16.29.87.16 2.593.64 4.01 1.055 1.083.316 2.198-.548 2.355-1.664.114-.814.33-1.735.725-2.58l-.01.005c-.67-1.87-1.522-3.078-2.416-3.849a5.295 5.295 0 0 0-2.778-1.257c-1.54-.216-2.952.19-3.84.45.532 2.218.368 4.829-1.425 7.531zM5.533 9.938c-.023.1-.056.197-.098.29L2.82 16.059a1.602 1.602 0 0 0 .313 1.772l4.116 4.24c2.103-3.101 1.796-6.02.836-8.3-.728-1.73-1.832-3.081-2.55-3.831zM9.32 14.01c.615-.183 1.606-.465 2.745-.534-.683-1.725-.848-3.233-.716-4.577.154-1.552.7-2.847 1.235-3.95.113-.235.223-.454.328-.664.149-.297.288-.577.419-.86.217-.47.379-.885.46-1.27.08-.38.08-.72-.014-1.043-.095-.325-.297-.675-.68-1.06a1.6 1.6 0 0 0-1.475.36l-4.95 4.452a1.602 1.602 0 0 0-.513.952l-.427 2.83c.672.59 2.328 2.316 3.335 4.711.09.21.175.43.253.653z"/>
   <linearGradient id="cxg" gradientUnits="userSpaceOnUse" x1="12" x2="12" y1="3" y2="21"><stop stop-color="#B1A7FF"/><stop offset=".5" stop-color="#7A9DFF"/><stop offset="1" stop-color="#3941FF"/></linearGradient>
   <mask id="agm" maskUnits="userSpaceOnUse" x="0" y="1" width="24" height="23"><path fill="#fff" d="M21.751 22.607c1.34 1.005 3.35.335 1.508-1.508C17.73 15.74 18.904 1 12.037 1 5.17 1 6.342 15.74.815 21.1c-2.01 2.009.167 2.511 1.507 1.506 5.192-3.517 4.857-9.714 9.715-9.714 4.857 0 4.522 6.197 9.714 9.715z"/></mask>
@@ -157,10 +160,16 @@ text{font-family:'Inter','Segoe UI Variable Display','Segoe UI',-apple-system,Bl
     </g>
     <polygon points="1290,181 1393,240.5 1393,359.5 1290,419 1187,359.5 1187,240.5" fill="none" stroke="url(#hexstroke)" stroke-width="2.5" stroke-linejoin="round"/>
     <path d="M1196 238.5L1290 184L1384 238.5" fill="none" stroke="#fff" stroke-opacity=".28" stroke-width="1.2" stroke-linecap="round"/>
-    <g fill="none" stroke="url(#layers)" stroke-width="3.5" stroke-linejoin="round" stroke-linecap="round" filter="url(#glow)">
-      <path d="M1290 230L1320 245L1290 260L1260 245Z" fill="url(#layers)" fill-opacity=".9"/>
-      <path d="M1260 257L1290 272L1320 257"/><path d="M1260 269L1290 284L1320 269"/>
+    <circle cx="1290" cy="258" r="34" fill="#8B5CF6" opacity=".35" filter="url(#b8)"/>
+    <g fill="#A78BFA" stroke="#D8CCFF" stroke-width="1.4" stroke-linejoin="round">
+      <use href="#cell" class="cell" style="animation-delay:0s" transform="translate(1309.5 258)"/>
+      <use href="#cell" class="cell" style="animation-delay:1s" transform="translate(1299.75 274.89)"/>
+      <use href="#cell" class="cell" style="animation-delay:2s" transform="translate(1280.25 274.89)"/>
+      <use href="#cell" class="cell" style="animation-delay:3s" transform="translate(1270.5 258)"/>
+      <use href="#cell" class="cell" style="animation-delay:4s" transform="translate(1280.25 241.11)"/>
+      <use href="#cell" class="cell" style="animation-delay:5s" transform="translate(1299.75 241.11)"/>
     </g>
+    <use href="#cell" transform="translate(1290 258)" fill="url(#layers)" stroke="#fff" stroke-width="1" filter="url(#glow)"/>
     <text x="1290" y="337" text-anchor="middle" font-size="52" font-weight="800" letter-spacing="-1" fill="url(#silver)">hive</text>
     <text class="mono" x="1290" y="372" text-anchor="middle" font-size="18" letter-spacing="1.5" fill="#CFC8F2">6 MCP tools</text>
   </g>
