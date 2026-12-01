@@ -6,6 +6,9 @@ use serde_json::Value;
 /// hive_skill never installs over MCP; installing runs third-party code and stays a CLI action.
 const MCP_NO_INSTALL: &str = "auto_install:true is not supported over MCP; \
     install from the CLI: hive skill \"<task>\" --scope all";
+/// Remote discovery spawns npx, so MCP hive_skill is local-only.
+const MCP_LOCAL_ONLY: &str = "scope over MCP accepts only \"local\"; \
+    for remote skills run hive skill with --scope all in a terminal";
 
 /// Max chars of free text (task, query) an MCP caller may send.
 pub const MAX_TEXT_CHARS: usize = 4000;
@@ -167,7 +170,8 @@ pub fn validate_tool_args(name: &str, args: &Value) -> Result<(), String> {
                         Some(true) => return Err(MCP_NO_INSTALL.to_string()),
                         None => return Err("argument 'auto_install' must be boolean".to_string()),
                     },
-                    "scope" => check_str(k, v, MAX_ID_CHARS)?,
+                    "scope" if v.as_str() == Some("local") => {}
+                    "scope" => return Err(MCP_LOCAL_ONLY.to_string()),
                     other => {
                         return Err(format!(
                             "unexpected argument {:?}; allowed: [\"auto_install\", \"scope\", \"task\"]",

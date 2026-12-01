@@ -187,13 +187,9 @@ pub fn handle_rpc(idx: &mut Index, req: &Value) -> Option<Value> {
                 }
                 "hive_skill" => {
                     let task = tool_args.get("task").and_then(|v| v.as_str()).unwrap_or("");
-                    // MCP never installs (validate rejects auto_install:true) and defaults to local only:
-                    // a default call spawns no process. Installing is a CLI-only action.
-                    let scope = tool_args
-                        .get("scope")
-                        .and_then(|v| v.as_str())
-                        .unwrap_or("local");
-                    tool_skill(task, false, scope)
+                    // MCP never starts a process: validate rejects auto_install:true and any scope but
+                    // "local", and the scope is fixed here too. Remote discovery and install are CLI-only.
+                    tool_skill(task, false, "local")
                 }
                 other => Err(format!("tool {:?} not found", other)),
             };
@@ -393,7 +389,7 @@ mod tests {
                 "query",
                 "repo",
             ),
-            ("hive_skill", json!({"task": "t"}), "task", "scope"),
+            ("hive_context", json!({"project": "p"}), "task", "handoff"),
         ] {
             for (key, val, ok) in [
                 (text_key, &ok_text, true),
@@ -412,9 +408,11 @@ mod tests {
                 );
             }
         }
-        let mut args = json!({"project": "p"});
-        args["handoff"] = json!(long_id);
-        assert!(validate_tool_args("hive_context", &args).is_err());
+        let mut args = json!({"task": "t"});
+        args["task"] = json!(ok_text);
+        assert!(validate_tool_args("hive_skill", &args).is_ok());
+        args["task"] = json!(long_text);
+        assert!(validate_tool_args("hive_skill", &args).is_err());
 
         assert_eq!(budget_arg(&json!({"budget": 1_000_000})), 20_000);
         assert_eq!(budget_arg(&json!({"budget": 5})), 100);
@@ -438,6 +436,31 @@ mod tests {
         assert_eq!(ctx["budget"]["maximum"], 20000);
         let graph = &tools[2]["inputSchema"]["properties"];
         assert_eq!(graph["limit"]["maximum"], crate::index::MAX_SEARCH_LIMIT);
+    }
+
+    #[test]
+    fn test_mcp_hive_skill_is_local_only() {
+        let ok = json!({"task": "t", "scope": "local", "auto_install": false});
+        assert!(validate_tool_args("hive_skill", &ok).is_ok());
+        for scope in [
+            json!("all"),
+            json!("remote"),
+            json!(""),
+            json!("LOCAL"),
+            json!(1),
+        ] {
+            let err = validate_tool_args("hive_skill", &json!({"task": "t", "scope": scope}))
+                .unwrap_err();
+            assert!(err.contains("--scope all in a terminal"), "{scope}: {err}");
+        }
+        let tools = tool_list();
+        let skill = &tools[5];
+        assert_eq!(skill["name"], "hive_skill");
+        assert_eq!(
+            skill["inputSchema"]["properties"]["scope"]["enum"],
+            json!(["local"])
+        );
+        assert_eq!(skill["annotations"]["openWorldHint"], false);
     }
 
     /// MCP-01/02 (Phase 9 gate): at most 6 tools and a fixed schema token budget (measured at v2.7.2 + 10%).

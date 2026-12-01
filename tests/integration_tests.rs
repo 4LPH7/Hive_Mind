@@ -1291,7 +1291,8 @@ fn test_missing_input_file_error_names_the_path() {
 }
 
 /// Phase 1 security: a default MCP `hive_skill` call spawns no process and installs nothing, and
-/// `auto_install:true` over MCP is rejected. A fake `npx` on the child's PATH records any spawn.
+/// `auto_install:true` and `scope:"all"` over MCP are rejected. A fake `npx` on the child's PATH records
+/// any spawn; the CLI with `--scope all` is the positive control that proves the detector works.
 #[test]
 fn test_mcp_hive_skill_default_spawns_nothing() {
     use std::io::Write;
@@ -1349,18 +1350,21 @@ fn test_mcp_hive_skill_default_spawns_nothing() {
         "params": {"name": "hive_skill", "arguments": {"task": "zebra quantum ledger check"}}});
     let install_req = serde_json::json!({"jsonrpc": "2.0", "id": 2, "method": "tools/call",
         "params": {"name": "hive_skill", "arguments": {"task": "zebra quantum ledger check", "auto_install": true}}});
+    // Remote discovery is CLI-only: scope "all" over MCP is an error and spawns nothing.
+    let all_req = serde_json::json!({"jsonrpc": "2.0", "id": 3, "method": "tools/call",
+        "params": {"name": "hive_skill", "arguments": {"task": "zebra quantum ledger check", "scope": "all"}}});
     child
         .stdin
         .take()
         .unwrap()
-        .write_all(format!("{default_req}\n{install_req}\n").as_bytes())
+        .write_all(format!("{default_req}\n{install_req}\n{all_req}\n").as_bytes())
         .unwrap();
     let out = String::from_utf8_lossy(&child.wait_with_output().unwrap().stdout).to_string();
     let lines: Vec<serde_json::Value> = out
         .lines()
         .filter_map(|l| serde_json::from_str(l).ok())
         .collect();
-    assert_eq!(lines.len(), 2, "{out}");
+    assert_eq!(lines.len(), 3, "{out}");
     assert_eq!(lines[0]["result"]["isError"], false, "{out}");
     assert!(!out.contains("installed skill"), "{out}");
     assert_eq!(lines[1]["result"]["isError"], true, "{out}");
@@ -1371,6 +1375,14 @@ fn test_mcp_hive_skill_default_spawns_nothing() {
             .contains("hive skill"),
         "{out}"
     );
+    assert_eq!(lines[2]["result"]["isError"], true, "{out}");
+    assert!(
+        lines[2]["result"]["content"][0]["text"]
+            .as_str()
+            .unwrap()
+            .contains("run hive skill with --scope all in a terminal"),
+        "{out}"
+    );
     assert!(!marker.exists(), "MCP hive_skill spawned npx: {out}");
     let written = std::fs::read_to_string(&ledger).unwrap_or_default();
     assert!(written.contains("\"event\":\"skill\""), "{written}");
@@ -1379,26 +1391,29 @@ fn test_mcp_hive_skill_default_spawns_nothing() {
         "ledger shows an install: {written}"
     );
 
-    // Positive control: scope "all" runs remote discovery, so the fake npx must leave its marker.
-    // Without this, a fake that never runs would make the assertions above pass vacuously.
-    let mut child = std::process::Command::new(env!("CARGO_BIN_EXE_hive"))
-        .args(["--config", cfg.to_str().unwrap(), "serve"])
+    // Positive control: the CLI with --scope all runs remote discovery, so the fake npx must leave its
+    // marker. Without this, a fake that never runs would make the assertions above pass vacuously.
+    let cli = std::process::Command::new(env!("CARGO_BIN_EXE_hive"))
+        .args([
+            "--config",
+            cfg.to_str().unwrap(),
+            "skill",
+            "zebra quantum ledger check",
+            "--scope",
+            "all",
+            "--auto-install",
+            "false",
+        ])
         .current_dir(&tmp)
         .env("PATH", &bin)
         .env("HIVE_SESSION_ID", "nospawn-test")
-        .stdin(std::process::Stdio::piped())
-        .stdout(std::process::Stdio::piped())
-        .spawn()
+        .output()
         .unwrap();
-    let all_req = serde_json::json!({"jsonrpc": "2.0", "id": 3, "method": "tools/call",
-        "params": {"name": "hive_skill", "arguments": {"task": "zebra quantum ledger check", "scope": "all"}}});
-    child
-        .stdin
-        .take()
-        .unwrap()
-        .write_all(format!("{all_req}\n").as_bytes())
-        .unwrap();
-    let out = String::from_utf8_lossy(&child.wait_with_output().unwrap().stdout).to_string();
+    let out = format!(
+        "{}{}",
+        String::from_utf8_lossy(&cli.stdout),
+        String::from_utf8_lossy(&cli.stderr)
+    );
     assert!(
         marker.exists(),
         "fake npx never ran; detector is blind: {out}"
