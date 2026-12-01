@@ -35,7 +35,7 @@ pub fn tool_list() -> Value {
     let tools = vec![
         json!({
             "name": "hive_context",
-            "description": "Call first on any task. Token-budgeted memory pack for a project: its active-work row, _memory.md, ADR list and, if a task is given, matching vault notes and ranked code-graph symbols.",
+            "description": "Call first on any task. Token-budgeted pack for a project: active-work row; _memory.md with status, open problems, next steps first and dropped headings listed; ADR ids and titles; playbook bullets; with a task, matching notes and code-graph symbols.",
             "inputSchema": {
                 "type": "object",
                 "required": ["project"],
@@ -53,7 +53,7 @@ pub fn tool_list() -> Value {
         }),
         json!({
             "name": "hive_search",
-            "description": "BM25 search over vault notes. Default scope is project-isolated ('project'); use scope='all' for cross-project.",
+            "description": "BM25 search over vault notes. Returns one row per hit: concise `path:line (type) title`; detailed adds status, updated date and a snippet. scope='all' for cross-project.",
             "inputSchema": {
                 "type": "object",
                 "required": ["query"],
@@ -70,7 +70,7 @@ pub fn tool_list() -> Value {
         }),
         json!({
             "name": "hive_graph",
-            "description": "Ranked code-graph neighbourhood from graphify (Personalized PageRank with hub dampening): symbols with file:line, edges between them, related vault notes, and graph staleness.",
+            "description": "Graphify code-graph neighbourhood (Personalized PageRank). Returns graph staleness, then ranked symbols with file:line; detailed adds communities, edges between them and related vault notes.",
             "inputSchema": {
                 "type": "object",
                 "required": ["repo", "query"],
@@ -86,7 +86,7 @@ pub fn tool_list() -> Value {
         }),
         json!({
             "name": "hive_status",
-            "description": "Index size per project and freshness of each repo's code graph.",
+            "description": "Vault path, total indexed notes and the index file path.",
             "inputSchema": {
                 "type": "object",
                 "required": [],
@@ -97,7 +97,7 @@ pub fn tool_list() -> Value {
         }),
         json!({
             "name": "hive_lint",
-            "description": "Vault health against AGENTS.md rules: frontmatter, line caps, broken links, stale memory, superseded ADRs without successor, ambiguous names, orphans. Run before session end after writing notes.",
+            "description": "Vault health against AGENTS.md rules: frontmatter, line caps, broken links, stale memory, superseded ADRs without successor, ambiguous names, orphans. Returns a count line, ERROR rows and per-code WARN/INFO counts; detailed lists every finding.",
             "inputSchema": {
                 "type": "object",
                 "required": [],
@@ -108,7 +108,7 @@ pub fn tool_list() -> Value {
         }),
         json!({
             "name": "hive_skill",
-            "description": "Best installed skill for a task. Local only; remote search and install are CLI-only (hive skill).",
+            "description": "Returns the best installed skill's instructions for a task, or a no-match line. Local only; remote install is CLI-only.",
             "inputSchema": {
                 "type": "object",
                 "required": ["task"],

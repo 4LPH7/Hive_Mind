@@ -876,7 +876,7 @@ fn test_mcp_serve_concise_search_and_graph() {
     for line in concise.lines() {
         assert!(
             line.starts_with("- projects/demo/notes/price-")
-                && line.contains(" (note) Price fetcher "),
+                && line.contains(".md:9 (note) Price fetcher "),
             "{line}"
         );
     }

@@ -131,14 +131,7 @@ pub fn handle_rpc(idx: &mut Index, req: &Value) -> Option<Value> {
                             if hits.is_empty() {
                                 Ok("no matching notes".to_string())
                             } else if is_concise(tool_args) {
-                                let lines: Vec<String> = hits
-                                    .into_iter()
-                                    .map(|h| {
-                                        let title: String = h.title.chars().take(80).collect();
-                                        format!("- {} ({}) {}", h.path, h.r#type, title)
-                                    })
-                                    .collect();
-                                Ok(lines.join("\n"))
+                                Ok(search_concise(idx, &hits, query))
                             } else {
                                 let lines: Vec<String> = hits
                                     .into_iter()

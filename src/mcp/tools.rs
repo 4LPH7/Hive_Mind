@@ -395,6 +395,53 @@ pub fn tool_context(
     Ok(join(&[&memory_section, &rest]))
 }
 
+/// 1-based line of the first body line (after any frontmatter) holding a word that starts with a query
+/// content word; 1 when none does. A display locator only: it never affects ranking.
+pub fn hit_line(text: &str, query: &str) -> usize {
+    let all = crate::tokens::alnum_words(query, 2);
+    let content: Vec<&String> = all
+        .iter()
+        .filter(|w| !crate::tokens::is_stopword(w))
+        .collect();
+    let terms = if content.is_empty() {
+        all.iter().collect()
+    } else {
+        content
+    };
+    let lines: Vec<&str> = text.lines().collect();
+    let body_start = if lines.first().map(|l| l.trim()) == Some("---") {
+        lines
+            .iter()
+            .skip(1)
+            .position(|l| l.trim() == "---")
+            .map_or(0, |i| i + 2)
+    } else {
+        0
+    };
+    lines
+        .iter()
+        .enumerate()
+        .skip(body_start)
+        .find(|(_, l)| {
+            crate::tokens::alnum_words(l, 1)
+                .iter()
+                .any(|w| terms.iter().any(|t| w.starts_with(t.as_str())))
+        })
+        .map_or(1, |(i, _)| i + 1)
+}
+
+/// hive_search concise rows: `- path:line (type) title`.
+pub fn search_concise(idx: &Index, hits: &[crate::index::Hit], query: &str) -> String {
+    hits.iter()
+        .map(|h| {
+            let title: String = h.title.chars().take(80).collect();
+            let line = hit_line(&idx.note(&h.path), query);
+            format!("- {}:{} ({}) {}", h.path, line, h.r#type, title)
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
 /// `0007` for `projects/x/adrs/0007-some-title.md`; the file stem when it has no leading number.
 fn adr_id(path: &str) -> &str {
     let stem = Path::new(path)
@@ -533,6 +580,28 @@ mod tests {
         let mut idx = Index::new(Some(dir.clone()), Some(dir.join("t.sqlite"))).unwrap();
         idx.refresh(true).unwrap();
         (idx, dir)
+    }
+
+    /// Concise search rows point at the first body line holding a query content word.
+    #[test]
+    fn test_search_concise_rows_carry_path_line() {
+        let text = "---\ntitle: kettle\n---\n# Brew\nnotes\nthe Kettles boil\nkettle again\n";
+        assert_eq!(hit_line(text, "the kettle"), 6);
+        assert_eq!(hit_line(text, "zebra"), 1);
+        assert_eq!(hit_line("# Kettle\n", "kettle"), 1);
+        let (mut idx, dir) = vault_with(
+            "line",
+            &[(
+                "n.md".to_string(),
+                "---\ntype: note\n---\n# Brew\nintro\nzebracache rule\n".to_string(),
+            )],
+        );
+        let hits = idx.search("zebracache", "", 5, "").unwrap();
+        assert_eq!(
+            search_concise(&idx, &hits, "zebracache"),
+            "- n.md:6 (note) Brew"
+        );
+        let _ = fs::remove_dir_all(&dir);
     }
 
     /// The context pack's graph part is one hint line, never the task text, when no seed or no graph exists.
