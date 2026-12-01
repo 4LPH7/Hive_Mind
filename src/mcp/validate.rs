@@ -2,6 +2,10 @@
 
 use serde_json::Value;
 
+/// hive_skill never installs over MCP; installing runs third-party code and stays a CLI action.
+const MCP_NO_INSTALL: &str = "auto_install:true is not supported over MCP; \
+    install from the CLI: hive skill \"<task>\" --scope all";
+
 /// DETAIL-01: MCP responses of hive_search/graph/lint default to concise; tool_* and the CLI stay detailed.
 pub(crate) fn check_detail(v: &Value) -> Result<(), String> {
     match v.as_str() {
@@ -159,11 +163,11 @@ pub fn validate_tool_args(name: &str, args: &Value) -> Result<(), String> {
                             return Err("argument 'task' must be string".to_string());
                         }
                     }
-                    "auto_install" => {
-                        if !v.is_boolean() {
-                            return Err("argument 'auto_install' must be boolean".to_string());
-                        }
-                    }
+                    "auto_install" => match v.as_bool() {
+                        Some(false) => {}
+                        Some(true) => return Err(MCP_NO_INSTALL.to_string()),
+                        None => return Err("argument 'auto_install' must be boolean".to_string()),
+                    },
                     "scope" => {
                         if !v.is_string() {
                             return Err("argument 'scope' must be string".to_string());

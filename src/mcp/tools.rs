@@ -439,8 +439,8 @@ pub fn tool_skill(task: &str, auto_install: bool, scope: &str) -> Result<String,
                 ));
             }
             lines.push(format!(
-                "\nTo install: npx skills add {}",
-                candidates[0].package_name
+                "\nTo install (audited, CLI only): hive skill {:?} --scope all",
+                task_str
             ));
             return Ok(lines.join("\n"));
         }

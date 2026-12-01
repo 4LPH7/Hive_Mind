@@ -194,15 +194,13 @@ pub fn handle_rpc(idx: &mut Index, req: &Value) -> Option<Value> {
                 }
                 "hive_skill" => {
                     let task = tool_args.get("task").and_then(|v| v.as_str()).unwrap_or("");
-                    let auto_install = tool_args
-                        .get("auto_install")
-                        .and_then(|v| v.as_bool())
-                        .unwrap_or(true);
+                    // MCP never installs (validate rejects auto_install:true) and defaults to local only:
+                    // a default call spawns no process. Installing is a CLI-only action.
                     let scope = tool_args
                         .get("scope")
                         .and_then(|v| v.as_str())
-                        .unwrap_or("all");
-                    tool_skill(task, auto_install, scope)
+                        .unwrap_or("local");
+                    tool_skill(task, false, scope)
                 }
                 other => Err(format!("tool {:?} not found", other)),
             };

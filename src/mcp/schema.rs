@@ -97,18 +97,18 @@ pub fn tool_list() -> Value {
         }),
         json!({
             "name": "hive_skill",
-            "description": "Auto-select best skill for task, or discover and install from remote registry (find-skills).",
+            "description": "Best installed skill for a task. Never installs; scope 'all' lists remote candidates and the CLI install command.",
             "inputSchema": {
                 "type": "object",
                 "required": ["task"],
                 "properties": {
-                    "task": {"type": "string", "description": "Task description or user prompt (required)"},
-                    "auto_install": {"type": "boolean", "description": "Whether to auto-install missing skills from registry (default: true)"},
-                    "scope": {"type": "string", "description": "Search scope: 'local' (installed only) or 'all' (local + remote fallback, default: 'all')"}
+                    "task": {"type": "string", "description": "Task or prompt"},
+                    "auto_install": {"type": "boolean", "description": "Only false; install via CLI"},
+                    "scope": {"type": "string", "description": "'local' (default) or 'all' (adds remote search)"}
                 },
                 "additionalProperties": false
             },
-            "annotations": read_only
+            "annotations": {"readOnlyHint": true, "destructiveHint": false, "idempotentHint": true, "openWorldHint": true}
         }),
     ];
 

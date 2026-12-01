@@ -1289,3 +1289,94 @@ fn test_missing_input_file_error_names_the_path() {
     }
     let _ = std::fs::remove_dir_all(&tmp);
 }
+
+/// Phase 1 security: a default MCP `hive_skill` call spawns no process and installs nothing, and
+/// `auto_install:true` over MCP is rejected. A fake `npx` on the child's PATH records any spawn.
+#[test]
+fn test_mcp_hive_skill_default_spawns_nothing() {
+    use std::io::Write;
+    let tmp = std::env::temp_dir().join(format!("hive_skill_nospawn_{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&tmp);
+    let bin = tmp.join("bin");
+    std::fs::create_dir_all(&bin).unwrap();
+    std::fs::create_dir_all(tmp.join("vault")).unwrap();
+    let marker = tmp.join("npx-was-spawned");
+    if cfg!(windows) {
+        std::fs::write(
+            bin.join("npx.cmd"),
+            format!(
+                "@echo off\r\necho x> \"{}\"\r\necho []\r\n",
+                marker.display()
+            ),
+        )
+        .unwrap();
+    } else {
+        let script = bin.join("npx");
+        std::fs::write(
+            &script,
+            format!("#!/bin/sh\necho x > '{}'\necho '[]'\n", marker.display()),
+        )
+        .unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
+        }
+    }
+    let fwd = |p: &std::path::Path| p.display().to_string().replace('\\', "/");
+    let ledger = tmp.join("ledger.jsonl");
+    let cfg = tmp.join("hive.toml");
+    std::fs::write(
+        &cfg,
+        format!(
+            "vault = \"{}\"\ndb = \"{}\"\nledger = \"{}\"\n",
+            fwd(&tmp.join("vault")),
+            fwd(&tmp.join("hive.sqlite")),
+            fwd(&ledger)
+        ),
+    )
+    .unwrap();
+    let mut child = std::process::Command::new(env!("CARGO_BIN_EXE_hive"))
+        .args(["--config", cfg.to_str().unwrap(), "serve"])
+        .current_dir(&tmp)
+        .env("PATH", &bin)
+        .env("HIVE_SESSION_ID", "nospawn-test")
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::piped())
+        .spawn()
+        .unwrap();
+    let default_req = serde_json::json!({"jsonrpc": "2.0", "id": 1, "method": "tools/call",
+        "params": {"name": "hive_skill", "arguments": {"task": "zebra quantum ledger check"}}});
+    let install_req = serde_json::json!({"jsonrpc": "2.0", "id": 2, "method": "tools/call",
+        "params": {"name": "hive_skill", "arguments": {"task": "zebra quantum ledger check", "auto_install": true}}});
+    child
+        .stdin
+        .take()
+        .unwrap()
+        .write_all(format!("{default_req}\n{install_req}\n").as_bytes())
+        .unwrap();
+    let out = String::from_utf8_lossy(&child.wait_with_output().unwrap().stdout).to_string();
+    let lines: Vec<serde_json::Value> = out
+        .lines()
+        .filter_map(|l| serde_json::from_str(l).ok())
+        .collect();
+    assert_eq!(lines.len(), 2, "{out}");
+    assert_eq!(lines[0]["result"]["isError"], false, "{out}");
+    assert!(!out.contains("installed skill"), "{out}");
+    assert_eq!(lines[1]["result"]["isError"], true, "{out}");
+    assert!(
+        lines[1]["result"]["content"][0]["text"]
+            .as_str()
+            .unwrap()
+            .contains("hive skill"),
+        "{out}"
+    );
+    assert!(!marker.exists(), "MCP hive_skill spawned npx: {out}");
+    let written = std::fs::read_to_string(&ledger).unwrap_or_default();
+    assert!(written.contains("\"event\":\"skill\""), "{written}");
+    assert!(
+        !written.contains(".agent"),
+        "ledger shows an install: {written}"
+    );
+    let _ = std::fs::remove_dir_all(&tmp);
+}
