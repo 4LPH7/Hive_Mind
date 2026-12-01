@@ -20,6 +20,11 @@ pub const AUTOCUT_RATIO: f64 = 0.30;
 pub const REFRESH_EVERY_S: f64 = 2.0;
 /// Upper bound on search hits; caller limits above this are clamped (MCP sends untrusted integers).
 pub const MAX_SEARCH_LIMIT: usize = 100;
+/// BM25 rows fetched before re-ranking, at least; the coverage boost can only lift notes in this pool.
+const MIN_FETCH: usize = 50;
+/// Score multiplier per unit of query coverage: a note matching every query word gets 1 + this.
+/// Tuned on the dev set and fixture only (0.25..1.0 neutral there, 2.0 hurt the fixture).
+pub const COVERAGE_WEIGHT: f64 = 1.0;
 pub const SKIP_DIRS: &[&str] = &[
     ".git",
     ".obsidian",
@@ -430,7 +435,10 @@ impl Index {
             .collect::<Vec<_>>()
             .join(" OR ");
 
-        let fetch_limit = limit * 4;
+        let coverage = self.coverage(&terms)?;
+        let cov_boost =
+            |path: &str| 1.0 + COVERAGE_WEIGHT * coverage.get(path).copied().unwrap_or(0.0);
+        let fetch_limit = (limit * 4).max(MIN_FETCH);
         let mut hits = Vec::new();
 
         if scope == "project" && !project.is_empty() {
@@ -461,7 +469,7 @@ impl Index {
 
             for r in rows.flatten() {
                 let (path, title, proj, ntype, status, updated, agent, source, mut score, snip) = r;
-                score *= type_prior(&ntype) * status_prior(&status);
+                score *= type_prior(&ntype) * status_prior(&status) * cov_boost(&path);
                 if proj == project {
                     score *= PROJECT_BOOST;
                 }
@@ -507,7 +515,7 @@ impl Index {
 
             for r in rows.flatten() {
                 let (path, title, proj, ntype, status, updated, agent, source, mut score, snip) = r;
-                score *= type_prior(&ntype) * status_prior(&status);
+                score *= type_prior(&ntype) * status_prior(&status) * cov_boost(&path);
                 if !project.is_empty() && proj == project {
                     score *= PROJECT_BOOST;
                 }
@@ -548,6 +556,38 @@ impl Index {
 
         hits.truncate(limit);
         Ok(hits)
+    }
+
+    /// Fraction of the distinct query words (stopwords dropped unless that leaves none) each note matches.
+    /// One MATCH per word over the whole table, so a note outside the BM25 top rows still gets its value.
+    fn coverage(&self, terms: &[&str]) -> Result<HashMap<String, f64>, String> {
+        let mut seen = HashSet::new();
+        let all: Vec<String> = terms
+            .iter()
+            .map(|t| t.to_lowercase())
+            .filter(|t| seen.insert(t.clone()))
+            .collect();
+        let content: Vec<String> = all
+            .iter()
+            .filter(|t| !crate::tokens::is_stopword(t))
+            .cloned()
+            .collect();
+        let words = if content.is_empty() { all } else { content };
+        let mut stmt = self
+            .conn
+            .prepare("SELECT DISTINCT path FROM notes_fts WHERE notes_fts MATCH ?")
+            .map_err(|e| e.to_string())?;
+        let mut counts: HashMap<String, usize> = HashMap::new();
+        for w in &words {
+            let rows = stmt
+                .query_map(params![format!("\"{w}\"")], |row| row.get::<_, String>(0))
+                .map_err(|e| e.to_string())?;
+            for p in rows.flatten() {
+                *counts.entry(p).or_default() += 1;
+            }
+        }
+        let n = words.len() as f64;
+        Ok(counts.into_iter().map(|(p, c)| (p, c as f64 / n)).collect())
     }
 
     pub fn note(&self, rel: &str) -> String {
@@ -652,6 +692,51 @@ mod tests {
         assert_eq!(hits[0].path, "test.md");
         assert_eq!(hits[0].title, "Test Title");
         let _ = fs::remove_dir_all(&temp_dir);
+    }
+
+    /// A throwaway vault holding `files` (relative path, text), indexed.
+    fn vault_with(tag: &str, files: &[(&str, &str)]) -> (Index, PathBuf) {
+        let dir = std::env::temp_dir().join(format!("hive_{tag}_{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        for (rel, text) in files {
+            let p = dir.join(rel);
+            fs::create_dir_all(p.parent().unwrap()).unwrap();
+            fs::write(p, text).unwrap();
+        }
+        let mut idx = Index::new(Some(dir.clone()), Some(dir.join("t.sqlite"))).unwrap();
+        idx.refresh(true).unwrap();
+        (idx, dir)
+    }
+
+    /// A note matching every query word beats one that repeats a single word in its title and body.
+    #[test]
+    fn test_query_coverage_outranks_single_term_repetition() {
+        let filler: Vec<(String, String)> = (0..8)
+            .map(|i| {
+                (
+                    format!("f{i}.md"),
+                    format!("# Filler {i}\ngarden shed rake soil"),
+                )
+            })
+            .collect();
+        let mut files: Vec<(&str, &str)> = filler
+            .iter()
+            .map(|(p, t)| (p.as_str(), t.as_str()))
+            .collect();
+        files.extend([
+            ("one.md", "# Kettle\nkettle kettle kettle notes"),
+            (
+                "all.md",
+                "# Brewing\nthe kettle boils water, then the timer rings while the scale weighs \
+                     the leaves",
+            ),
+            ("c.md", "# Other\nthe timer and the scale in the garden"),
+            ("d.md", "# More\na timer, a scale, a shed"),
+        ]);
+        let (mut idx, dir) = vault_with("cover", &files);
+        let hits = idx.search("kettle timer scale", "", 5, "").unwrap();
+        assert_eq!(hits[0].path, "all.md");
+        let _ = fs::remove_dir_all(&dir);
     }
 
     /// An MCP client can send limit = u64::MAX; `limit * 4` overflowed and killed the server.
