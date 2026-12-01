@@ -55,8 +55,10 @@ jobs:
         run: python scripts/testcache.py run $env:TESTCACHE_FORCE -- cargo clippy --all-targets -- -D warnings
       - name: Run Rust unit and integration tests
         run: python scripts/testcache.py run $env:TESTCACHE_FORCE -- cargo test --verbose
-      - name: Install cargo-audit
-        run: cargo install cargo-audit --locked
+      - name: Install cargo-audit (prebuilt, checksum-verified)
+        uses: taiki-e/install-action@43dc658ea8a4fa76c68a84c0acd17c34169b6e2a # v2.90.12
+        with:
+          tool: cargo-audit
       - name: Audit dependencies (RustSec)
         run: cargo audit
       - name: Build release binary
