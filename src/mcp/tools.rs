@@ -204,8 +204,7 @@ pub fn tool_context(
         return Ok(view);
     }
 
-    // 1. Memory Section
-    let mut mem_parts = Vec::new();
+    // 1. Memory parts that are never cut: active-work row and the compact ADR list
     let active_work_text = idx.note("_meta/active-work.md");
     let mut active_row = String::new();
     for line in active_work_text.lines() {
@@ -217,34 +216,21 @@ pub fn tool_context(
             }
         }
     }
-    if !active_row.is_empty() {
-        mem_parts.push(format!("active-work: {}", active_row));
-    }
-
-    let mem_rel = format!("projects/{}/_memory.md", slug);
-    let memory_text = idx.note(&mem_rel);
-    if !memory_text.is_empty() {
-        let (meta, _, body) = parse_note(&memory_text);
-        let age = note_age(meta.get("updated").map(|s| s.as_str()).unwrap_or(""));
-        let framed_body = crate::common::frame_untrusted(&mem_rel, &meta, &body);
-        mem_parts.push(format!("## {} ({})\n{}", mem_rel, age, framed_body));
+    let active_part = if active_row.is_empty() {
+        String::new()
     } else {
-        mem_parts.push(format!(
-            "## {}\n(none yet: create it from templates/project-memory.md)",
-            mem_rel
-        ));
-    }
-
-    if let Ok(adrs) = idx.by_project(&slug, "adr") {
-        if !adrs.is_empty() {
+        format!("active-work: {}", active_row)
+    };
+    let adr_part = match idx.by_project(&slug, "adr") {
+        Ok(adrs) if !adrs.is_empty() => {
             let adr_lines: Vec<String> = adrs
                 .into_iter()
-                .map(|(p, t, s, _)| format!("- {} [{}] {}", p, s, t))
+                .map(|(p, t, _, _)| format!("- {} {}", adr_id(&p), t))
                 .collect();
-            mem_parts.push(format!("## ADRs\n{}", adr_lines.join("\n")));
+            format!("## ADRs\n{}", adr_lines.join("\n"))
         }
-    }
-    let memory_section = mem_parts.join("\n\n");
+        _ => String::new(),
+    };
 
     // 2. Playbook Section
     let mut playbook_section = String::new();
@@ -323,12 +309,7 @@ pub fn tool_context(
         .collect::<Vec<_>>()
         .join("\n\n");
 
-    let sections = [
-        Section {
-            name: "memory",
-            text: &memory_section,
-            weight: default_section_weight("memory"),
-        },
+    let others = [
         Section {
             name: "playbook",
             text: &playbook_section,
@@ -351,7 +332,47 @@ pub fn tool_context(
         },
     ];
 
-    Ok(pack(&sections, budget))
+    // Memory goes first and is cut by whole H2 blocks, lowest priority first; the rest share what it leaves.
+    let mem_rel = format!("projects/{}/_memory.md", slug);
+    let memory_text = idx.note(&mem_rel);
+    let join = |parts: &[&str]| {
+        parts
+            .iter()
+            .filter(|p| !p.is_empty())
+            .copied()
+            .collect::<Vec<_>>()
+            .join("\n\n")
+    };
+    let memory_section = if memory_text.is_empty() {
+        let none = format!(
+            "## {}\n(none yet: create it from templates/project-memory.md)",
+            mem_rel
+        );
+        join(&[&active_part, &none, &adr_part])
+    } else {
+        let (meta, _, body) = parse_note(&memory_text);
+        let age = note_age(meta.get("updated").map(|s| s.as_str()).unwrap_or(""));
+        let allow = crate::packer::memory_allowance(budget, &others);
+        crate::packer::fit_blocks(&body, allow, |kept| {
+            let framed = crate::common::frame_untrusted(&mem_rel, &meta, kept);
+            let mem = format!("## {} ({})\n{}", mem_rel, age, framed);
+            join(&[&active_part, &mem, &adr_part])
+        })
+    };
+    let rest = pack(
+        &others,
+        budget.saturating_sub(crate::common::est_tokens(&memory_section)),
+    );
+    Ok(join(&[&memory_section, &rest]))
+}
+
+/// `0007` for `projects/x/adrs/0007-some-title.md`; the file stem when it has no leading number.
+fn adr_id(path: &str) -> &str {
+    let stem = Path::new(path)
+        .file_stem()
+        .and_then(|s| s.to_str())
+        .unwrap_or(path);
+    stem.split('-').next().unwrap_or(stem)
 }
 
 /// Fixed install hint: the untrusted task is never interpolated into a command line.
@@ -470,6 +491,73 @@ pub fn tool_skill(task: &str, auto_install: bool, scope: &str) -> Result<String,
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A throwaway indexed vault holding `files` (relative path, text).
+    fn vault_with(tag: &str, files: &[(String, String)]) -> (Index, std::path::PathBuf) {
+        let dir = std::env::temp_dir().join(format!("hive_tools_{tag}_{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        for (rel, text) in files {
+            let p = dir.join(rel);
+            fs::create_dir_all(p.parent().unwrap()).unwrap();
+            fs::write(p, text).unwrap();
+        }
+        let mut idx = Index::new(Some(dir.clone()), Some(dir.join("t.sqlite"))).unwrap();
+        idx.refresh(true).unwrap();
+        (idx, dir)
+    }
+
+    /// At the default budget a long _memory.md loses whole low-priority blocks, never its open problems,
+    /// next steps or any ADR line.
+    #[test]
+    fn test_context_pack_keeps_priority_blocks_and_every_adr() {
+        let slug = "packdemo-zq7";
+        let fm = |t: &str| {
+            format!("---\ntype: {t}\nproject: {slug}\nagent: claude\nstatus: active\nupdated: 2026-11-30\nsource: test\n---\n")
+        };
+        let history: String = (0..300)
+            .map(|i| {
+                format!("- step {i}: tuned the widget gearbox and logged the sprocket result\n")
+            })
+            .collect();
+        let memory = format!(
+            "{}# demo - project memory\n\n## What it is\nA widget.\n\n## History\n{history}\n## Current status\nGearbox works.\n\n## How to run and test\ncargo test\n\n## Key decisions\n- gearbox over belt\n\n## Open problems\n- OPENMARK sprocket slips\n\n## Next steps\n1. NEXTMARK fit a new sprocket\n",
+            fm("project-memory")
+        );
+        let mut files = vec![(format!("projects/{slug}/_memory.md"), memory)];
+        for i in 1..=12 {
+            files.push((
+                format!("projects/{slug}/adrs/{i:04}-choice-{i}.md"),
+                format!("{}# Choice number {i}\n\nBody.\n", fm("adr")),
+            ));
+        }
+        let (mut idx, dir) = vault_with("pack", &files);
+        let out =
+            tool_context(&mut idx, slug, "", crate::mcp::validate::DEFAULT_BUDGET, "").unwrap();
+        let _ = fs::remove_dir_all(&dir);
+        assert!(
+            out.contains("OPENMARK") && out.contains("NEXTMARK"),
+            "{out}"
+        );
+        for i in 1..=12 {
+            assert!(
+                out.contains(&format!("- {i:04} Choice number {i}\n"))
+                    || out.ends_with(&format!("- {i:04} Choice number {i}")),
+                "ADR {i}: {out}"
+            );
+        }
+        assert!(
+            out.contains("[dropped: ") && out.contains("History"),
+            "{out}"
+        );
+        assert!(!out.contains("step 299"), "{out}");
+        let at = |s: &str| out.find(s).unwrap();
+        assert!(
+            at("## Current status") < at("## Open problems")
+                && at("## Open problems") < at("## Next steps")
+        );
+        assert!(at("## Next steps") < at("## Key decisions"));
+        assert!(!out.contains("[truncated"), "{out}");
+    }
 
     #[test]
     fn test_remote_hint_never_contains_task() {

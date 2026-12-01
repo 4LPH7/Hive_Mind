@@ -18,6 +18,77 @@ pub fn default_section_weight(name: &str) -> f64 {
     }
 }
 
+/// `_memory.md` H2 headings packed first, in this order (case-insensitive prefix match).
+pub const MEMORY_PRIORITY: &[&str] = &[
+    "current status",
+    "open problems",
+    "next steps",
+    "key decisions",
+];
+
+/// `body` cut before each `## ` line into (heading, block text); text before the first H2 has heading "".
+pub fn split_h2(body: &str) -> Vec<(String, String)> {
+    let mut blocks: Vec<(String, String)> = Vec::new();
+    for line in body.lines() {
+        if let Some(h) = line.strip_prefix("## ") {
+            blocks.push((h.trim().to_string(), String::new()));
+        } else if blocks.is_empty() {
+            blocks.push((String::new(), String::new()));
+        }
+        if let Some((_, text)) = blocks.last_mut() {
+            text.push_str(line);
+            text.push('\n');
+        }
+    }
+    blocks
+}
+
+fn memory_rank(heading: &str) -> usize {
+    let h = heading.to_lowercase();
+    MEMORY_PRIORITY
+        .iter()
+        .position(|p| h.starts_with(p))
+        .unwrap_or(MEMORY_PRIORITY.len())
+}
+
+/// The H2 blocks of `body`, MEMORY_PRIORITY ones first and the rest in source order, minus as many
+/// lowest-priority whole blocks as it takes for `render(kept)` to fit `allow` tokens. Dropped headings are
+/// listed in a last `[dropped: ...]` line of the kept text; `render` adds the parts that are never cut.
+pub fn fit_blocks(body: &str, allow: usize, render: impl Fn(&str) -> String) -> String {
+    let mut blocks = split_h2(body);
+    blocks.sort_by_key(|(h, _)| memory_rank(h)); // stable: source order within a rank
+    let mut keep = blocks.len();
+    loop {
+        let mut text: String = blocks[..keep].iter().map(|(_, t)| t.as_str()).collect();
+        let dropped: Vec<&str> = blocks[keep..]
+            .iter()
+            .map(|(h, _)| if h.is_empty() { "(intro)" } else { h.as_str() })
+            .collect();
+        if !dropped.is_empty() {
+            text.push_str(&format!("[dropped: {}]\n", dropped.join(", ")));
+        }
+        let out = render(&text);
+        if keep == 0 || est_tokens(&out) <= allow {
+            return out;
+        }
+        keep -= 1;
+    }
+}
+
+/// Tokens for the memory section: at least its weight share of `budget`, and everything the non-empty
+/// `others` leave when they are small. The others are then packed into what memory did not use.
+pub fn memory_allowance(budget: usize, others: &[Section]) -> usize {
+    let active: Vec<&Section> = others
+        .iter()
+        .filter(|s| !s.text.trim().is_empty())
+        .collect();
+    let w_mem = default_section_weight("memory");
+    let w_sum = w_mem + active.iter().map(|s| s.weight).sum::<f64>();
+    let share = (budget as f64 * w_mem / w_sum).floor() as usize;
+    let rest: usize = active.iter().map(|s| est_tokens(s.text)).sum();
+    share.max(budget.saturating_sub(rest))
+}
+
 pub fn pack(sections: &[Section], budget: usize) -> String {
     if sections.is_empty() || budget == 0 {
         return String::new();
@@ -163,6 +234,20 @@ pub fn pack(sections: &[Section], budget: usize) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn test_fit_blocks_orders_and_drops_lowest_priority() {
+        let long = "word ".repeat(200);
+        let body =
+            format!("# T {long}\n## Notes\n{long}\n## Next steps\nx\n## Current status\ns\n");
+        let all = fit_blocks(&body, 10_000, |t| t.to_string());
+        assert_eq!(
+            all,
+            format!("## Current status\ns\n## Next steps\nx\n# T {long}\n## Notes\n{long}\n")
+        );
+        let want = "## Current status\ns\n## Next steps\nx\n[dropped: (intro), Notes]\n";
+        assert_eq!(fit_blocks(&body, est_tokens(want), |t| t.to_string()), want);
+    }
 
     #[test]
     fn test_pack_empty() {
