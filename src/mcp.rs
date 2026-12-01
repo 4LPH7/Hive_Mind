@@ -376,43 +376,62 @@ mod tests {
     fn test_mcp_argument_bounds() {
         let ok_text = "a".repeat(4000);
         let long_text = "a".repeat(4001);
-        let ok_id = "a".repeat(128);
-        let long_id = "a".repeat(129);
         // multi-byte chars count as one each: 4000 'é' is within the cap
         let ok_unicode = "é".repeat(4000);
-        for (name, base, text_key, id_key) in [
-            ("hive_context", json!({"project": "p"}), "task", "project"),
-            ("hive_search", json!({"query": "q"}), "query", "project"),
+        for (name, base, key, max) in [
+            ("hive_context", json!({"project": "p"}), "task", 4000),
+            ("hive_context", json!({"project": "p"}), "project", 128),
+            ("hive_context", json!({"project": "p"}), "handoff", 128),
+            ("hive_search", json!({"query": "q"}), "query", 4000),
+            ("hive_search", json!({"query": "q"}), "project", 128),
+            ("hive_search", json!({"query": "q"}), "scope", 128),
             (
                 "hive_graph",
                 json!({"repo": "r", "query": "q"}),
                 "query",
-                "repo",
+                4000,
             ),
-            ("hive_context", json!({"project": "p"}), "task", "handoff"),
+            (
+                "hive_graph",
+                json!({"repo": "r", "query": "q"}),
+                "repo",
+                1024,
+            ),
+            ("hive_skill", json!({"task": "t"}), "task", 4000),
         ] {
-            for (key, val, ok) in [
-                (text_key, &ok_text, true),
-                (text_key, &ok_unicode, true),
-                (text_key, &long_text, false),
-                (id_key, &ok_id, true),
-                (id_key, &long_id, false),
-            ] {
+            for (len, ok) in [(max, true), (max + 1, false)] {
                 let mut args = base.clone();
-                args[key] = json!(val);
+                args[key] = json!("a".repeat(len));
                 assert_eq!(
                     validate_tool_args(name, &args).is_ok(),
                     ok,
-                    "{name}.{key} len {}",
-                    val.chars().count()
+                    "{name}.{key} len {len}"
                 );
             }
         }
-        let mut args = json!({"task": "t"});
-        args["task"] = json!(ok_text);
-        assert!(validate_tool_args("hive_skill", &args).is_ok());
+        let mut args = json!({"project": "p"});
+        args["task"] = json!(ok_unicode);
+        assert!(validate_tool_args("hive_context", &args).is_ok());
         args["task"] = json!(long_text);
-        assert!(validate_tool_args("hive_skill", &args).is_err());
+        assert!(validate_tool_args("hive_context", &args).is_err());
+        args["task"] = json!(ok_text);
+        assert!(validate_tool_args("hive_context", &args).is_ok());
+
+        for (name, base) in [
+            ("hive_search", json!({"query": "q"})),
+            ("hive_graph", json!({"repo": "r", "query": "q"})),
+        ] {
+            for (limit, ok) in [(json!(1), true), (json!(0), false), (json!(-3), false)] {
+                let mut args = base.clone();
+                args["limit"] = limit.clone();
+                assert_eq!(
+                    validate_tool_args(name, &args).is_ok(),
+                    ok,
+                    "{name} {limit}"
+                );
+            }
+        }
+        assert!(validate_tool_args("hive_context", &json!({"project": "p", "budget": 0})).is_ok());
 
         assert_eq!(budget_arg(&json!({"budget": 1_000_000})), 20_000);
         assert_eq!(budget_arg(&json!({"budget": 5})), 100);
@@ -430,12 +449,79 @@ mod tests {
 
         let tools = tool_list();
         let ctx = &tools[0]["inputSchema"]["properties"];
-        assert_eq!(ctx["task"]["maxLength"], 4000);
-        assert_eq!(ctx["project"]["maxLength"], 128);
-        assert_eq!(ctx["budget"]["minimum"], 100);
-        assert_eq!(ctx["budget"]["maximum"], 20000);
+        assert_eq!(ctx["budget"]["minimum"], 0);
+        assert!(ctx["budget"]["maximum"].is_null());
+        assert!(ctx["budget"]["description"]
+            .as_str()
+            .unwrap()
+            .contains("clamped to 100..20000"));
         let graph = &tools[2]["inputSchema"]["properties"];
-        assert_eq!(graph["limit"]["maximum"], crate::index::MAX_SEARCH_LIMIT);
+        assert_eq!(graph["limit"]["minimum"], 1);
+        assert!(graph["limit"]["maximum"].is_null());
+    }
+
+    /// Schema bounds equal validator bounds: every `maxLength`/`minimum` in `tool_list()` is exactly where
+    /// `validate_tool_args` starts rejecting, every `enum` is exactly what it accepts, and no `maximum` is
+    /// advertised (large integers are clamped, not rejected). Bounds are also checked against the consts.
+    #[test]
+    fn test_schema_bounds_equal_validator() {
+        let base = |tool: &str| match tool {
+            "hive_context" => json!({"project": "p"}),
+            "hive_search" => json!({"query": "q"}),
+            "hive_graph" => json!({"repo": "r", "query": "q"}),
+            "hive_skill" => json!({"task": "t"}),
+            _ => json!({}),
+        };
+        let expected_max_len = |tool: &str, prop: &str| match (tool, prop) {
+            (_, "task" | "query") => MAX_TEXT_CHARS,
+            ("hive_graph", "repo") => MAX_PATH_CHARS,
+            _ => MAX_ID_CHARS,
+        };
+        let expected_min = |prop: &str| match prop {
+            "budget" => MIN_BUDGET_ARG,
+            _ => MIN_LIMIT,
+        };
+        let check = |tool: &str, prop: &str, v: Value, ok: bool| {
+            let mut args = base(tool);
+            args[prop] = v.clone();
+            assert_eq!(
+                validate_tool_args(tool, &args).is_ok(),
+                ok,
+                "{tool}.{prop} = {v}"
+            );
+        };
+        let mut bounds = 0;
+        for t in tool_list().as_array().unwrap() {
+            let tool = t["name"].as_str().unwrap();
+            for (prop, s) in t["inputSchema"]["properties"].as_object().unwrap() {
+                assert!(
+                    s.get("maximum").is_none(),
+                    "{tool}.{prop} advertises a maximum"
+                );
+                if let Some(n) = s.get("maxLength").and_then(Value::as_u64) {
+                    let n = usize::try_from(n).unwrap();
+                    assert_eq!(n, expected_max_len(tool, prop), "{tool}.{prop}");
+                    check(tool, prop, json!("a".repeat(n)), true);
+                    check(tool, prop, json!("a".repeat(n + 1)), false);
+                    bounds += 1;
+                }
+                if let Some(m) = s.get("minimum").and_then(Value::as_i64) {
+                    assert_eq!(m, expected_min(prop), "{tool}.{prop}");
+                    check(tool, prop, json!(m), true);
+                    check(tool, prop, json!(m - 1), false);
+                    bounds += 1;
+                }
+                if let Some(values) = s.get("enum").and_then(Value::as_array) {
+                    for v in values {
+                        check(tool, prop, v.clone(), true);
+                    }
+                    check(tool, prop, json!("not-in-enum"), false);
+                    bounds += 1;
+                }
+            }
+        }
+        // 9 maxLength + 3 minimum + 5 enum (3x detail, skill scope, skill auto_install)
+        assert_eq!(bounds, 17);
     }
 
     #[test]

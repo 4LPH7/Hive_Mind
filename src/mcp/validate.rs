@@ -12,11 +12,17 @@ const MCP_LOCAL_ONLY: &str = "scope over MCP accepts only \"local\"; \
 
 /// Max chars of free text (task, query) an MCP caller may send.
 pub const MAX_TEXT_CHARS: usize = 4000;
-/// Max chars of an identifier (project, repo, handoff id, scope).
+/// Max chars of an identifier (project, handoff id, search scope).
 pub const MAX_ID_CHARS: usize = 128;
+/// Max chars of hive_graph `repo`, which may be a path.
+pub const MAX_PATH_CHARS: usize = 1024;
+/// Smallest `budget` accepted; values are then clamped to MIN_BUDGET..=MAX_BUDGET.
+pub const MIN_BUDGET_ARG: i64 = 0;
 pub const MIN_BUDGET: usize = 100;
 pub const MAX_BUDGET: usize = 20_000;
 pub const DEFAULT_BUDGET: usize = 1500;
+/// Smallest `limit` accepted; larger values are clamped to MAX_SEARCH_LIMIT.
+pub const MIN_LIMIT: i64 = 1;
 
 /// DETAIL-01: MCP responses of hive_search/graph/lint default to concise; tool_* and the CLI stay detailed.
 pub(crate) fn check_detail(v: &Value) -> Result<(), String> {
@@ -60,9 +66,13 @@ fn check_str(k: &str, v: &Value, max: usize) -> Result<(), String> {
     Ok(())
 }
 
-fn check_int(k: &str, v: &Value) -> Result<(), String> {
+/// An integer >= `min`. There is no upper bound: callers clamp large values.
+fn check_int(k: &str, v: &Value, min: i64) -> Result<(), String> {
     if !v.is_i64() && !v.is_u64() {
         return Err(format!("argument '{k}' must be integer"));
+    }
+    if v.as_i64().is_some_and(|n| n < min) {
+        return Err(format!("argument '{k}' must be >= {min}, got {v}"));
     }
     Ok(())
 }
@@ -84,12 +94,7 @@ pub fn validate_tool_args(name: &str, args: &Value) -> Result<(), String> {
                 match k.as_str() {
                     "project" | "handoff" => check_str(k, v, MAX_ID_CHARS)?,
                     "task" => check_str(k, v, MAX_TEXT_CHARS)?,
-                    "budget" => {
-                        check_int(k, v)?;
-                        if v.as_i64().is_some_and(|b| b < 0) {
-                            return Err(format!("argument 'budget' must be >= 0, got {v}"));
-                        }
-                    }
+                    "budget" => check_int(k, v, MIN_BUDGET_ARG)?,
                     other => {
                         return Err(format!(
                             "unexpected argument {:?}; allowed: [\"budget\", \"handoff\", \"project\", \"task\"]",
@@ -107,7 +112,7 @@ pub fn validate_tool_args(name: &str, args: &Value) -> Result<(), String> {
                 match k.as_str() {
                     "query" => check_str(k, v, MAX_TEXT_CHARS)?,
                     "project" | "scope" => check_str(k, v, MAX_ID_CHARS)?,
-                    "limit" => check_int(k, v)?,
+                    "limit" => check_int(k, v, MIN_LIMIT)?,
                     "detail" => check_detail(v)?,
                     other => {
                         return Err(format!(
@@ -127,9 +132,9 @@ pub fn validate_tool_args(name: &str, args: &Value) -> Result<(), String> {
             }
             for (k, v) in obj {
                 match k.as_str() {
-                    "repo" => check_str(k, v, MAX_ID_CHARS)?,
+                    "repo" => check_str(k, v, MAX_PATH_CHARS)?,
                     "query" => check_str(k, v, MAX_TEXT_CHARS)?,
-                    "limit" => check_int(k, v)?,
+                    "limit" => check_int(k, v, MIN_LIMIT)?,
                     "detail" => check_detail(v)?,
                     other => {
                         return Err(format!(

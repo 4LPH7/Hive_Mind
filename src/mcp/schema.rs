@@ -1,6 +1,9 @@
 //! MCP tool descriptors (`tools/list`) and protocol constants.
 
-use super::validate::{MAX_BUDGET, MAX_ID_CHARS, MAX_TEXT_CHARS, MIN_BUDGET};
+use super::validate::{
+    DEFAULT_BUDGET, MAX_BUDGET, MAX_ID_CHARS, MAX_PATH_CHARS, MAX_TEXT_CHARS, MIN_BUDGET,
+    MIN_BUDGET_ARG, MIN_LIMIT,
+};
 use crate::index::MAX_SEARCH_LIMIT;
 use serde_json::{json, Value};
 
@@ -23,6 +26,11 @@ pub fn tool_list() -> Value {
     });
     let detail_prop = json!({"type": "string", "enum": ["concise", "detailed"],
         "description": "concise (default): ids, file:line, one line each; detailed: full"});
+    // Every bound below is one validate.rs enforces; values it clamps instead are named in the description.
+    let limit_prop = |default: usize| {
+        json!({"type": "integer", "minimum": MIN_LIMIT,
+            "description": format!("Max results (default {default}, clamped to {MAX_SEARCH_LIMIT})")})
+    };
 
     let tools = vec![
         json!({
@@ -34,7 +42,8 @@ pub fn tool_list() -> Value {
                 "properties": {
                     "project": {"type": "string", "maxLength": MAX_ID_CHARS, "description": "Project slug: folder name under projects root, lowercased, spaces to hyphens"},
                     "task": {"type": "string", "maxLength": MAX_TEXT_CHARS, "description": "What you are about to do (optional, improves ranking)"},
-                    "budget": {"type": "integer", "minimum": MIN_BUDGET, "maximum": MAX_BUDGET, "description": "Max tokens (default 1500; clamped)"},
+                    "budget": {"type": "integer", "minimum": MIN_BUDGET_ARG,
+                        "description": format!("Max tokens (default {DEFAULT_BUDGET}), clamped to {MIN_BUDGET}..{MAX_BUDGET}")},
                     "handoff": {"type": "string", "maxLength": MAX_ID_CHARS, "description": "Handoff id from `hive handoff write`; returns only that envelope"}
                 },
                 "additionalProperties": false
@@ -51,8 +60,8 @@ pub fn tool_list() -> Value {
                 "properties": {
                     "query": {"type": "string", "maxLength": MAX_TEXT_CHARS, "description": "Keywords"},
                     "project": {"type": "string", "maxLength": MAX_ID_CHARS, "description": "Project slug to filter/boost (optional)"},
-                    "scope": {"type": "string", "description": "'project' (default, project + global) or 'all' (cross-project)"},
-                    "limit": {"type": "integer", "maximum": MAX_SEARCH_LIMIT, "description": "Max hits (default 8)"},
+                    "scope": {"type": "string", "maxLength": MAX_ID_CHARS, "description": "'project' (default, project + global) or 'all' (cross-project)"},
+                    "limit": limit_prop(8),
                     "detail": detail_prop
                 },
                 "additionalProperties": false
@@ -66,9 +75,9 @@ pub fn tool_list() -> Value {
                 "type": "object",
                 "required": ["repo", "query"],
                 "properties": {
-                    "repo": {"type": "string", "maxLength": MAX_ID_CHARS, "description": "Repo folder name or slug under projects root, or a path"},
+                    "repo": {"type": "string", "maxLength": MAX_PATH_CHARS, "description": "Repo folder name or slug under projects root, or a path"},
                     "query": {"type": "string", "maxLength": MAX_TEXT_CHARS, "description": "Symbol names or keywords"},
-                    "limit": {"type": "integer", "maximum": MAX_SEARCH_LIMIT, "description": "Max symbols (default 15)"},
+                    "limit": limit_prop(15),
                     "detail": detail_prop
                 },
                 "additionalProperties": false
