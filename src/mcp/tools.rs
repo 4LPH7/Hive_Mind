@@ -744,9 +744,21 @@ mod tests {
             ));
         }
         let (mut idx, dir) = vault_with("pack", &files);
-        let out =
-            tool_context(&mut idx, slug, "", crate::mcp::validate::DEFAULT_BUDGET, "").unwrap();
+        for task in ["", "sprocket gearbox choice"] {
+            let out = tool_context(
+                &mut idx,
+                slug,
+                task,
+                crate::mcp::validate::DEFAULT_BUDGET,
+                "",
+            )
+            .unwrap();
+            assert_pack(&out);
+        }
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    fn assert_pack(out: &str) {
         assert!(
             out.contains("OPENMARK") && out.contains("NEXTMARK"),
             "{out}"
