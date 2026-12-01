@@ -345,6 +345,12 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     total,
                     default_db_path().display()
                 );
+                let active_work = idx.note("_meta/active-work.md");
+                for line in
+                    ai_hive::mcp::graph_coverage(&active_work, ai_hive::mcp::resolve_repo_graph)
+                {
+                    println!("{line}");
+                }
             }
             Commands::Lint { vault, staged } => {
                 let v = vault.unwrap_or_else(|| cfg.vault.clone());

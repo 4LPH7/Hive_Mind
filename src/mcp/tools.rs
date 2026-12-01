@@ -395,6 +395,56 @@ pub fn tool_context(
     Ok(join(&[&memory_section, &rest]))
 }
 
+/// A repo's folder name, its graph's built-at commit (None when it has no graph) and its HEAD sha.
+pub type RepoGraph = (String, Option<String>, String);
+
+/// Graph coverage of the projects in `_meta/active-work.md`, one line each; `resolve` maps a project slug to
+/// its repo (None for vault-only projects, which are skipped). Commits compare by prefix (short vs full sha).
+pub fn graph_coverage(
+    active_work: &str,
+    resolve: impl Fn(&str) -> Option<RepoGraph>,
+) -> Vec<String> {
+    let mut out = Vec::new();
+    for line in active_work.lines().filter(|l| l.starts_with('|')) {
+        let cell = line.split('|').nth(1).unwrap_or("").trim();
+        let cell = cell.trim_matches(|c| c == '[' || c == ']').trim();
+        let cell = cell.strip_prefix("projects/").unwrap_or(cell);
+        let slug = slugify(cell.split('/').next().unwrap_or(cell));
+        if slug.is_empty() || slug == "project" || slug.starts_with('-') {
+            continue;
+        }
+        let Some((name, built, head)) = resolve(&slug) else {
+            continue;
+        };
+        let short = |c: &str| c.chars().take(8).collect::<String>();
+        out.push(match built {
+            None => format!("graph {name}: missing (run `graphify update .` there)"),
+            Some(c) if c.is_empty() || head.is_empty() => {
+                format!("graph {name}: present, commit unknown")
+            }
+            Some(c) if c.starts_with(&head) || head.starts_with(&c) => {
+                format!("graph {name}: current (built at {} = HEAD)", short(&c))
+            }
+            Some(c) => format!("graph {name}: STALE (built at {}, HEAD {head})", short(&c)),
+        });
+    }
+    out
+}
+
+/// `graph_coverage` resolver for real repos: `repo_dir`, its graph.json commit and `git rev-parse` HEAD.
+pub fn resolve_repo_graph(slug: &str) -> Option<RepoGraph> {
+    let d = repo_dir(slug)?;
+    let name = d.file_name()?.to_string_lossy().to_string();
+    let built = fs::read_to_string(d.join("graphify-out").join("graph.json"))
+        .ok()
+        .map(|s| {
+            Graph::from_json_str(&s)
+                .map(|g| g.commit)
+                .unwrap_or_default()
+        });
+    Some((name, built, crate::ledger::repo_head(&d)))
+}
+
 /// 1-based line of the first body line (after any frontmatter) holding a word that starts with a query
 /// content word; 1 when none does. A display locator only: it never affects ranking.
 pub fn hit_line(text: &str, query: &str) -> usize {
@@ -580,6 +630,26 @@ mod tests {
         let mut idx = Index::new(Some(dir.clone()), Some(dir.join("t.sqlite"))).unwrap();
         idx.refresh(true).unwrap();
         (idx, dir)
+    }
+
+    /// `hive status` reports each active-work repo's graph as current, stale vs HEAD or missing.
+    #[test]
+    fn test_graph_coverage_lines() {
+        let aw = "# Active work\n\n| Project | Status |\n|---|---|\n| alpha | x |\n| [[projects/beta]] | y |\n| Gamma Repo | z |\n| vault-only | w |\n";
+        let lines = graph_coverage(aw, |slug| match slug {
+            "alpha" => Some(("Alpha".into(), Some("abc1234def".into()), "abc1234".into())),
+            "beta" => Some(("beta".into(), Some("0000000".into()), "fff1111".into())),
+            "gamma-repo" => Some(("Gamma Repo".into(), None, "1".into())),
+            _ => None,
+        });
+        assert_eq!(
+            lines,
+            vec![
+                "graph Alpha: current (built at abc1234d = HEAD)",
+                "graph beta: STALE (built at 0000000, HEAD fff1111)",
+                "graph Gamma Repo: missing (run `graphify update .` there)",
+            ]
+        );
     }
 
     /// Concise search rows point at the first body line holding a query content word.
