@@ -63,6 +63,27 @@ pub fn node_prior(n: &Node) -> f64 {
     base * test_mult * path_mult
 }
 
+/// Lock files never used as graph seeds (lowercase file names).
+pub const LOCK_FILES: &[&str] = &[
+    "package-lock.json",
+    "packages-lock.json",
+    "cargo.lock",
+    "yarn.lock",
+    "pnpm-lock.yaml",
+];
+/// Directories of generated or vendored build output never used as graph seeds.
+pub const GENERATED_DIRS: &[&str] = &["generated", "node_modules", "dist", "build", "target"];
+
+/// True for a lock file, a `*.min.js` bundle or a file under a GENERATED_DIRS segment.
+pub fn is_generated(source_file: &str) -> bool {
+    let path = source_file.replace('\\', "/").to_lowercase();
+    let mut parts: Vec<&str> = path.split('/').collect();
+    let name = parts.pop().unwrap_or("");
+    LOCK_FILES.contains(&name)
+        || name.ends_with(".min.js")
+        || parts.iter().any(|d| GENERATED_DIRS.contains(d))
+}
+
 static CAMEL_BOUNDARY: std::sync::OnceLock<Regex> = std::sync::OnceLock::new();
 
 pub fn split_ident(text: &str) -> Vec<String> {
@@ -200,10 +221,15 @@ impl Graph {
         let exact = query.trim().to_lowercase();
         let mut score: HashMap<String, f64> = HashMap::new();
         for tok in split_ident(query) {
+            if crate::tokens::is_stopword(&tok) {
+                continue;
+            }
             if let Some(ids) = self.tokens.get(&tok) {
                 let idf_val = self.idf.get(&tok).copied().unwrap_or(0.0);
                 for nid in ids {
-                    *score.entry(nid.clone()).or_default() += idf_val;
+                    if !is_generated(self.nodes[nid].source_file.as_deref().unwrap_or("")) {
+                        *score.entry(nid.clone()).or_default() += idf_val;
+                    }
                 }
             }
         }
@@ -503,6 +529,30 @@ pub fn fmt_node(n: &Node, seed: bool) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A fixture graph: one real parser node plus lock, minified, generated and stopword-only nodes.
+    const NOISY_GRAPH: &str = r#"{
+        "built_at_commit": "abc1234",
+        "nodes": [
+            {"id": "p", "label": "parse_tree", "file_type": "code", "source_file": "src/parser.rs"},
+            {"id": "lock", "label": "package lock", "file_type": "code", "source_file": "package-lock.json"},
+            {"id": "ulock", "label": "packages lock", "file_type": "code", "source_file": "Packages/packages-lock.json"},
+            {"id": "cargo", "label": "parser lock", "file_type": "code", "source_file": "Cargo.lock"},
+            {"id": "min", "label": "parser", "file_type": "code", "source_file": "web/parser.min.js"},
+            {"id": "gen", "label": "parser_gen", "file_type": "code", "source_file": "src/generated/parser.rs"},
+            {"id": "nm", "label": "parser", "file_type": "code", "source_file": "node_modules/x/parser.js"},
+            {"id": "t", "label": "the_for_loop", "file_type": "code", "source_file": "src/loop.rs"}
+        ],
+        "links": [{"source": "p", "target": "t", "relation": "calls"}]
+    }"#;
+
+    #[test]
+    fn test_seeds_skip_stopwords_and_generated_files() {
+        let g = Graph::from_json_str(NOISY_GRAPH).unwrap();
+        assert_eq!(g.seeds("the package lock for the parser", 6), vec!["p"]);
+        assert!(g.seeds("the for", 6).is_empty());
+        assert!(g.query("the for", 6).0.is_empty());
+    }
 
     #[test]
     fn test_graph_seeds_and_directed_ppr() {

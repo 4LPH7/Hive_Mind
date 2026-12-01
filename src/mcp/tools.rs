@@ -81,6 +81,12 @@ pub fn tool_graph(
     limit: usize,
     concise: bool,
 ) -> Result<String, String> {
+    let (d, g) = load_graph(repo)?;
+    Ok(render_graph(idx, &d, &g, query, limit, concise))
+}
+
+/// The repo folder for `repo` and its parsed graphify graph.
+fn load_graph(repo: &str) -> Result<(std::path::PathBuf, Graph), String> {
     let d = repo_dir(repo).ok_or_else(|| {
         format!(
             "no repo folder matching {:?} under {}",
@@ -96,17 +102,47 @@ pub fn tool_graph(
         ));
     }
     let graph_str = fs::read_to_string(&graph_path).map_err(|e| e.to_string())?;
-    let g = Graph::from_json_str(&graph_str)?;
+    Ok((d, Graph::from_json_str(&graph_str)?))
+}
 
+/// Context-pack code-graph section: the ranked neighbourhood for `task`, or one hint line when the graph is
+/// missing or no symbol matches (the task is never echoed).
+fn graph_section(
+    idx: &mut Index,
+    graph: Result<(std::path::PathBuf, Graph), String>,
+    task: &str,
+) -> String {
+    match graph {
+        Err(_) => {
+            "code graph: none for this project (no repo with graphify-out/graph.json)".to_string()
+        }
+        Ok((_, g)) if g.seeds(task, 6).is_empty() => {
+            "code graph: no symbol matches this task".to_string()
+        }
+        Ok((d, g)) => format!(
+            "## code graph for this task\n{}",
+            render_graph(idx, &d, &g, task, 12, false)
+        ),
+    }
+}
+
+fn render_graph(
+    idx: &mut Index,
+    d: &Path,
+    g: &Graph,
+    query: &str,
+    limit: usize,
+    concise: bool,
+) -> String {
     let (ranked, edges) = g.query(query, limit);
-    let freshness = graph_freshness(&d, &g);
+    let freshness = graph_freshness(d, g);
     let repo_name = d.file_name().and_then(|f| f.to_str()).unwrap_or("repo");
 
     if ranked.is_empty() {
-        return Ok(format!(
+        return format!(
             "no symbols in {} match {:?}. {}",
             repo_name, query, freshness
-        ));
+        );
     }
 
     let mut lines = vec![
@@ -128,7 +164,7 @@ pub fn tool_graph(
                 None => line,
             });
         }
-        return Ok(lines.join("\n"));
+        return lines.join("\n");
     }
 
     for (nid, _, is_seed) in &ranked {
@@ -175,7 +211,7 @@ pub fn tool_graph(
         }
     }
 
-    Ok(lines.join("\n"))
+    lines.join("\n")
 }
 
 pub fn tool_context(
@@ -276,14 +312,7 @@ pub fn tool_context(
             }
         }
 
-        match tool_graph(idx, &slug, task, 12, false) {
-            Ok(res) => {
-                code_graph_section = format!("## code graph for this task\n{}", res);
-            }
-            Err(e) => {
-                code_graph_section = format!("## code graph\n{}", e);
-            }
-        }
+        code_graph_section = graph_section(idx, load_graph(&slug), task);
     }
 
     let now = std::time::SystemTime::now()
@@ -504,6 +533,34 @@ mod tests {
         let mut idx = Index::new(Some(dir.clone()), Some(dir.join("t.sqlite"))).unwrap();
         idx.refresh(true).unwrap();
         (idx, dir)
+    }
+
+    /// The context pack's graph part is one hint line, never the task text, when no seed or no graph exists.
+    #[test]
+    fn test_graph_section_hint_when_no_seeds_or_graph() {
+        let (mut idx, dir) = vault_with("graphsec", &[]);
+        let g = || {
+            Graph::from_json_str(
+                r#"{"built_at_commit": "abc", "nodes": [
+                {"id": "p", "label": "parse_tree", "file_type": "code", "source_file": "src/parser.rs"},
+                {"id": "l", "label": "parser", "file_type": "code", "source_file": "Cargo.lock"}]}"#,
+            )
+            .map(|g| (dir.clone(), g))
+        };
+        let hint = graph_section(&mut idx, g(), "what is the lock for");
+        assert_eq!(hint, "code graph: no symbol matches this task");
+        let none = graph_section(&mut idx, Err("no repo".into()), "parser");
+        assert!(
+            none.starts_with("code graph: none") && !none.contains('\n'),
+            "{none}"
+        );
+        let hit = graph_section(&mut idx, g(), "parser");
+        assert!(hit.starts_with("## code graph for this task\n"), "{hit}");
+        assert!(
+            hit.contains("parse_tree") && !hit.contains("Cargo.lock"),
+            "{hit}"
+        );
+        let _ = fs::remove_dir_all(&dir);
     }
 
     /// At the default budget a long _memory.md loses whole low-priority blocks, never its open problems,
