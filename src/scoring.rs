@@ -200,10 +200,10 @@ fn ledger_scopes(entries: &[LedgerEntry], session: &str, project: Option<&str>) 
 }
 
 /// Tag each (scope, id) target once in its own playbook with `outcome` (a `session_scored` row); skills in
-/// `skill_scope`. Each `replaced` (scope, id, ts) target first has the other polarity's earlier credit undone
-/// (never below 0); a ts names the replaced green outcome whose `test_pass` evidence (this session, that ts)
-/// leaves the sidecar too. Evidence is stamped with the outcome row's ts, so the same ledger gives the same
-/// sidecar bytes. Returns the change count.
+/// `skill_scope`. Each `replaced` (scope, id, head) target first has the other polarity's earlier credit undone
+/// (never below 0); a head names the HEAD of the replaced green credit, whose `test_pass` evidence (this
+/// session, that head) leaves the sidecar too. Evidence is stamped with the outcome row's ts, so the same
+/// ledger gives the same sidecar bytes. Returns the change count.
 pub fn apply_credit(
     vault: &Path,
     ledger: &Path,
@@ -211,10 +211,11 @@ pub fn apply_credit(
     targets: &[(String, String)],
     skills: &[String],
     skill_scope: &str,
-    replaced: &[(String, String, Option<i64>)],
+    replaced: &[(String, String, Option<String>)],
 ) -> usize {
     let (session, success) = (outcome.session_id.as_str(), is_pass(&outcome.query));
     let ts = crate::ledger::row_unix_ts(outcome);
+    let head = outcome.repo_sha.clone();
     let tag = |id: String, session: Option<String>, evidence| crate::ace::TagOp {
         id,
         helpful: success.then_some(1),
@@ -223,9 +224,10 @@ pub fn apply_credit(
         evidence,
         undo: false,
         ts,
+        head: Some(head.clone()),
     };
     let mut by_scope: BTreeMap<String, Vec<crate::ace::TagOp>> = BTreeMap::new();
-    for (s, id, evidence_ts) in replaced {
+    for (s, id, green_head) in replaced {
         by_scope
             .entry(s.clone())
             .or_default()
@@ -233,10 +235,11 @@ pub fn apply_credit(
                 id: id.clone(),
                 helpful: (!success).then_some(1),
                 harmful: success.then_some(1),
-                session: evidence_ts.map(|_| session.to_string()),
-                evidence: evidence_ts.map(|_| "test_pass".to_string()),
+                session: green_head.as_ref().map(|_| session.to_string()),
+                evidence: green_head.as_ref().map(|_| "test_pass".to_string()),
                 undo: true,
-                ts: *evidence_ts,
+                ts,
+                head: green_head.clone(),
             });
     }
     for (s, id) in targets {
@@ -516,25 +519,6 @@ pub fn pending_credit(
         .collect()
 }
 
-/// The ts (unix seconds) of the outcome behind `r`'s effective credit at `head`: the latest `credit` row
-/// naming it was written for the outcome `outcomes` chose from the rows before it. Its evidence carries
-/// that ts (`apply_credit`), so the pair (session, ts) finds it again.
-// ponytail: two outcomes of one session in the same second at different HEADs share a ts; the dedup in
-// `quorum::add_evidence` keeps only the first, so an undo can then drop that one. Store the outcome's full
-// ts on the credit row if that ever matters.
-fn credited_outcome_ts(entries: &[LedgerEntry], session: &str, head: &str, r: &str) -> Option<i64> {
-    let i = entries.iter().rposition(|e| {
-        e.event == "credit"
-            && e.session_id == session
-            && e.repo_sha == head
-            && e.injected_bullets.iter().any(|b| b == r)
-    })?;
-    outcomes(&entries[..i], session)
-        .into_iter()
-        .find(|o| o.repo_sha == head)
-        .and_then(crate::ledger::row_unix_ts)
-}
-
 /// Credit the latest outcome of `session` per HEAD: refs it may credit and that have no credit at that HEAD
 /// are tagged; refs credited by an earlier outcome of the other polarity (red, Stop, then green) have that
 /// tag undone and the new one applied, so counters reflect only the latest outcome. `credit` rows are written
@@ -557,15 +541,13 @@ pub fn credit_session(
             continue;
         }
         let new: Vec<String> = todo.iter().map(|(r, _)| r.clone()).collect();
-        let replaced: Vec<(String, String, Option<i64>)> = todo
+        let replaced: Vec<(String, String, Option<String>)> = todo
             .iter()
             .filter_map(|(r, prev)| {
                 let (s, id) = split_ref(r).filter(|_| prev.is_some())?;
-                // only a replaced green credit wrote evidence
-                let ts = (*prev == Some(true))
-                    .then(|| credited_outcome_ts(&entries, session, &o.repo_sha, r))
-                    .flatten();
-                Some((s.to_string(), id.to_string(), ts))
+                // only a replaced green credit wrote evidence, and it was earned at this same HEAD
+                let head = (*prev == Some(true)).then(|| o.repo_sha.clone());
+                Some((s.to_string(), id.to_string(), head))
             })
             .collect();
         crate::ledger::record_at_head(

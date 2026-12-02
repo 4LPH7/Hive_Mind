@@ -324,6 +324,7 @@ fn simulate_credit(
                 agent: e.agent.clone(),
                 hint: "test_pass".into(),
                 ts: crate::ledger::row_unix_ts(e),
+                head: Some(e.repo_sha.clone()),
             });
         }
         for (s, tags) in by_scope {

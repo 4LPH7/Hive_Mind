@@ -405,6 +405,10 @@ pub struct TagOp {
     /// When the evidence happened (unix seconds), from the ledger row behind a credit. Trusted-only.
     #[serde(skip_deserializing)]
     pub ts: Option<i64>,
+    /// HEAD the credit was earned at (the outcome's repo_sha): keys the `test_pass` evidence it writes or
+    /// drops. Trusted-only.
+    #[serde(skip_deserializing)]
+    pub head: Option<String>,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -471,6 +475,7 @@ pub fn parse_delta(json_str: &str) -> Result<DeltaOps, String> {
                         evidence: None,
                         undo: false,
                         ts: None,
+                        head: None,
                     });
                 }
             }
@@ -962,7 +967,14 @@ pub fn apply_with_lock(
         .iter()
         .flatten()
         .filter(|t| t.undo)
-        .filter_map(|t| Some((t.id.clone(), t.session.clone()?, t.evidence.clone()?, t.ts)))
+        .filter_map(|t| {
+            Some((
+                t.id.clone(),
+                t.session.clone()?,
+                t.evidence.clone()?,
+                t.head.clone()?,
+            ))
+        })
         .collect();
     let meta = crate::quorum::drop_evidence(&loaded, &drops);
     let dropped = meta != loaded;
@@ -990,6 +1002,7 @@ pub fn apply_with_lock(
             agent: agent.clone(),
             hint: t.evidence.clone().unwrap_or_default(),
             ts: t.ts,
+            head: t.head.clone(),
         })
         // QUOR-03: another session independently proposing the same lesson is a confirmation
         .chain(
@@ -1002,6 +1015,7 @@ pub fn apply_with_lock(
                     agent: agent.clone(),
                     hint: String::new(),
                     ts: None,
+                    head: None,
                 }),
         )
         .collect();
@@ -1080,6 +1094,7 @@ pub fn verify_with_lock(
         agent: crate::ledger::resolve_agent(None),
         hint: format!("verify:{artifact_sha}"),
         ts: None,
+        head: None,
     };
     let gates = crate::quorum::gates(&meta, &pairs);
     let meta = crate::quorum::displace(
@@ -1539,6 +1554,7 @@ mod tests {
                     agent: "claude".into(),
                     hint: hint.into(),
                     ts: None,
+                    head: None,
                 }],
                 &BTreeMap::new(),
             )

@@ -90,6 +90,10 @@ pub struct Evidence {
     /// keeps its line byte-identical and counts as "before the deploy marker"
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ts: Option<i64>,
+    /// The HEAD a sourced `test_pass` was earned at: one entry per (session, HEAD), so a green at another HEAD
+    /// keeps its own entry. None on every other kind and on evidence recorded before.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub head: Option<String>,
 }
 
 /// Field order is the wire order; preserve it for sidecar compatibility.
@@ -135,6 +139,8 @@ pub struct Tag {
     /// when the evidence happened (unix seconds): the ledger row it comes from when there is one, so the same
     /// ledger gives the same sidecar bytes; None stamps the time of the apply
     pub ts: Option<i64>,
+    /// HEAD the credit was earned at; set for a sourced `test_pass` (see `Evidence::head`).
+    pub head: Option<String>,
 }
 
 pub type MetaMap = BTreeMap<String, Meta>;
@@ -210,7 +216,8 @@ pub fn reconcile(
 }
 
 /// QUOR-02: record helpful tags. `test_pass` keeps its kind; otherwise the origin session tagging its own
-/// bullet is `self_tag`, any other session `confirm`. A (session, kind) pair is recorded once.
+/// bullet is `self_tag`, any other session `confirm`. A (session, kind) pair is recorded once, except a sourced
+/// `test_pass`: once per outcome ts, so the same session green at two HEADs keeps both entries.
 pub fn add_evidence(meta: &MetaMap, tags: &[Tag], gates: &BTreeMap<String, f64>) -> MetaMap {
     let now = chrono::Utc::now().timestamp();
     let mut out = meta.clone();
@@ -235,12 +242,18 @@ pub fn add_evidence(meta: &MetaMap, tags: &[Tag], gates: &BTreeMap<String, f64>)
         } else {
             "confirm"
         };
+        let head = if kind == "test_pass" {
+            t.head.clone()
+        } else {
+            None
+        };
         let mut entry = Evidence {
             session: session.clone(),
             agent: t.agent.clone(),
             kind: kind.into(),
             artifact: None,
             ts: Some(t.ts.unwrap_or(now)),
+            head,
         };
         // QUOR-06: a `verify:<sha256>` hint (set only by `hive verify`) counts as verify when valid,
         // otherwise as the plain kind above
@@ -254,11 +267,14 @@ pub fn add_evidence(meta: &MetaMap, tags: &[Tag], gates: &BTreeMap<String, f64>)
                 entry = candidate;
             }
         }
-        if !rec
-            .evidence
-            .iter()
-            .any(|e| e.session == session && e.kind == entry.kind)
-        {
+        // a sourced `test_pass` is kept once per HEAD, so a green at another HEAD keeps its own entry; a tag
+        // without a HEAD keeps the old once-per-session rule
+        let recorded = rec.evidence.iter().any(|e| {
+            e.session == session
+                && e.kind == entry.kind
+                && (entry.head.is_none() || e.head == entry.head)
+        });
+        if !recorded {
             rec.evidence.push(entry);
         }
         promote(rec, *gates.get(&t.id).unwrap_or(&PROMOTE_SCORE));
@@ -266,17 +282,21 @@ pub fn add_evidence(meta: &MetaMap, tags: &[Tag], gates: &BTreeMap<String, f64>)
     out
 }
 
-/// Evidence to drop: (bullet id, session, kind, ts).
-pub type EvidenceDrop = (String, String, String, Option<i64>);
+/// Evidence to drop: (bullet id, session, kind, HEAD).
+pub type EvidenceDrop = (String, String, String, String);
 
-/// Remove each matching evidence entry (an undone credit's): `stale_since` then falls back to what is left.
-/// A promotion that evidence caused stays (`promote` never demotes).
+/// Remove the evidence entry of each undone credit: the one for its own (session, kind, HEAD), so a green
+/// at another HEAD stays. `stale_since` then falls back to what is left. A promotion that evidence caused
+/// stays (`promote` never demotes).
 pub fn drop_evidence(meta: &MetaMap, drops: &[EvidenceDrop]) -> MetaMap {
     let mut out = meta.clone();
-    for (id, session, kind, ts) in drops {
+    for (id, session, kind, head) in drops {
         if let Some(rec) = out.get_mut(id) {
-            rec.evidence
-                .retain(|e| !(&e.session == session && &e.kind == kind && &e.ts == ts));
+            rec.evidence.retain(|e| {
+                !(e.session == *session
+                    && e.kind == *kind
+                    && e.head.as_deref() == Some(head.as_str()))
+            });
         }
     }
     out
@@ -650,6 +670,7 @@ mod tests {
             kind: "confirm".into(),
             artifact: None,
             ts,
+            head: None,
         };
         let day = |d: u32| {
             chrono::NaiveDate::from_ymd_opt(2026, 12, d)
@@ -719,6 +740,7 @@ mod tests {
             agent: "b".into(),
             hint: String::new(),
             ts: None,
+            head: None,
         };
         let back = add_evidence(&back, &[tag], &BTreeMap::new());
         assert_eq!(state_of(&back, "str-00004"), "canonical");
@@ -749,6 +771,7 @@ mod tests {
             kind: "confirm".into(),
             artifact: None,
             ts: None,
+            head: None,
         });
         assert!(serde_json::to_string(&m)
             .unwrap()
@@ -778,6 +801,55 @@ mod tests {
         assert_eq!(serde_json::Value::Array(got), fx["expected"]);
     }
 
+    /// Green at HEAD A, green at HEAD B, then red at A: the red drops the evidence of A's credit and B's stays.
+    /// Both greens carry the same outcome ts (the same second), so the key is the HEAD, not the ts.
+    #[test]
+    fn test_test_pass_evidence_is_kept_per_head() {
+        let meta = reconcile(
+            &MetaMap::new(),
+            &["pit-00001".into()],
+            &[],
+            "sa",
+            "claude",
+            0,
+        );
+        let green_at = |head: &str| Tag {
+            id: "pit-00001".into(),
+            session: "sa".into(),
+            agent: "c".into(),
+            hint: "test_pass".into(),
+            ts: Some(100),
+            head: Some(head.into()),
+        };
+        let no_gates = BTreeMap::new();
+        let m = add_evidence(&meta, &[green_at("headA")], &no_gates);
+        let m = add_evidence(&m, &[green_at("headB")], &no_gates);
+        let heads_of = |m: &MetaMap| {
+            m["pit-00001"]
+                .evidence
+                .iter()
+                .map(|e| e.head.clone())
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(
+            heads_of(&m),
+            vec![Some("headA".to_string()), Some("headB".to_string())],
+            "each green keeps its own entry"
+        );
+        let red_at_a = (
+            "pit-00001".to_string(),
+            "sa".to_string(),
+            "test_pass".to_string(),
+            "headA".to_string(),
+        );
+        let m = drop_evidence(&m, &[red_at_a]);
+        assert_eq!(
+            heads_of(&m),
+            vec![Some("headB".to_string())],
+            "the red at A takes only A's evidence"
+        );
+    }
+
     #[test]
     fn test_challenger_needs_incumbent_plus_one_then_displaces() {
         let pairs = vec![(
@@ -799,6 +871,7 @@ mod tests {
             agent: "c".into(),
             hint: hint.into(),
             ts: None,
+            head: None,
         };
         let g = gates(&meta, &pairs);
         assert_eq!(
@@ -927,6 +1000,7 @@ mod tests {
             kind: k.into(),
             artifact: None,
             ts: None,
+            head: None,
         };
         let added = vec!["pit-00001".to_string()];
         let meta = reconcile(&MetaMap::new(), &added, &[], "sess-a", "claude", 0);
