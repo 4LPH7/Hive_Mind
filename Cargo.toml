@@ -3,8 +3,9 @@ name = "ai-hive"
 version = "2.8.1"
 edition = "2021"
 # Our code needs 1.80 (std::sync::LazyLock) and >= 1.77.2, which escapes Command args for .bat/.cmd
-# (CVE-2024-24576). The locked clap 4.6 needs 1.85, so 1.85 is the real floor.
-rust-version = "1.85"
+# (CVE-2024-24576). The locked clap 4.6 needs 1.85; model2vec-rs (feature `semantic`) needs 1.88,
+# the highest rust-version in the dependency graph.
+rust-version = "1.88"
 authors = ["4LPH7"]
 description = "High-performance shared memory MCP server for AI coding agents"
 license = "BUSL-1.1"
@@ -23,6 +24,18 @@ regex = "1.10"
 clap = { version = "4.5", features = ["derive"] }
 chrono = "0.4"
 sha2 = "0.10"
+# Feature `semantic` (ADR 0010): pure-Rust static embeddings. No onig, no esaxx, no hf-hub at runtime;
+# tokenizers is listed only to pick its pure-Rust regex backend for model2vec-rs.
+model2vec-rs = { version = "0.5.1", default-features = false, optional = true }
+tokenizers = { version = "0.21", default-features = false, features = ["fancy-regex"], optional = true }
+
+[build-dependencies]
+sha2 = { version = "0.10", optional = true }
+serde_json = { version = "1.0", optional = true }
+half = { version = "2", optional = true }
+
+[features]
+semantic = ["dep:model2vec-rs", "dep:tokenizers", "dep:sha2", "dep:serde_json", "dep:half"]
 
 [profile.release]
 opt-level = 3
