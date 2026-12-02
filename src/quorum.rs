@@ -530,7 +530,7 @@ pub fn valid_failure_ref(raw: &str) -> String {
 }
 
 /// ADR 0011 decision 7: whether `raw` may source a NEW lesson: a commit sha (`commit:<hex>` or bare hex, 7-40
-/// digits), an error hash (`err:<hex>`, 8-64 digits) or `session:<id>` of a session in `failing` (the ledger
+/// digits), an error hash (`err:<hex>`, exactly ERROR_HASH_LEN hex digits) or `session:<id>` of a session in `failing` (the ledger
 /// shows it failing). Weaker refs (`PR#8`) still upgrade an existing unsourced bullet through `cite`.
 /// All-zero and date-like (`YYYYMMDD`) hex is rejected: no real sha or hash looks like that. A commit sha must
 /// also exist in a repo (`commit_sha`, checked by the caller); this is the format check.

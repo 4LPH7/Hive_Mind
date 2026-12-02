@@ -783,14 +783,12 @@ fn commit_found(vault: &Path, scope: &str, sha: &str) -> Result<(), String> {
     ))
 }
 
-/// Ok when `hex` (an `err:` ref, any case) names an `error` row the Stop hook recorded: the recorded hash
-/// starts with it, or it starts with the recorded hash (a full sha256 was cited).
+/// Ok when `hex` (an `err:` ref, any case) is exactly the hash of an `error` row the Stop hook recorded
+/// (`ledger::error_hash`, ERROR_HASH_LEN hex). A prefix of a recorded hash, or a longer value that starts
+/// with one, names nothing.
 fn error_found(hashes: &std::collections::BTreeSet<String>, hex: &str) -> Result<(), String> {
     let h = hex.to_ascii_lowercase();
-    if hashes
-        .iter()
-        .any(|r| r.starts_with(&h) || h.starts_with(r.as_str()))
-    {
+    if h.len() == crate::ledger::ERROR_HASH_LEN && hashes.contains(&h) {
         return Ok(());
     }
     Err(format!(
@@ -881,7 +879,7 @@ fn check_adds(
             ),
             None => format!(
                 "{what}: failure_ref {r:?} is not a commit sha (commit:<7-40 hex>), an error hash \
-                 (err:<8-64 hex>) or session:<id> of a session the ledger shows failing; cite the failure \
+                 (err:<12 hex>) or session:<id> of a session the ledger shows failing; cite the failure \
                  this lesson came from"
             ),
         });
@@ -1848,7 +1846,7 @@ mod tests {
         }
         let err = apply_with_lock(&vault, &ledger, "global", &delta("PR#8", "x")).unwrap_err();
         assert!(
-            err.contains("commit:<7-40 hex>") && err.contains("err:<8-64 hex>"),
+            err.contains("commit:<7-40 hex>") && err.contains("err:<12 hex>"),
             "{err}"
         );
         let err =
@@ -1866,6 +1864,20 @@ mod tests {
             err.contains("no `error` row") && err.contains("hive ledger errors --session"),
             "{err}"
         );
+        // an err: ref is exactly the recorded hash (12 hex): a longer value that starts with it is not that hash
+        for r in [
+            format!("err:{hash}deadbeef0"),
+            format!("err:{}", &hash[..8]),
+        ] {
+            let err = apply_with_lock(
+                &vault,
+                &ledger,
+                "global",
+                &delta(&r, "use forward slashes in delta paths"),
+            )
+            .unwrap_err();
+            assert!(err.contains("no `error` row"), "{err}");
+        }
         let sha = commit_ref_in(&vault);
         apply_with_lock(
             &vault,
@@ -1888,9 +1900,9 @@ mod tests {
             &vault,
             &ledger,
             "global",
-            // an 8-hex prefix of a recorded hash, in either case
+            // the recorded hash itself, in either case
             &delta(
-                &format!("err:{}", hash[..8].to_uppercase()),
+                &format!("err:{}", hash.to_uppercase()),
                 "use forward slashes in delta paths",
             ),
         )

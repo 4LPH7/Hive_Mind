@@ -45,7 +45,7 @@ Write only NEW lessons that the playbook does not already say. Rules:
   after the next Stop (an ACE checkpoint runs after the Stop that recorded it). Anything else is rejected and
   the whole delta is refused (ADR 0011):
   `ADD rejected (<section>: "<lesson>"): failure_ref "<ref>" is not a commit sha (commit:<7-40 hex>), an error
-  hash (err:<8-64 hex>) or session:<id> of a session the ledger shows failing; cite the failure this lesson came
+  hash (err:<12 hex>) or session:<id> of a session the ledger shows failing; cite the failure this lesson came
   from`; for a commit that is not there: `... commit <sha> could not be verified (...)`; for an error hash hive
   never recorded: ``... no `error` row in the ledger has hash <hex>; ...``; or for a session with no
   such failing run: `... the ledger shows no failing test run recorded by a hook, testcache or pre-commit for
