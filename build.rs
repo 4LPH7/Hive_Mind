@@ -63,8 +63,9 @@ mod model {
         },
     ];
 
-    /// The model compiled in unless HIVE_SEMANTIC_MODEL names another pinned one.
-    const DEFAULT_MODEL: &str = "potion-retrieval-32M";
+    /// The model compiled in unless HIVE_SEMANTIC_MODEL names another pinned one. ADR 0010's rule picked the
+    /// 8M model: its held-out nDCG@5 (0.647) was within 0.02 of potion-retrieval-32M (0.631).
+    const DEFAULT_MODEL: &str = "potion-base-8M";
 
     fn sha256_hex(bytes: &[u8]) -> String {
         Sha256::digest(bytes)

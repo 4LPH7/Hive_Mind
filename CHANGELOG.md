@@ -5,6 +5,17 @@ All notable changes to `ai-hive` will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Added
+- Opt-in cargo feature `semantic`: static model2vec embeddings (potion-base-8M by default, pinned revision and
+  sha256, fetched once at build time and compiled in) fused with BM25 by reciprocal rank fusion (k = 60). Off by
+  default: it lifts paraphrase queries but lowers exact, journal and symptom queries on the held-out set, misses the
+  fixture floors and adds about 17 MB and 85 ms per CLI search (model load). See `THIRD_PARTY_NOTICES.md`.
+
+### Changed
+- `rust-version` is 1.88 (model2vec-rs).
+
 ## [2.8.1] - 2026-11-29
 
 ### Fixed
