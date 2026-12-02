@@ -285,6 +285,7 @@ static TRACEABLE: LazyLock<Regex> = LazyLock::new(|| {
         r"(?ix) https?:// | \[\[ | [\w.-]+[/\\][\w.-]
         | \b[\w-]+\.(md|rs|py|ts|js|json|jsonl|toml|ya?ml|txt|cs|ps1)\b
         | \b(session|run)[\s:=\#-]*[\w-]{4,}
+        | \b(commit|sha)[\s:=\#@-]*[0-9a-f]{7,40}\b
         | \b[0-9a-f]{8}-[0-9a-f]{4}-",
     )
     .unwrap()
@@ -560,6 +561,7 @@ mod tests {
 
         for good in [
             "commit 9cca895",
+            "ai-hive commit 1171449 (all-digit sha, named as a commit)",
             "https://example.com/x",
             "src/lint.rs",
             "[[some-note]]",
