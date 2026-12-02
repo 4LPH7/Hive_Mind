@@ -86,12 +86,17 @@ pub fn snapshot(vault: &Path, paths: &[PathBuf]) -> Result<String, String> {
     let mut rels: Vec<String> = paths.iter().filter_map(|p| vault_rel(vault, p)).collect();
     rels.sort();
     rels.dedup();
-    // an ignored path cannot be added; a missing one counts only when tracked (its deletion is staged)
+    // Only single files: a directory pathspec would sweep in other sessions' changes. An ignored path
+    // cannot be added; a missing one counts only when tracked (its deletion is staged).
     rels.retain(|r| {
         let ignored =
             git(vault, &["check-ignore", "-q", "--", r]).is_ok_and(|o| o.status.success());
-        let present = vault.join(r).exists()
-            || git_ok(vault, &["ls-files", "--error-unmatch", "--", r]).is_ok();
+        let p = vault.join(r);
+        let present = if p.symlink_metadata().is_ok() {
+            !p.is_dir()
+        } else {
+            git_ok(vault, &["ls-files", "--error-unmatch", "--", r]).is_ok()
+        };
         present && !ignored
     });
     if rels.is_empty() {

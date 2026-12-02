@@ -62,6 +62,8 @@ fn test_snapshot_commits_only_given_paths() {
     git(&vault, &["add", "staged.md"]);
     std::fs::remove_file(vault.join("projects/demo/gone.md")).unwrap();
     std::fs::write(vault.join(".obsidian/graph.json"), "{\"x\":1}").unwrap();
+    // another session's new note inside a directory this session names as a path
+    write("projects/demo/other.md", "theirs");
 
     let run = |paths: &[String]| {
         let mut args = vec!["snapshot".to_string(), "--paths".to_string()];
@@ -87,6 +89,8 @@ fn test_snapshot_commits_only_given_paths() {
             .to_string_lossy()
             .to_string(),
         tmp.join("outside.md").to_string_lossy().to_string(),
+        // a directory is never a snapshot path: it would sweep in other.md
+        "projects/demo".to_string(),
     ]
     .to_vec();
     let out = run(&paths);
@@ -120,6 +124,11 @@ fn test_snapshot_commits_only_given_paths() {
     assert!(status.contains(" M b.md"), "{status}");
     assert!(status.contains("M  staged.md"), "{status}");
     assert!(status.contains(" M .obsidian/graph.json"), "{status}");
+    let untracked = git(&vault, &["status", "--porcelain", "-uall"]);
+    assert!(
+        untracked.contains("?? projects/demo/other.md"),
+        "{untracked}"
+    );
 
     let head = git(&vault, &["rev-parse", "HEAD"]);
     let again = run(&paths);
