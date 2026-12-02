@@ -43,6 +43,8 @@ pub struct SessionPlan {
     pub scope: String,
     pub bullets: Vec<String>,
     pub skills: Vec<String>,
+    /// `scope:id` refs the agent cited in its own text (`cite` rows)
+    pub cited: BTreeSet<String>,
 }
 
 /// The bullets (`scope:id`, resolved) a session was shown by inject/context rows, its project scope and the
@@ -76,6 +78,9 @@ pub fn session_plan(
                 }
             }
         }
+        if e.event == "cite" {
+            plan.cited.extend(e.injected_bullets.iter().cloned());
+        }
         if e.event == "skill" && !e.project.is_empty() && !plan.skills.contains(&e.project) {
             plan.skills.push(e.project.clone());
         }
@@ -84,12 +89,59 @@ pub fn session_plan(
     plan
 }
 
-/// (scope, id) pairs a plan credits.
+/// (scope, id) pairs a plan credits: ADR 0011 decision 4, only bullets it was shown AND cited.
 pub fn targets(plan: &SessionPlan) -> Vec<(String, String)> {
     plan.bullets
         .iter()
+        .filter(|r| plan.cited.contains(*r))
         .filter_map(|r| split_ref(r).map(|(s, id)| (s.to_string(), id.to_string())))
         .collect()
+}
+
+/// ADR 0011 decision 4 (Stop hook): bare ids the agent wrote that name a bullet this session was shown and
+/// has not cited yet are recorded as one `cite` row, then the session's recorded outcomes are credited again
+/// (tests usually run before the agent's final text). An id shown in two scopes is skipped as ambiguous.
+/// Returns the refs newly cited.
+pub fn record_cites(
+    ledger_path: &Path,
+    vault_path: &Path,
+    session: &str,
+    ids: &BTreeSet<String>,
+) -> Vec<String> {
+    if ids.is_empty() || crate::ledger::is_anonymous(session) {
+        return Vec::new();
+    }
+    let entries = read_ledger(ledger_path, None, None);
+    let books = load_books(vault_path, &ledger_scopes(&entries, session, None));
+    let plan = session_plan(&entries, session, None, &books);
+    let mut new = Vec::new();
+    for id in ids {
+        let shown: Vec<&String> = plan
+            .bullets
+            .iter()
+            .filter(|r| split_ref(r).is_some_and(|(_, b)| b == id))
+            .collect();
+        if let [r] = shown[..] {
+            if !plan.cited.contains(r) {
+                new.push(r.clone());
+            }
+        }
+    }
+    if !new.is_empty() {
+        crate::ledger::record(
+            ledger_path,
+            "cite",
+            &plan.scope,
+            "hook-stop",
+            &[],
+            &new,
+            0.0,
+            None,
+            Some(session),
+        );
+        credit_session(ledger_path, vault_path, session, None);
+    }
+    new
 }
 
 /// The bullet a ledger ref names, if it still exists: `scope:id` names exactly that one. A legacy bare id in a
@@ -420,11 +472,70 @@ mod tests {
             Some("claude"),
             Some("sess-route-1"),
         );
+        let cited = BTreeSet::from(["str-00001".to_string()]);
+        record_cites(&ledger, &vault, "sess-route-1", &cited);
         let res = score_session(&ledger, &vault, Some("sess-route-1"), 0, None, None).unwrap();
         assert_eq!(res.bullets, vec!["demo:str-00001".to_string()]);
         let helpful =
             |scope: &str| crate::ace::load(&vault, scope).unwrap()["strategies"][0].helpful;
         assert_eq!((helpful("demo"), helpful("global")), (1, 0));
+        let _ = std::fs::remove_dir_all(&tmp);
+    }
+
+    /// ADR 0011 decision 4: an outcome credits only shown AND cited bullets; cites recorded after the test run
+    /// (at Stop) credit that outcome then, once; an id shown in two scopes is not taken as a cite.
+    #[test]
+    fn test_cite_gates_credit_and_late_cites_credit_once() {
+        let tmp = std::env::temp_dir().join(format!("hive-score-cite-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&tmp);
+        let vault = tmp.join("vault");
+        std::fs::create_dir_all(vault.join("_meta")).unwrap();
+        std::fs::create_dir_all(vault.join("projects").join("demo")).unwrap();
+        let two = "## strategies\n- [str-00001] seen=0 helpful=0 harmful=0 :: one\n- [str-00002] seen=0 helpful=0 harmful=0 :: two\n";
+        std::fs::write(vault.join("projects/demo/playbook.md"), two).unwrap();
+        std::fs::write(vault.join("_meta/playbook.md"), two).unwrap();
+        let ledger = tmp.join("ledger.jsonl");
+        let refs = |r: &[&str]| r.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        let inject = |s: &str, r: &[&str]| {
+            record(
+                &ledger,
+                "inject",
+                "demo",
+                "",
+                &[],
+                &refs(r),
+                0.0,
+                None,
+                Some(s),
+            );
+        };
+        inject("sess-cite-1", &["demo:str-00001", "demo:str-00002"]);
+        let res = score_session(&ledger, &vault, Some("sess-cite-1"), 0, None, Some(&tmp)).unwrap();
+        assert!(res.scored && res.bullets.is_empty(), "no cite, no credit");
+        let helpful = |scope: &str, i: usize| {
+            crate::ace::load(&vault, scope).unwrap()["strategies"][i].helpful
+        };
+        assert_eq!((helpful("demo", 0), helpful("demo", 1)), (0, 0));
+        let ids = BTreeSet::from(["str-00001".to_string(), "pit-09999".to_string()]);
+        assert_eq!(
+            record_cites(&ledger, &vault, "sess-cite-1", &ids),
+            refs(&["demo:str-00001"])
+        );
+        assert_eq!((helpful("demo", 0), helpful("demo", 1)), (1, 0));
+        assert!(record_cites(&ledger, &vault, "sess-cite-1", &ids).is_empty());
+        assert_eq!(
+            helpful("demo", 0),
+            1,
+            "a repeated stop credits nothing twice"
+        );
+        assert_eq!(helpful("global", 0), 0);
+
+        inject("sess-cite-2", &["demo:str-00001", "global:str-00001"]);
+        let one = BTreeSet::from(["str-00001".to_string()]);
+        assert!(
+            record_cites(&ledger, &vault, "sess-cite-2", &one).is_empty(),
+            "ambiguous"
+        );
         let _ = std::fs::remove_dir_all(&tmp);
     }
 
@@ -446,6 +557,17 @@ mod tests {
         record(
             &ledger,
             "inject",
+            "demo",
+            "",
+            &[],
+            &refs,
+            0.0,
+            None,
+            Some("sess-idem-1"),
+        );
+        record(
+            &ledger,
+            "cite",
             "demo",
             "",
             &[],

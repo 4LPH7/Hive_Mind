@@ -137,6 +137,33 @@ fn tool_items(transcript: &Path) -> Vec<Value> {
         .collect()
 }
 
+/// Bullet ids (`str-00004`) in the assistant's own text blocks. Hook context, tool results, user turns and
+/// thinking also carry injected ids, so they never count as a cite.
+pub fn cited_ids(transcript: &Path) -> std::collections::BTreeSet<String> {
+    let Ok(text) = std::fs::read_to_string(transcript) else {
+        return Default::default();
+    };
+    let re = regex::Regex::new(r"\b[a-z]{3}-\d{5}\b").expect("static regex");
+    text.lines()
+        .filter(|l| l.contains("\"assistant\""))
+        .filter_map(|l| serde_json::from_str::<Value>(l).ok())
+        .filter(|v| v.pointer("/message/role").and_then(Value::as_str) == Some("assistant"))
+        .filter_map(|v| {
+            v.pointer("/message/content")
+                .and_then(Value::as_array)
+                .cloned()
+        })
+        .flatten()
+        .filter(|i| i.get("type").and_then(Value::as_str) == Some("text"))
+        .filter_map(|i| i.get("text").and_then(Value::as_str).map(str::to_string))
+        .flat_map(|t| {
+            re.find_iter(&t)
+                .map(|m| m.as_str().to_string())
+                .collect::<Vec<_>>()
+        })
+        .collect()
+}
+
 /// (tool calls, edit tool calls) in a transcript.
 pub fn count_tools(transcript: &Path) -> (u64, u64) {
     let uses: Vec<Value> = tool_items(transcript)
@@ -226,6 +253,11 @@ pub fn stop(cfg: &HiveConfig, input: &HookInput, scope: Option<&str>) -> Option<
         None,
         None,
     );
+    // ADR 0011: cites first, also on the stop that follows an ACE checkpoint, where they are most likely
+    if let (Some(session), Some(transcript)) = (&input.session_id, &input.transcript_path) {
+        let ids = cited_ids(Path::new(transcript));
+        crate::scoring::record_cites(&cfg.ledger, &cfg.vault, session, &ids);
+    }
     if input.stop_hook_active || std::env::var("HIVE_ACE_DISABLE").is_ok_and(|v| !v.is_empty()) {
         return None;
     }
@@ -296,6 +328,41 @@ mod tests {
 
     fn line(v: Value) -> String {
         serde_json::json!({"message": {"content": [v]}}).to_string()
+    }
+
+    /// Only the assistant's text blocks cite: injected ids also sit in hook context, tool results and thinking.
+    #[test]
+    fn test_cited_ids_reads_assistant_text_only() {
+        let dir = std::env::temp_dir().join(format!("hive-cites-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let t = dir.join("t.jsonl");
+        let msg = |role: &str, items: Value| {
+            serde_json::json!({"type": role, "message": {"role": role, "content": items}})
+                .to_string()
+        };
+        let lines = [
+            msg(
+                "user",
+                serde_json::json!([{"type": "text", "text": "[str-00001] injected"}]),
+            ),
+            msg(
+                "assistant",
+                serde_json::json!([
+                    {"type": "thinking", "thinking": "maybe pit-00002"},
+                    {"type": "text", "text": "Used str-00004 and cmd-00010; not xstr-000011."},
+                    {"type": "tool_use", "id": "u", "name": "Read", "input": {"q": "con-00003"}}
+                ]),
+            ),
+            msg(
+                "user",
+                serde_json::json!([{"type": "tool_result", "tool_use_id": "u", "content": "con-00009"}]),
+            ),
+        ];
+        std::fs::write(&t, lines.join("\n")).unwrap();
+        let got: Vec<String> = cited_ids(&t).into_iter().collect();
+        assert_eq!(got, vec!["cmd-00010", "str-00004"]);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

@@ -410,6 +410,16 @@ fn test_score_session_rust_success_and_failure() {
         Some("antigravity"),
         Some("session-rust-1"),
     );
+    // ADR 0011 decision 4: only bullets the agent cited are credited
+    let cite = |id: &str, session: &str| {
+        ai_hive::scoring::record_cites(
+            &ledger,
+            &vault,
+            session,
+            &std::collections::BTreeSet::from([id.to_string()]),
+        )
+    };
+    cite("str-00001", "session-rust-1");
 
     // Score success
     let res =
@@ -440,6 +450,7 @@ fn test_score_session_rust_success_and_failure() {
         Some("antigravity"),
         Some("session-rust-2"),
     );
+    cite("pit-00001", "session-rust-2");
 
     let res_fail =
         ai_hive::scoring::score_session(&ledger, &vault, Some("session-rust-2"), 1, None, None)
