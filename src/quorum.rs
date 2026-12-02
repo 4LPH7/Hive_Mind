@@ -86,6 +86,10 @@ pub struct Evidence {
     /// QUOR-06: sha256 of the verification artifact; only on `verify` evidence
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub artifact: Option<String>,
+    /// ADR 0011 decision 6: when it was recorded (unix seconds); None on evidence recorded before, which
+    /// keeps its line byte-identical and counts as "before the deploy marker"
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ts: Option<i64>,
 }
 
 /// Field order is the wire order; preserve it for sidecar compatibility.
@@ -205,6 +209,7 @@ pub fn reconcile(
 /// QUOR-02: record helpful tags. `test_pass` keeps its kind; otherwise the origin session tagging its own
 /// bullet is `self_tag`, any other session `confirm`. A (session, kind) pair is recorded once.
 pub fn add_evidence(meta: &MetaMap, tags: &[Tag], gates: &BTreeMap<String, f64>) -> MetaMap {
+    let now = chrono::Utc::now().timestamp();
     let mut out = meta.clone();
     for t in tags {
         let rec = out
@@ -232,6 +237,7 @@ pub fn add_evidence(meta: &MetaMap, tags: &[Tag], gates: &BTreeMap<String, f64>)
             agent: t.agent.clone(),
             kind: kind.into(),
             artifact: None,
+            ts: Some(now),
         };
         // QUOR-06: a `verify:<sha256>` hint (set only by `hive verify`) counts as verify when valid,
         // otherwise as the plain kind above
@@ -524,9 +530,152 @@ pub fn cite(meta: &MetaMap, refs: &BTreeMap<String, String>, added: &[String]) -
     out
 }
 
+// ---------------------------------------------------------------- ADR 0011 decision 6: exposure staleness
+
+/// A canonical bullet shown to this many sessions since its last evidence, with none new, drops to quorum.
+pub const STALE_EXPOSURES: usize = 10;
+
+/// `YYYY-MM-DDTHH:MM:SS` (UTC) of unix seconds, the form ledger ts strings are compared in.
+pub fn ts_string(secs: i64) -> String {
+    chrono::DateTime::from_timestamp(secs, 0)
+        .unwrap_or_default()
+        .format("%Y-%m-%dT%H:%M:%S")
+        .to_string()
+}
+
+/// Where a bullet's exposure count starts: the latest of the deploy marker `epoch`, its origin and its
+/// newest timestamped evidence. Legacy bullets and pre-deploy evidence carry no time, so they count from
+/// `epoch`: deploying never demotes on history.
+pub fn stale_since(rec: Option<&Meta>, epoch: &str) -> String {
+    let newest = rec
+        .map(|r| {
+            r.evidence
+                .iter()
+                .filter_map(|e| e.ts)
+                .chain(std::iter::once(r.origin_ts))
+                .max()
+                .unwrap_or(0)
+        })
+        .unwrap_or(0);
+    let own = ts_string(newest);
+    if newest > 0 && own.as_str() > epoch {
+        own
+    } else {
+        epoch.to_string()
+    }
+}
+
+/// Live canonical bullets (`live` = ids in the playbook) that `shown_since(id, since)` sessions have seen
+/// at least STALE_EXPOSURES times since `stale_since` become quorum: kept, out of the exploit slots, still
+/// explorable, and promoted again by new evidence. Returns the new map and the demoted ids, sorted.
+pub fn demote_stale(
+    meta: &MetaMap,
+    live: &[String],
+    epoch: &str,
+    shown_since: impl Fn(&str, &str) -> usize,
+) -> (MetaMap, Vec<String>) {
+    let mut out = meta.clone();
+    let mut demoted = Vec::new();
+    let mut ids: Vec<&String> = live.iter().collect();
+    ids.sort();
+    for id in ids {
+        if state_of(meta, id) != "canonical" {
+            continue;
+        }
+        let since = stale_since(meta.get(id), epoch);
+        if shown_since(id, &since) >= STALE_EXPOSURES {
+            out.entry(id.clone())
+                .or_insert_with(|| Meta::legacy(id))
+                .state = "quorum".into();
+            demoted.push(id.clone());
+        }
+    }
+    (out, demoted)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// ADR 0011 decision 6: counts start at the latest of deploy marker, origin and timestamped evidence;
+    /// only canonical bullets with >= 10 exposures since then drop, to quorum; new evidence promotes again.
+    #[test]
+    fn test_demote_stale_counts_from_deploy_or_last_evidence() {
+        let epoch = "2026-12-01T00:00:00";
+        let ev = |s: &str, ts: Option<i64>| Evidence {
+            session: s.into(),
+            agent: "a".into(),
+            kind: "confirm".into(),
+            artifact: None,
+            ts,
+        };
+        let day = |d: u32| {
+            chrono::NaiveDate::from_ymd_opt(2026, 12, d)
+                .unwrap()
+                .and_hms_opt(0, 0, 0)
+                .unwrap()
+                .and_utc()
+                .timestamp()
+        };
+        let mut meta = MetaMap::new();
+        let mut fresh = Meta::legacy("str-00002");
+        fresh.evidence = vec![ev("s1", None), ev("s2", Some(day(5)))];
+        meta.insert("str-00002".into(), fresh);
+        let mut scout = Meta::legacy("str-00003");
+        scout.state = "scout".into();
+        meta.insert("str-00003".into(), scout);
+        assert_eq!(
+            stale_since(None, epoch),
+            epoch,
+            "legacy: from the deploy marker"
+        );
+        assert_eq!(
+            stale_since(meta.get("str-00002"), epoch),
+            "2026-12-05T00:00:00"
+        );
+        // exposures: str-00001 legacy shown 10x after the epoch; str-00002 10x but only 9 after its evidence
+        let shown = |id: &str, since: &str| match id {
+            "str-00001" => usize::from(since == epoch) * 10,
+            "str-00002" => {
+                if since == epoch {
+                    10
+                } else {
+                    9
+                }
+            }
+            _ => 50,
+        };
+        let live: Vec<String> = ["str-00003", "str-00002", "str-00001", "str-00004"]
+            .map(String::from)
+            .to_vec();
+        let (out, demoted) = demote_stale(&meta, &live, epoch, shown);
+        assert_eq!(demoted, ["str-00001", "str-00004"]);
+        assert_eq!(state_of(&out, "str-00001"), "quorum");
+        assert_eq!(state_of(&out, "str-00002"), "canonical");
+        assert_eq!(state_of(&out, "str-00003"), "scout", "only canonical drops");
+        let line = serde_json::to_string(&out["str-00001"]).unwrap();
+        assert_eq!(
+            line,
+            r#"{"id":"str-00001","state":"quorum","origin_session":"","origin_agent":"","origin_ts":0,"evidence":[]}"#
+        );
+        // nothing shown since the deploy marker: nothing drops
+        assert!(demote_stale(&meta, &live, epoch, |_, _| 0).1.is_empty());
+        // demoted with two sessions of evidence: one new confirm promotes it back
+        let mut back = out.clone();
+        back.get_mut("str-00004").unwrap().evidence = vec![ev("s1", Some(day(2)))];
+        let tag = Tag {
+            id: "str-00004".into(),
+            session: "s9".into(),
+            agent: "b".into(),
+            hint: String::new(),
+        };
+        let back = add_evidence(&back, &[tag], &BTreeMap::new());
+        assert_eq!(state_of(&back, "str-00004"), "canonical");
+        assert!(
+            back["str-00004"].evidence[1].ts.is_some(),
+            "new evidence is timestamped"
+        );
+    }
 
     #[test]
     fn test_serialization_preserves_legacy_format() {
@@ -548,6 +697,7 @@ mod tests {
             agent: "codex".into(),
             kind: "confirm".into(),
             artifact: None,
+            ts: None,
         });
         assert!(serde_json::to_string(&m)
             .unwrap()
@@ -709,6 +859,7 @@ mod tests {
             agent: "a".into(),
             kind: k.into(),
             artifact: None,
+            ts: None,
         };
         let added = vec!["pit-00001".to_string()];
         let meta = reconcile(&MetaMap::new(), &added, &[], "sess-a", "claude", 0);

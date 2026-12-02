@@ -548,28 +548,48 @@ fn test_decay_and_adr_staleness_rust() {
     let content = "---\ntype: note\nproject: ai-hive\nstatus: active\nupdated: 2026-11-24\n---\n# Playbook: ai-hive\n\n## strategies\n- [str-00001] seen=12 updated=2026-09-01 helpful=0 harmful=0 :: Stale forgotten rule\n- [str-00002] seen=15 updated=2026-09-01 helpful=2 harmful=0 :: Proven helpful rule\n\n## pitfalls\n\n## commands\n\n## conventions\n";
     std::fs::write(&playbook, content).unwrap();
 
-    // Trigger apply to run pruning
+    // ADR 0011 decision 6 replaced pruning by decay: an unhelpful bullet is no longer deleted for its age;
+    // a canonical one shown to 10 sessions after the deploy marker with no evidence drops to quorum (kept).
     let ops = ai_hive::ace::DeltaOps {
         add: None,
         tag: None,
         remove: None,
     };
-    let _ =
-        ai_hive::ace::apply_with_lock(&vault, &tmp.join("ledger.jsonl"), "ai-hive", &ops).unwrap();
-
-    let sections = ai_hive::ace::load(&vault, "ai-hive").unwrap();
-    let remaining_ids: Vec<String> = sections["strategies"]
-        .iter()
-        .map(|b| b.id.clone())
-        .collect();
-    assert!(
-        !remaining_ids.contains(&"str-00001".to_string()),
-        "Stale bullet str-00001 should be pruned by decay"
-    );
-    assert!(
-        remaining_ids.contains(&"str-00002".to_string()),
-        "Helpful bullet str-00002 should be retained"
-    );
+    let ledger = tmp.join("ledger.jsonl");
+    let state = |id: &str| {
+        let meta = ai_hive::quorum::load(&proj_dir.join("playbook.meta.jsonl"));
+        ai_hive::quorum::state_of(&meta, id).to_string()
+    };
+    let ids = || -> Vec<String> {
+        ai_hive::ace::load(&vault, "ai-hive").unwrap()["strategies"]
+            .iter()
+            .map(|b| b.id.clone())
+            .collect()
+    };
+    // first apply: writes the deploy marker; legacy history counts for nothing, nothing changes
+    ai_hive::ace::apply_with_lock(&vault, &ledger, "ai-hive", &ops).unwrap();
+    assert_eq!(ids(), ["str-00001", "str-00002"], "nothing pruned by decay");
+    assert_eq!(state("str-00001"), "canonical");
+    assert!(std::fs::read_to_string(&ledger)
+        .unwrap()
+        .contains("\"event\":\"exposure_epoch\""));
+    // 10 sessions shown str-00001 after the marker
+    let later = (chrono::Utc::now() + chrono::Duration::minutes(5)).to_rfc3339();
+    let mut rows = String::new();
+    for i in 0..10 {
+        rows += &serde_json::json!({"ts": later, "session_id": format!("s{i}"), "agent": "claude",
+            "project": "ai-hive", "event": "inject", "query": "", "hits": [],
+            "injected_bullets": ["ai-hive:str-00001"], "duration_ms": 0.0})
+        .to_string();
+        rows += "\n";
+    }
+    let mut text = std::fs::read_to_string(&ledger).unwrap();
+    text += &rows;
+    std::fs::write(&ledger, text).unwrap();
+    ai_hive::ace::apply_with_lock(&vault, &ledger, "ai-hive", &ops).unwrap();
+    assert_eq!(ids(), ["str-00001", "str-00002"], "demoted, not deleted");
+    assert_eq!(state("str-00001"), "quorum");
+    assert_eq!(state("str-00002"), "canonical", "not shown: not stale");
 
     // Test ADR staleness check
     let projects_root = tmp.join("projects");

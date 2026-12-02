@@ -29,6 +29,10 @@ pub struct Report {
     pub reached: usize,
     pub promotions: usize,
     pub stale_canonical: usize,
+    /// decision 6 on this ledger: demotions an apply makes now, with the deploy marker (the ledger's, else
+    /// written now), and what counting legacy history from zero would have demoted
+    pub demoted_at_deploy: usize,
+    pub demoted_from_zero: usize,
     pub render_identical: bool,
     pub select_identical: bool,
 }
@@ -90,6 +94,11 @@ impl std::fmt::Display for Report {
             f,
             "simulated  stale canonical (>= {} shown, no evidence) {}  (target 0)",
             STALE_EXPOSURES, self.stale_canonical
+        )?;
+        writeln!(
+            f,
+            "simulated  demoted by the next apply        {}  (deploy marker; {} if legacy counted from zero)",
+            self.demoted_at_deploy, self.demoted_from_zero
         )?;
         write!(
             f,
@@ -230,6 +239,14 @@ pub fn run(
 
     let promotions = simulate_credit(vault, &scopes, &books, &entries, &window)?;
     let stale_canonical = stale(vault, &scopes, &books, &entries, &injectable)?;
+    // no marker in the ledger: the next apply writes one at its own time, after every row here
+    let marker = entries
+        .iter()
+        .find(|e| e.event == crate::exposure::EPOCH_EVENT)
+        .map(|e| e.ts.get(..19).unwrap_or(&e.ts).to_string())
+        .unwrap_or_else(|| "9999-12-31T23:59:59".to_string());
+    let demoted_at_deploy = demotions(vault, &scopes, &books, &entries, &marker)?;
+    let demoted_from_zero = demotions(vault, &scopes, &books, &entries, "0000-00-00T00:00:00")?;
 
     let mut render_identical = true;
     for s in &scopes {
@@ -255,6 +272,8 @@ pub fn run(
         reached: reached.intersection(&injectable).count(),
         promotions,
         stale_canonical,
+        demoted_at_deploy,
+        demoted_from_zero,
         render_identical,
         select_identical,
     })
@@ -357,6 +376,42 @@ fn stale(
         .count())
 }
 
+/// How many bullets `quorum::demote_stale` would demote across `scopes` with exposure counted from `epoch`.
+fn demotions(
+    vault: &Path,
+    scopes: &[String],
+    books: &Books,
+    entries: &[LedgerEntry],
+    epoch: &str,
+) -> Result<usize, String> {
+    use std::borrow::Cow;
+    let rows: Vec<crate::exposure::Row> = entries
+        .iter()
+        .filter(|e| is_exposure(e))
+        .map(|e| crate::exposure::Row {
+            ts: Cow::Borrowed(&e.ts),
+            session_id: Cow::Borrowed(&e.session_id),
+            project: Cow::Borrowed(&e.project),
+            injected_bullets: e
+                .injected_bullets
+                .iter()
+                .map(|r| Cow::Borrowed(r.as_str()))
+                .collect(),
+        })
+        .collect();
+    let shown = crate::exposure::exposures(&rows, books);
+    let meta = sidecars(vault, scopes)?;
+    let mut n = 0;
+    for s in scopes {
+        let live: Vec<String> = books.get(s).into_iter().flatten().cloned().collect();
+        let (_, demoted) = crate::quorum::demote_stale(&meta[s], &live, epoch, |id, since| {
+            crate::exposure::shown_since(&shown, s, id, since)
+        });
+        n += demoted.len();
+    }
+    Ok(n)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -417,6 +472,11 @@ mod tests {
         assert_eq!(
             r.stale_canonical, 1,
             "str-00001: shown 10 times, no evidence"
+        );
+        assert_eq!(
+            (r.demoted_at_deploy, r.demoted_from_zero),
+            (0, 1),
+            "no deploy marker: nothing demoted; from zero str-00001 would be"
         );
         assert_eq!(
             r.reached, 2,

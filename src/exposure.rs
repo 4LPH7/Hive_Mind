@@ -16,7 +16,54 @@ pub type Counts = BTreeMap<(String, String), usize>;
 /// Decision 5: selection slots reserved for exploration.
 pub const EXPLORE_SLOTS: usize = 3;
 /// Decision 6: a canonical bullet shown this often since its last evidence is stale.
-pub const STALE_EXPOSURES: usize = 10;
+pub use crate::quorum::STALE_EXPOSURES;
+
+/// Decision 6: the ledger row marking when exposure staleness was deployed; counts start there.
+pub const EPOCH_EVENT: &str = "exposure_epoch";
+
+/// ts (`YYYY-MM-DDTHH:MM:SS`) of the first EPOCH_EVENT row of the ledger `text`.
+pub fn epoch(text: &str) -> Option<String> {
+    let needle = format!("\"event\":\"{EPOCH_EVENT}\"");
+    let at = text.find(&needle)?;
+    let lo = text[..at].rfind('\n').map_or(0, |i| i + 1);
+    ts_prefix(&text[lo..]).map(str::to_string)
+}
+
+/// (scope, id) -> (ts, session) of every exposure row that showed it, for counting since a point in time.
+pub type Shown = BTreeMap<(String, String), Vec<(String, String)>>;
+
+pub fn exposures(rows: &[Row], books: &Books) -> Shown {
+    let mut out = Shown::new();
+    for r in rows {
+        let ts = r.ts.get(..19).unwrap_or(&r.ts).to_string();
+        for raw in &r.injected_bullets {
+            let keys = match crate::ledger::split_ref(raw) {
+                Some((s, id)) => vec![(s.to_string(), id.to_string())],
+                None => resolve_refs(raw, &r.project, books),
+            };
+            for k in keys {
+                out.entry(k)
+                    .or_default()
+                    .push((ts.clone(), r.session_id.to_string()));
+            }
+        }
+    }
+    out
+}
+
+/// Distinct sessions shown (scope, id) strictly after `since`.
+pub fn shown_since(shown: &Shown, scope: &str, id: &str, since: &str) -> usize {
+    shown
+        .get(&(scope.to_string(), id.to_string()))
+        .map(|v| {
+            v.iter()
+                .filter(|(ts, _)| ts.as_str() > since)
+                .map(|(_, s)| s.as_str())
+                .collect::<std::collections::BTreeSet<_>>()
+                .len()
+        })
+        .unwrap_or(0)
+}
 
 fn shown_of(shown: &Counts, c: &crate::ace::Candidate) -> usize {
     shown

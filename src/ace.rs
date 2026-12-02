@@ -661,13 +661,10 @@ pub fn apply_reserving(
         }
     }
 
-    // 4. Prune harmful and decayed bullets
-    let today_naive = chrono::Local::now().date_naive();
+    // 4. Prune harmful bullets. ADR 0011 decision 6 replaced pruning by decay (gated on `seen`, which
+    // injection never moves): an unhelpful canonical bullet now drops to quorum by exposure (`demote_exposed`)
     for bullets in sections.values_mut() {
-        bullets.retain(|b| {
-            let decay = bullet_decay(b, today_naive);
-            b.harmful + decay < b.helpful + PRUNE_MARGIN
-        });
+        bullets.retain(|b| b.harmful < b.helpful + PRUNE_MARGIN);
     }
 
     // 5. Enforce MAX_BULLETS cap (ADR 0011 decision 8)
@@ -786,6 +783,44 @@ fn check_adds(
     }
 }
 
+/// ADR 0011 decision 6, run by every apply under the playbook lock: canonical bullets of `scope` shown to
+/// STALE_EXPOSURES sessions since their last evidence drop to quorum. Counts start at the ledger's deploy
+/// marker (written by the first apply that finds none, which then demotes nothing).
+fn demote_exposed(
+    vault: &Path,
+    ledger: &Path,
+    scope: &str,
+    meta: &crate::quorum::MetaMap,
+    live: &HashSet<String>,
+) -> (crate::quorum::MetaMap, Vec<String>) {
+    let text = fs::read_to_string(ledger).unwrap_or_default();
+    let Some(epoch) = crate::exposure::epoch(&text) else {
+        crate::ledger::record(
+            ledger,
+            crate::exposure::EPOCH_EVENT,
+            "",
+            "ADR 0011 decision 6: exposure staleness counts from here",
+            &[],
+            &[],
+            0.0,
+            None,
+            None,
+        );
+        return (meta.clone(), Vec::new());
+    };
+    let slug = crate::common::slugify(scope);
+    let mut scopes = vec!["global".to_string()];
+    if slug != "global" {
+        scopes.push(slug.clone());
+    }
+    let books = crate::scoring::load_books(vault, &scopes);
+    let shown = crate::exposure::exposures(&crate::exposure::rows_in(&text, &epoch), &books);
+    let live: Vec<String> = live.iter().cloned().collect();
+    crate::quorum::demote_stale(meta, &live, &epoch, |id, since| {
+        crate::exposure::shown_since(&shown, &slug, id, since)
+    })
+}
+
 /// Merge `ops` into `scope` under the playbook lock and keep the quorum sidecar in step. `ledger` is read
 /// for ADR 0011 checks (failing sessions); a missing ledger is an empty one.
 pub fn apply_with_lock(
@@ -852,7 +887,8 @@ pub fn apply_with_lock(
         .collect();
     let pairs = crate::quorum::conflicts(&bullets);
     let mut meta = meta;
-    if !added.is_empty() || !pruned.is_empty() || !evidence.is_empty() {
+    let touched = !added.is_empty() || !pruned.is_empty() || !evidence.is_empty();
+    if touched {
         added.sort();
         pruned.sort();
         let now = chrono::Utc::now().timestamp();
@@ -867,6 +903,16 @@ pub fn apply_with_lock(
             &crate::quorum::add_evidence(&base, &evidence, &gates),
             &pairs,
         );
+    }
+    let (meta, demoted) = demote_exposed(vault, ledger, scope, &meta, &after);
+    if !demoted.is_empty() {
+        eprintln!(
+            "ace: {scope}: {demoted:?} shown to >= {} sessions since their last evidence: now quorum (kept; \
+             new evidence promotes them again)",
+            crate::quorum::STALE_EXPOSURES
+        );
+    }
+    if touched || !demoted.is_empty() {
         crate::quorum::save(&meta_file, &meta)?;
     }
     crate::quorum::write_report(
