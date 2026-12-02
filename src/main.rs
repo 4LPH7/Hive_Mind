@@ -241,7 +241,8 @@ pub enum LedgerCommands {
         via: String,
     },
     /// Run a test command and record its real exit code (and the command) as this session's trusted outcome;
-    /// exits with the command's exit code. What scripts/testcache.py calls
+    /// exits with the command's exit code. A hive command (`hive`, `ace`) is refused: nothing runs or records.
+    /// What scripts/testcache.py calls
     ScoreRun {
         #[arg(long)]
         session: Option<String>,

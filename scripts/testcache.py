@@ -18,6 +18,7 @@ import sys
 from pathlib import Path
 
 MAX_ENTRIES = 200
+HIVE_LAUNCHERS = {"hive", "ace"}  # same rule as scoring::is_hive_launcher (file name without extension)
 
 
 def git(*args, cwd=None):
@@ -54,6 +55,11 @@ def save(path, data):
 
 
 def run(cmd, force):
+    # a hive command is no test run: `hive ledger score-run` refuses it, so refuse it here too and cache nothing
+    if Path(cmd[0]).stem.lower() in HIVE_LAUNCHERS:
+        print(f"testcache: {' '.join(cmd)}: hive commands cannot be recorded as outcomes; not run, not cached",
+              file=sys.stderr)
+        return 2
     root, sha, tree = tree_state()
     store_path = root / ".git" / "hive-testcache.json"
     data = load(store_path)

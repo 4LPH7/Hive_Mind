@@ -315,7 +315,8 @@ pub fn score_session(
 
 /// ADR 0011 decision 7 (`hive ledger score-run -- <cmd...>`): run `cmd` here, with inherited stdio, and record
 /// its real exit code as a trusted (`testcache`) outcome with the command string, so a failing outcome needs a
-/// command that actually failed. A command that cannot start records nothing (Err, no outcome).
+/// command that actually failed. A command that cannot start records nothing (Err, no outcome). A hive launcher
+/// (`is_hive_launcher`) is refused before it runs: hive's own commands are not tests and record nothing.
 /// Returns the exit code
 /// (1 when killed by a signal) and the score result.
 ///
@@ -333,6 +334,9 @@ pub fn score_run(
     let (prog, args) = cmd
         .split_first()
         .ok_or("ledger score-run: no command given after --")?;
+    if is_hive_launcher(prog) {
+        return Err("hive commands cannot be recorded as outcomes".to_string());
+    }
     let status = std::process::Command::new(prog)
         .args(args)
         .status()
@@ -348,6 +352,17 @@ pub fn score_run(
         &cmd.join(" "),
     )?;
     Ok((code, res))
+}
+
+/// Whether `prog` launches hive: its file name without extension is `hive` or `ace` (`hive`, `hive.exe`,
+/// `hive.py`, `ace.py`, `hive.cmd`), case-insensitively. A `cmd /c hive` wrapper is not caught (a known residual).
+fn is_hive_launcher(prog: &str) -> bool {
+    Path::new(prog).file_stem().is_some_and(|stem| {
+        matches!(
+            stem.to_string_lossy().to_ascii_lowercase().as_str(),
+            "hive" | "ace"
+        )
+    })
 }
 
 /// (session, test exit code, project, repo dir) of one outcome to record.
@@ -625,6 +640,67 @@ mod tests {
         assert!(err.contains("no outcome was recorded"), "{err}");
         assert!(!ledger.exists(), "nothing written to the ledger");
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A hive launcher is not a test run: `score-run -- hive ...` is refused before anything runs, so it records no
+    /// testcache row and no session it ran can be cited. Any other failing command still records its outcome.
+    #[test]
+    fn test_score_run_refuses_hive_commands_and_records_other_failures() {
+        let dir = std::env::temp_dir().join(format!("hive-score-hive-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let ledger = dir.join("ledger.jsonl");
+        record(
+            &ledger,
+            "inject",
+            "global",
+            "",
+            &[],
+            &[],
+            0.0,
+            None,
+            Some("s-run"),
+        );
+        let hive_cmd: Vec<String> = ["hive", "ace", "apply", "global", "no-such-delta.json"]
+            .map(String::from)
+            .to_vec();
+        let Err(err) = score_run(&ledger, &dir, Some("s-run"), &hive_cmd, None, Some(&dir)) else {
+            panic!("a hive command must not be recorded as an outcome");
+        };
+        assert_eq!(err, "hive commands cannot be recorded as outcomes");
+        let rows = read_ledger(&ledger, None, None);
+        assert!(
+            !rows.iter().any(|e| e.event == "session_scored"),
+            "no outcome row"
+        );
+        assert!(
+            !failing_sessions(&rows).contains("s-run"),
+            "nothing to cite"
+        );
+        let git_cmd: Vec<String> = ["git", "no-such-cmd"].map(String::from).to_vec();
+        let (code, res) =
+            score_run(&ledger, &dir, Some("s-run"), &git_cmd, None, Some(&dir)).unwrap();
+        assert_ne!(code, 0);
+        assert!(res.scored, "{}", res.reason);
+        assert!(failing_sessions(&read_ledger(&ledger, None, None)).contains("s-run"));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn test_hive_launcher_forms_are_refused_and_other_programs_are_not() {
+        for prog in [
+            "hive",
+            "HIVE.EXE",
+            r"D:\PROJECTS\ai-hive-p3\target\debug\hive.exe",
+            "hive.py",
+            "ace.py",
+            "hive.cmd",
+        ] {
+            assert!(is_hive_launcher(prog), "{prog}");
+        }
+        for prog in ["git", "cargo", "hive-tool", "archive"] {
+            assert!(!is_hive_launcher(prog), "{prog}");
+        }
     }
 
     #[test]
