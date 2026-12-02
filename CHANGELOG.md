@@ -9,12 +9,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 - Opt-in cargo feature `semantic`: static model2vec embeddings (potion-base-8M by default, pinned revision and
-  sha256, fetched once at build time and compiled in) fused with BM25 by reciprocal rank fusion (k = 60). Off by
-  default: it lifts paraphrase queries but lowers exact, journal and symptom queries on the held-out set, misses the
-  fixture floors and adds about 17 MB and 85 ms per CLI search (model load). See `THIRD_PARTY_NOTICES.md`.
+  sha256, fetched once at build time and compiled in), used as a rescue path (ADR 0012): BM25 runs first and the
+  model loads only when BM25 finds nothing or its best hit covers less than half the query; cosine hits above a
+  similarity floor of 0.40 then join below the hits that cover the query, and gibberish returns nothing. Off by
+  default: on the held-out set it lifts paraphrase nDCG@5 only from 0.262 to 0.314 (the bar is +0.10) and costs
+  cross-project 0.013, while adding about 17 MB to the binary and about 80 ms to searches that take the rescue
+  path. Confident keyword queries keep their latency. Turning it on needs network once at build time (the weights
+  are not in git). See `THIRD_PARTY_NOTICES.md`.
 
 ### Changed
-- `rust-version` is 1.88 (model2vec-rs).
+- `rust-version` stays 1.85 for the default build; `--features semantic` needs 1.88 (model2vec-rs).
 
 ## [2.8.1] - 2026-11-29
 

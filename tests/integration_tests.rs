@@ -1425,19 +1425,11 @@ fn test_mcp_hive_skill_default_spawns_nothing() {
 #[test]
 fn test_eval_fixture_meets_pinned_baseline() {
     // Pinned from the first run on this fixture (Phase 2 harness, before ranking changes).
-    // The opt-in `semantic` build (ADR 0010) scores lower here (one journal query drops to rank 2): that miss is
-    // why the feature is not default. Its own measured values are pinned so it cannot silently get worse.
+    // The `semantic` build holds the same floors: as a rescue path (ADR 0012) it measured R@5 1.0, MRR 1.000 and
+    // nDCG@5 0.971, equal to BM25; the RRF fusion it replaced scored 0.944 / 0.942 and needed lower floors.
     const MIN_RECALL: f64 = 1.0;
-    const MIN_MRR: f64 = if cfg!(feature = "semantic") {
-        0.94
-    } else {
-        1.0
-    };
-    const MIN_NDCG5: f64 = if cfg!(feature = "semantic") {
-        0.94
-    } else {
-        0.97
-    };
+    const MIN_MRR: f64 = 1.0;
+    const MIN_NDCG5: f64 = 0.97;
     const MIN_P3: f64 = 0.94;
     const CATEGORIES: [&str; 5] = [
         "cross_project",
