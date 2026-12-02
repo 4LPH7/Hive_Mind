@@ -1312,6 +1312,58 @@ fn test_ace_hooks_read_stdin_and_checkpoint_once() {
     let _ = std::fs::remove_dir_all(&tmp);
 }
 
+/// Failing tool results are not evidence: the Stop hook writes no `error` row for one, and the `hive ledger errors`
+/// listing that showed those rows is gone from the CLI. Citations come only from commits and `score-run` sessions.
+#[test]
+fn test_stop_hook_writes_no_error_row_and_ledger_errors_is_gone() {
+    use std::io::Write;
+    let tmp = std::env::temp_dir().join(format!("hive_no_error_rows_{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&tmp);
+    std::fs::create_dir_all(&tmp).unwrap();
+    let with_env = |cmd: &mut std::process::Command| {
+        cmd.env("HIVE_DB", tmp.join("hive.sqlite"))
+            .env("HIVE_LEDGER", tmp.join("ledger.jsonl"))
+            .env("HIVE_VAULT", tmp.join("vault"))
+            .env("HIVE_PROJECTS", tmp.join("projects"))
+            .env("HIVE_ACE_STATE", tmp.join("ace-state.json"));
+    };
+    let transcript = tmp.join("t.jsonl");
+    let call = serde_json::json!({"message": {"content": [{"type": "tool_use", "id": "g1", "name": "Bash",
+        "input": {"command": "git no-such-cmd"}}]}});
+    let failed = serde_json::json!({"message": {"content": [{"type": "tool_result", "tool_use_id": "g1",
+        "is_error": true, "content": "error: a genuine failing command"}]}});
+    std::fs::write(&transcript, format!("{call}\n{failed}\n")).unwrap();
+    let payload =
+        serde_json::json!({"session_id": "s-err", "transcript_path": transcript}).to_string();
+    let mut hook = std::process::Command::new(env!("CARGO_BIN_EXE_hive"));
+    with_env(hook.args(["ace", "hook-stop"]));
+    let mut child = hook
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::piped())
+        .spawn()
+        .unwrap();
+    child
+        .stdin
+        .take()
+        .unwrap()
+        .write_all(payload.as_bytes())
+        .unwrap();
+    let out = child.wait_with_output().unwrap();
+    assert!(out.status.success(), "a hook never fails the session");
+    let ledger = std::fs::read_to_string(tmp.join("ledger.jsonl")).unwrap_or_default();
+    assert!(ledger.contains(r#""event":"reflect""#), "{ledger}");
+    assert!(!ledger.contains(r#""event":"error""#), "{ledger}");
+    let mut listing = std::process::Command::new(env!("CARGO_BIN_EXE_hive"));
+    with_env(listing.args(["ledger", "errors", "--session", "s-err"]));
+    let listing = listing.output().unwrap();
+    assert!(
+        !listing.status.success(),
+        "`hive ledger errors` is no longer a subcommand: {}",
+        String::from_utf8_lossy(&listing.stdout)
+    );
+    let _ = std::fs::remove_dir_all(&tmp);
+}
+
 /// F2 regression: a ledger path set in `--config` must receive records written from the MCP server, not only
 /// from the CLI path. Before the single config owner, `mcp.rs` re-read the default config and wrote elsewhere.
 #[test]

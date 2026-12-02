@@ -315,13 +315,13 @@ pub fn score_session(
 
 /// ADR 0011 decision 7 (`hive ledger score-run -- <cmd...>`): run `cmd` here, with inherited stdio, and record
 /// its real exit code as a trusted (`testcache`) outcome with the command string, so a failing outcome needs a
-/// command that actually failed. A command that cannot start records nothing (Err: no outcome, no error row).
+/// command that actually failed. A command that cannot start records nothing (Err, no outcome).
 /// Returns the exit code
 /// (1 when killed by a signal) and the score result.
 ///
 /// Threat model: this keeps an honest agent from minting a failing session with a flag; it is not
 /// authentication. Residual risk: an agent can still run a failing command on purpose, or append a forged
-/// row to the plain JSONL ledger; decision 7 only makes refs checkable against what hive recorded.
+/// row to the plain JSONL ledger; decision 7 only makes `session:` refs checkable against the rows hive recorded.
 pub fn score_run(
     ledger_path: &Path,
     vault_path: &Path,
@@ -337,7 +337,7 @@ pub fn score_run(
         .args(args)
         .status()
         .map_err(|e| {
-            format!("ledger score-run: cannot run {prog:?}: {e}; no outcome was recorded and no error row is made")
+            format!("ledger score-run: cannot run {prog:?}: {e}; no outcome was recorded")
         })?;
     let code = status.code().unwrap_or(1);
     let res = record_score(
@@ -611,7 +611,7 @@ mod tests {
         ])
     }
 
-    /// A command that cannot start records no outcome and says so: hive-invoked output is never an error row.
+    /// A command that cannot start records no outcome and says so.
     #[test]
     fn test_score_run_cannot_start_says_nothing_is_recorded() {
         let dir = std::env::temp_dir().join(format!("hive-score-run-{}", std::process::id()));
@@ -623,7 +623,6 @@ mod tests {
             panic!("a program that cannot start must not score");
         };
         assert!(err.contains("no outcome was recorded"), "{err}");
-        assert!(err.contains("no error row is made"), "{err}");
         assert!(!ledger.exists(), "nothing written to the ledger");
         let _ = std::fs::remove_dir_all(&dir);
     }

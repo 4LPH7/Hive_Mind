@@ -254,13 +254,6 @@ pub enum LedgerCommands {
         #[arg(last = true, required = true)]
         cmd: Vec<String>,
     },
-    /// List the error hashes the Stop hook recorded for a session's failing tool results: the values an
-    /// `err:<hash>` failure_ref may cite
-    Errors {
-        /// default: this agent session (HIVE_SESSION_ID / CLAUDE_CODE_SESSION_ID)
-        #[arg(long)]
-        session: Option<String>,
-    },
 }
 
 #[derive(Subcommand)]
@@ -511,21 +504,6 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                             );
                         }
                         std::process::exit(code);
-                    }
-                    Some(LedgerCommands::Errors { session }) => {
-                        let session = ai_hive::ledger::resolve_session(session.as_deref());
-                        let rows: Vec<_> = ai_hive::ledger::read_ledger(&cfg.ledger, None, None)
-                            .into_iter()
-                            .filter(|e| e.event == "error" && e.session_id == session)
-                            .collect();
-                        if rows.is_empty() {
-                            println!(
-                                "ledger errors: none recorded for session {session} (the Stop hook records failing tool results when a turn ends)"
-                            );
-                        }
-                        for e in rows {
-                            println!("err:{}  {}", e.query, e.hits.join(" "));
-                        }
                     }
                     None => {
                         let entries =

@@ -1731,53 +1731,6 @@ mod tests {
         let _ = std::fs::remove_dir_all(&vault);
     }
 
-    /// Hive's own rejection, as Claude Code reports a failing Bash run, is not a failure the Stop hook may
-    /// cite: it records no `error` row, so its hash cannot satisfy a later `err:` ref.
-    #[test]
-    fn test_ace_rejection_is_not_a_citable_error() {
-        let vault = std::env::temp_dir().join(format!("hive-ace-selfsrc-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&vault);
-        std::fs::create_dir_all(vault.join("_meta")).unwrap();
-        std::fs::write(
-            vault.join("_meta").join("playbook.md"),
-            "## pitfalls\n- [pit-00001] seen=1 helpful=0 harmful=0 :: graph cache goes stale after a rebase\n",
-        )
-        .unwrap();
-        let ledger = vault.join("ledger.jsonl");
-        let unsourced = parse_delta(
-            r#"{"add":[{"section":"pitfalls","content":"self sourced lesson about pumps","failure_ref":""}]}"#,
-        )
-        .unwrap();
-        let rejected = apply_with_lock(&vault, &ledger, "global", &unsourced).unwrap_err();
-        let result_text = format!("Exit code 1\n{rejected}");
-        let transcript = vault.join("t.jsonl");
-        let call = serde_json::json!({"type": "tool_use", "id": "u1", "name": "Bash",
-            "input": {"command": "hive ace apply global delta.json"}});
-        let result = serde_json::json!({"type": "tool_result", "tool_use_id": "u1", "is_error": true,
-            "content": result_text});
-        std::fs::write(
-            &transcript,
-            format!(
-                "{}\n{}\n",
-                serde_json::json!({"message": {"content": [call]}}),
-                serde_json::json!({"message": {"content": [result]}})
-            ),
-        )
-        .unwrap();
-        assert!(
-            crate::hooks::record_errors(&ledger, "global", "s-self", &transcript).is_empty(),
-            "a rejection of hive's own ADD is not recorded as an error row"
-        );
-        let hash = crate::ledger::error_hash(&result_text);
-        let citing = parse_delta(&format!(
-            r#"{{"add":[{{"section":"pitfalls","content":"self sourced lesson about pumps","failure_ref":"err:{hash}"}}]}}"#
-        ))
-        .unwrap();
-        let err = apply_with_lock(&vault, &ledger, "global", &citing).unwrap_err();
-        assert!(err.contains("err: refs are not accepted"), "{err}");
-        let _ = std::fs::remove_dir_all(&vault);
-    }
-
     /// ADR 0011 decision 7: an ADD with no (or a weak) failure_ref fails the whole delta with a message naming
     /// the accepted forms; a failing session from the ledger is accepted; a near-duplicate still reinforces.
     #[test]
