@@ -22,6 +22,56 @@ const NOTE_CAP_EXEMPT_FILES: &[&str] = &["playbook.md", "_memory.md", "active-wo
 /// A top-level vault dir holding one of these is a runtime install, not notes.
 const RUNTIME_MARKERS: &[&str] = &["python.exe", "pythonw.exe", "node_modules"];
 
+pub const PROJECTS_INDEX: &str = "_meta/projects-index.md";
+/// Folders under the projects root that are not projects.
+const INDEX_SKIP: &[&str] = &["_ext", "skills", "files"];
+
+/// projects-index: WARN project-unindexed for each project folder (slugified; dot dirs, _ext, skills and
+/// files skipped) missing from the `_meta/projects-index.md` table; one INFO when the index does not exist.
+pub fn check_projects_index(vault: &Path, projects_root: &Path) -> Vec<Finding> {
+    use crate::common::slugify;
+    let Ok(text) = fs::read_to_string(vault.join(PROJECTS_INDEX)) else {
+        return vec![finding(
+            "INFO",
+            "projects-index-missing",
+            PROJECTS_INDEX,
+            format!(
+                "no {PROJECTS_INDEX}; create it (slug, path, tracked) to check {}",
+                projects_root.display()
+            ),
+        )];
+    };
+    let mut indexed = std::collections::HashSet::new();
+    for cell in text.lines().filter_map(table_cells).flatten() {
+        let inner = cell.trim_start_matches("[[").trim_end_matches("]]");
+        for part in inner.split('|') {
+            let part = part.trim().trim_matches('`').trim_end_matches(['/', '\\']);
+            indexed.insert(slugify(part));
+            indexed.insert(slugify(part.rsplit(['/', '\\']).next().unwrap_or(part)));
+        }
+    }
+    let Ok(dirs) = fs::read_dir(projects_root) else {
+        return Vec::new();
+    };
+    let mut out: Vec<Finding> = dirs
+        .flatten()
+        .filter(|e| e.path().is_dir())
+        .map(|e| e.file_name().to_string_lossy().to_string())
+        .filter(|n| !n.starts_with('.') && !INDEX_SKIP.contains(&n.to_lowercase().as_str()))
+        .filter(|n| !indexed.contains(&slugify(n)))
+        .map(|n| {
+            finding(
+                "WARN",
+                "project-unindexed",
+                PROJECTS_INDEX,
+                format!("{n} (slug {}) is not in the index table", slugify(&n)),
+            )
+        })
+        .collect();
+    out.sort_by(|a, b| a.message.cmp(&b.message));
+    out
+}
+
 /// WARN inbox-stale: an inbox note older than INBOX_STALE_DAYS by `updated:`, else by file mtime.
 pub fn check_inbox_stale(
     rel: &str,
@@ -403,6 +453,47 @@ mod tests {
         let got: Vec<String> = check_runtime(&v).into_iter().map(|f| f.path).collect();
         assert_eq!(got, vec!["Python/", "bin/", "tools/"]);
         let _ = fs::remove_dir_all(&v);
+    }
+
+    #[test]
+    fn test_projects_index_slug_normalised() {
+        let v = temp_vault("pindex-vault");
+        let root = temp_vault("pindex-root");
+        for d in [
+            "Demo App",
+            "Tracked",
+            "Missing One",
+            "_ext",
+            "skills",
+            ".hidden",
+        ] {
+            fs::create_dir_all(root.join(d)).unwrap();
+        }
+        fs::write(root.join("loose.json"), "{}").unwrap();
+        let missing = check_projects_index(&v, &root);
+        assert_eq!(
+            missing
+                .iter()
+                .map(|f| (f.severity.as_str(), f.code.as_str()))
+                .collect::<Vec<_>>(),
+            vec![("INFO", "projects-index-missing")]
+        );
+        fs::create_dir_all(v.join("_meta")).unwrap();
+        fs::write(
+            v.join(PROJECTS_INDEX),
+            "| Slug | Path | Tracked |\n|---|---|---|\n| [[projects/demo-app/_memory\\|demo-app]] | D:/P/Demo App | yes |\n| tracked | `D:/P/Tracked/` | no |\n",
+        )
+        .unwrap();
+        let got: Vec<String> = check_projects_index(&v, &root)
+            .into_iter()
+            .map(|f| format!("{} {}", f.code, f.message))
+            .collect();
+        assert_eq!(
+            got,
+            vec!["project-unindexed Missing One (slug missing-one) is not in the index table"]
+        );
+        let _ = fs::remove_dir_all(&v);
+        let _ = fs::remove_dir_all(&root);
     }
 
     #[test]

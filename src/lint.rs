@@ -510,6 +510,7 @@ pub fn lint(vault: &Path, files_filter: Option<&HashSet<String>>) -> Vec<Finding
     }
 
     findings.extend(hygiene::check_runtime(vault));
+    findings.extend(hygiene::check_projects_index(vault, &projects_root));
     if let Ok(aw) = fs::read_to_string(vault.join(hygiene::ACTIVE_WORK)) {
         findings.extend(hygiene::check_memory_drift(&aw, &memories));
     }
