@@ -235,6 +235,9 @@ pub enum LedgerCommands {
         project: Option<String>,
         #[arg(long)]
         repo: Option<PathBuf>,
+        /// who ran the tests; only hook, testcache and pre-commit rows count as outcomes (ADR 0011)
+        #[arg(long, default_value = "manual", value_parser = ai_hive::scoring::VIAS)]
+        via: String,
     },
 }
 
@@ -436,6 +439,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                         exit_code,
                         project,
                         repo,
+                        via,
                     }) => {
                         let res = ai_hive::scoring::score_session(
                             &cfg.ledger,
@@ -444,6 +448,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                             exit_code,
                             project.as_deref(),
                             repo.as_deref(),
+                            &via,
                         )?;
                         if res.scored {
                             println!(
@@ -515,6 +520,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                         s.code().unwrap_or(1),
                         None,
                         None,
+                        "pre-commit",
                     ) {
                         Ok(r) if r.scored => println!(
                             "pre-commit: outcome recorded for session {} (exit {}; {} cited bullets credit at Stop)",

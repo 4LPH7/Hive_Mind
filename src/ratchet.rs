@@ -359,6 +359,7 @@ mod tests {
             duration_ms: 0.0,
             repo_sha: String::new(),
             content_sha256: String::new(),
+            via: String::new(),
         };
         let mut entries: Vec<_> = (0..20)
             .map(|i| {
@@ -405,6 +406,7 @@ mod tests {
             duration_ms: 0.0,
             repo_sha: String::new(),
             content_sha256: String::new(),
+            via: String::new(),
         };
         let keys = |scope: &str, e: &crate::ledger::LedgerEntry| {
             injection_sessions(std::slice::from_ref(e), scope)

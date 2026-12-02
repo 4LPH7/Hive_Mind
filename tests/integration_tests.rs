@@ -2,6 +2,37 @@ use ai_hive::ace::is_secret;
 use ai_hive::common::{active_work_cell_matches, validate_slug};
 use ai_hive::packer::{pack, Section};
 
+/// `dir` made a git repo with one empty commit; returns `commit:<short sha>`, a ref ADR 0011 decision 7
+/// accepts for a vault at `dir`.
+fn commit_ref_in(dir: &std::path::Path) -> String {
+    std::fs::create_dir_all(dir).unwrap();
+    let git = |args: &[&str]| {
+        let out = std::process::Command::new("git")
+            .arg("-C")
+            .arg(dir)
+            .args(args)
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "git {args:?}: {out:?}");
+        String::from_utf8_lossy(&out.stdout).trim().to_string()
+    };
+    git(&["init", "-q"]);
+    git(&[
+        "-c",
+        "user.name=hive",
+        "-c",
+        "user.email=hive@test",
+        "-c",
+        "commit.gpgsign=false",
+        "commit",
+        "-q",
+        "--allow-empty",
+        "-m",
+        "init",
+    ]);
+    format!("commit:{}", git(&["rev-parse", "--short", "HEAD"]))
+}
+
 /// TRACE-03: `hive trace add` writes only the disposable db; `hive trace list` reads it back.
 #[test]
 fn test_trace_cli_add_and_list() {
@@ -166,16 +197,19 @@ fn test_rust_concurrent_writers_no_lost_updates() {
     let tmp = std::env::temp_dir().join(format!("hive_concurrency_test_{}", std::process::id()));
     let vault = tmp.join("vault");
     let scope = "concurrency-test";
+    let sha = commit_ref_in(&vault);
 
     let v1 = vault.clone();
+    let sha1 = sha.clone();
     let t1 = std::thread::spawn(move || {
+        let sha = sha1;
         for i in 0..25 {
             let ops = ai_hive::ace::DeltaOps {
                 add: Some(vec![ai_hive::ace::AddOp {
                     section: "strategies".to_string(),
                     content: format!("Thread A bullet {:02}", i),
                     // ADR 0011 decision 7: a new lesson must cite its failure
-                    failure_ref: Some("commit:448a90f".to_string()),
+                    failure_ref: Some(sha.clone()),
                 }]),
                 tag: None,
                 remove: None,
@@ -191,7 +225,7 @@ fn test_rust_concurrent_writers_no_lost_updates() {
                 add: Some(vec![ai_hive::ace::AddOp {
                     section: "pitfalls".to_string(),
                     content: format!("Thread B bullet {:02}", i),
-                    failure_ref: Some("commit:448a90f".to_string()),
+                    failure_ref: Some(sha.clone()),
                 }]),
                 tag: None,
                 remove: None,
@@ -427,9 +461,16 @@ fn test_score_session_rust_success_and_failure() {
     };
 
     // Score success
-    let res =
-        ai_hive::scoring::score_session(&ledger, &vault, Some("session-rust-1"), 0, None, None)
-            .unwrap();
+    let res = ai_hive::scoring::score_session(
+        &ledger,
+        &vault,
+        Some("session-rust-1"),
+        0,
+        None,
+        None,
+        "hook",
+    )
+    .unwrap();
     stop("session-rust-1");
     assert!(res.scored);
     assert_eq!(res.reward, 1);
@@ -458,9 +499,16 @@ fn test_score_session_rust_success_and_failure() {
     );
     cite("pit-00001", "session-rust-2");
 
-    let res_fail =
-        ai_hive::scoring::score_session(&ledger, &vault, Some("session-rust-2"), 1, None, None)
-            .unwrap();
+    let res_fail = ai_hive::scoring::score_session(
+        &ledger,
+        &vault,
+        Some("session-rust-2"),
+        1,
+        None,
+        None,
+        "hook",
+    )
+    .unwrap();
     stop("session-rust-2");
     assert!(res_fail.scored);
     assert_eq!(res_fail.reward, -1);
@@ -1152,7 +1200,8 @@ fn test_verify_cli_cross_agent_weight() {
             .unwrap()
     };
     let delta = tmp.join("delta.json");
-    std::fs::write(&delta, r#"{"operations": [{"type": "ADD", "section": "pitfalls", "failure_ref": "commit:abc1234", "content": "verify lesson about cache invalidation"}]}"#).unwrap();
+    let sha = commit_ref_in(&vault);
+    std::fs::write(&delta, format!(r#"{{"operations": [{{"type": "ADD", "section": "pitfalls", "failure_ref": "{sha}", "content": "verify lesson about cache invalidation"}}]}}"#)).unwrap();
     assert!(run(
         &["ace", "apply", "demo", delta.to_str().unwrap()],
         "sess-a",

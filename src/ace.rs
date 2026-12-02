@@ -741,9 +741,45 @@ fn duplicate_of(
     })
 }
 
-/// ADR 0011 decisions 7 and 9: every new lesson must cite its failure (`ledger` tells which sessions failed)
-/// and must not restate a bullet of any section. All problems are reported at once and nothing is applied.
+/// How long one `git cat-file` lookup of a cited commit may take.
+const COMMIT_LOOKUP_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(5);
+
+/// Ok when commit `sha` exists in the vault's repo or in `scope`'s project repo (the folder under the
+/// configured projects root whose slug is the scope); Err says where it looked and why it was not found.
+fn commit_found(vault: &Path, scope: &str, sha: &str) -> Result<(), String> {
+    let mut repos = vec![("vault", vault.to_path_buf())];
+    let slug = crate::common::slugify(scope);
+    if slug != "global" {
+        let root = crate::common::load_config(None, None, None, None).projects;
+        let dir = fs::read_dir(&root).ok().and_then(|rd| {
+            rd.flatten().map(|e| e.path()).find(|p| {
+                p.is_dir()
+                    && p.file_name()
+                        .is_some_and(|n| crate::common::slugify(&n.to_string_lossy()) == slug)
+            })
+        });
+        repos.extend(dir.map(|d| ("project", d)));
+    }
+    let mut failures = Vec::new();
+    for (kind, dir) in &repos {
+        match crate::ledger::git_has_commit(dir, sha, COMMIT_LOOKUP_TIMEOUT) {
+            Ok(true) => return Ok(()),
+            Ok(false) => failures.push(format!("not in the {kind} repo at {}", dir.display())),
+            Err(e) => failures.push(format!("{kind} lookup failed: {e}")),
+        }
+    }
+    Err(format!(
+        "commit {sha} could not be verified ({}); cite a commit that exists there",
+        failures.join("; ")
+    ))
+}
+
+/// ADR 0011 decisions 7 and 9: every new lesson must cite its failure (`ledger` tells which sessions failed;
+/// a cited commit must exist in the vault or project repo) and must not restate a bullet of any section. All
+/// problems are reported at once and nothing is applied.
 fn check_adds(
+    vault: &Path,
+    scope: &str,
     sections: &HashMap<String, Vec<Bullet>>,
     ops: &DeltaOps,
     ledger: &Path,
@@ -774,14 +810,20 @@ fn check_adds(
         let failing = failing.get_or_insert_with(|| {
             crate::scoring::failing_sessions(&crate::ledger::read_ledger(ledger, None, None))
         });
+        let what = format!("ADD rejected ({sec}: \"{}\")", snippet(&a.content));
         if crate::quorum::strict_source(r, failing) {
+            if let Some(Err(why)) =
+                crate::quorum::commit_sha(r).map(|sha| commit_found(vault, scope, sha))
+            {
+                errors.push(format!("{what}: failure_ref {r:?}: {why}"));
+            }
             continue;
         }
-        let what = format!("ADD rejected ({sec}: \"{}\")", snippet(&a.content));
         errors.push(match r.strip_prefix("session:") {
             Some(s) => format!(
-                "{what}: failure_ref {r:?}: the ledger shows no failing test run for session {s:?}; cite a \
-                 commit sha or an error hash instead"
+                "{what}: failure_ref {r:?}: the ledger shows no failing test run recorded by a hook, \
+                 testcache or pre-commit for session {s:?} (a hand-run `hive ledger score` does not \
+                 count); cite a commit sha or an error hash instead"
             ),
             None => format!(
                 "{what}: failure_ref {r:?} is not a commit sha (commit:<7-40 hex>), an error hash \
@@ -857,7 +899,7 @@ pub fn apply_with_lock(
     }
     let _lock = PlaybookLock::acquire(&path, std::time::Duration::from_secs(30))?;
     let mut sections = load(vault, scope)?;
-    check_adds(&sections, ops, ledger)?;
+    check_adds(vault, scope, &sections, ops, ledger)?;
     let ids = |s: &HashMap<String, Vec<Bullet>>| -> std::collections::HashSet<String> {
         s.values().flatten().map(|b| b.id.clone()).collect()
     };
@@ -1226,6 +1268,37 @@ mod tests {
     use crate::quorum::*;
     use std::collections::BTreeMap;
 
+    /// `dir` made a git repo with one empty commit; returns `commit:<short sha>`, a ref ADR 0011 decision 7
+    /// accepts for a vault at `dir`.
+    pub(crate) fn commit_ref_in(dir: &std::path::Path) -> String {
+        std::fs::create_dir_all(dir).unwrap();
+        let git = |args: &[&str]| {
+            let out = std::process::Command::new("git")
+                .arg("-C")
+                .arg(dir)
+                .args(args)
+                .output()
+                .unwrap();
+            assert!(out.status.success(), "git {args:?}: {out:?}");
+            String::from_utf8_lossy(&out.stdout).trim().to_string()
+        };
+        git(&["init", "-q"]);
+        git(&[
+            "-c",
+            "user.name=hive",
+            "-c",
+            "user.email=hive@test",
+            "-c",
+            "commit.gpgsign=false",
+            "commit",
+            "-q",
+            "--allow-empty",
+            "-m",
+            "init",
+        ]);
+        format!("commit:{}", git(&["rev-parse", "--short", "HEAD"]))
+    }
+
     /// A task filters out bullets that share no content word with it ("the" does not count); the two
     /// highest-net global bullets stay pinned.
     #[test]
@@ -1459,9 +1532,10 @@ mod tests {
         let vault = std::env::temp_dir().join(format!("hive-quorum-apply-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&vault);
         // ADR 0011 decision 7: ADDs cite a commit sha now (an unsourced ADD is rejected)
+        let sha = commit_ref_in(&vault);
         let add = |c: &str| {
             crate::ace::parse_delta(&format!(
-                r#"{{"add":[{{"section":"pitfalls","content":"{c}","failure_ref":"commit:448a90f"}}]}}"#
+                r#"{{"add":[{{"section":"pitfalls","content":"{c}","failure_ref":"{sha}"}}]}}"#
             ))
             .unwrap()
         };
@@ -1508,9 +1582,10 @@ mod tests {
         )
         .unwrap();
         let ledger = vault.join("ledger.jsonl");
+        let sha = commit_ref_in(&vault);
         let add = |sec: &str, c: &str| {
             parse_delta(&format!(
-                r#"{{"add":[{{"section":"{sec}","content":"{c}","failure_ref":"commit:448a90f"}}]}}"#
+                r#"{{"add":[{{"section":"{sec}","content":"{c}","failure_ref":"{sha}"}}]}}"#
             ))
             .unwrap()
         };
@@ -1573,8 +1648,11 @@ mod tests {
             err.contains("ADD rejected (strategies:") && err.contains("failure_ref \"\""),
             "{err}"
         );
-        let rewrite = r#"{"remove":["str-00001"],"add":[{"section":"commands","content":"run `hive index` once, then `hive_search` stays fresh","failure_ref":"commit:448a90f"}]}"#;
-        apply_with_lock(&vault, &ledger, "global", &parse_delta(rewrite).unwrap()).unwrap();
+        let sha = commit_ref_in(&vault);
+        let rewrite = format!(
+            r#"{{"remove":["str-00001"],"add":[{{"section":"commands","content":"run `hive index` once, then `hive_search` stays fresh","failure_ref":"{sha}"}}]}}"#
+        );
+        apply_with_lock(&vault, &ledger, "global", &parse_delta(&rewrite).unwrap()).unwrap();
         let s = super::load(&vault, "global").unwrap();
         assert!(s["strategies"].is_empty());
         assert_eq!(s["commands"][0].id, "cmd-00001");
@@ -1591,15 +1669,9 @@ mod tests {
         let book = vault.join("_meta").join("playbook.md");
         std::fs::write(&book, "## pitfalls\n- [pit-00001] seen=1 helpful=0 harmful=0 :: graph cache goes stale after a rebase\n").unwrap();
         let ledger = vault.join("ledger.jsonl");
-        crate::ledger::record_at_head(
-            &ledger,
-            "session_scored",
-            "global",
-            "exit_code=1;reward=-1",
-            &[],
-            "s-red",
-            "abc",
-        );
+        let red = "exit_code=1;reward=-1";
+        crate::ledger::record_outcome(&ledger, "global", red, "s-red", "abc", "hook");
+        crate::ledger::record_outcome(&ledger, "global", red, "s-self", "abc", "manual");
         let delta = |r: &str, c: &str| {
             parse_delta(&format!(
                 r#"{{"add":[{{"section":"commands","content":"{c}","failure_ref":"{r}"}}],"tag":[{{"id":"pit-00001","helpful":1}}]}}"#
@@ -1607,7 +1679,17 @@ mod tests {
             .unwrap()
         };
         let before = std::fs::read(&book).unwrap();
-        for r in ["", "PR#8", "session:s-green"] {
+        // decision 7 bypasses: an invented sha (not in the vault repo), all-zero and date-like digits, and a
+        // session whose only failing row is a hand-run `ledger score`
+        for r in [
+            "",
+            "PR#8",
+            "session:s-green",
+            "session:s-self",
+            "commit:0000000",
+            "20261202",
+            "commit:1234567",
+        ] {
             let err = apply_with_lock(
                 &vault,
                 &ledger,
@@ -1631,6 +1713,23 @@ mod tests {
             err.contains("commit:<7-40 hex>") && err.contains("err:<8-64 hex>"),
             "{err}"
         );
+        let err =
+            apply_with_lock(&vault, &ledger, "global", &delta("commit:1234567", "x")).unwrap_err();
+        assert!(
+            err.contains("commit 1234567 could not be verified"),
+            "{err}"
+        );
+        let err =
+            apply_with_lock(&vault, &ledger, "global", &delta("session:s-self", "x")).unwrap_err();
+        assert!(err.contains("hand-run `hive ledger score`"), "{err}");
+        let sha = commit_ref_in(&vault);
+        apply_with_lock(
+            &vault,
+            &ledger,
+            "global",
+            &delta(&sha, "commit lesson about vault paths"),
+        )
+        .unwrap();
         // a near-duplicate of an existing bullet reinforces it: no ref needed
         apply_with_lock(&vault, &ledger, "global", &parse_delta(
             r#"{"add":[{"section":"pitfalls","content":"graph cache goes stale after a git rebase"}]}"#).unwrap()).unwrap();
@@ -1649,8 +1748,11 @@ mod tests {
         )
         .unwrap();
         let s = super::load(&vault, "global").unwrap();
-        assert_eq!(s["commands"].len(), 2);
-        assert_eq!(s["pitfalls"][0].seen, 2);
+        assert_eq!(s["commands"].len(), 3);
+        assert_eq!(
+            s["pitfalls"][0].seen, 3,
+            "three applied deltas tagged it helpful"
+        );
         let _ = std::fs::remove_dir_all(&vault);
     }
 

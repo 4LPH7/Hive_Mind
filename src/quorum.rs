@@ -493,18 +493,32 @@ pub fn valid_failure_ref(raw: &str) -> String {
 /// ADR 0011 decision 7: whether `raw` may source a NEW lesson: a commit sha (`commit:<hex>` or bare hex, 7-40
 /// digits), an error hash (`err:<hex>`, 8-64 digits) or `session:<id>` of a session in `failing` (the ledger
 /// shows it failing). Weaker refs (`PR#8`) still upgrade an existing unsourced bullet through `cite`.
+/// All-zero and date-like (`YYYYMMDD`) hex is rejected: no real sha or hash looks like that. A commit sha must
+/// also exist in a repo (`commit_sha`, checked by the caller); this is the format check.
 pub fn strict_source(raw: &str, failing: &std::collections::BTreeSet<String>) -> bool {
     let r = valid_failure_ref(raw);
-    let hex = |s: &str, lo: usize, hi: usize| {
-        (lo..=hi).contains(&s.len()) && s.bytes().all(|c| c.is_ascii_hexdigit())
-    };
     if let Some(s) = r.strip_prefix("session:") {
         return failing.contains(s);
     }
     if let Some(h) = r.strip_prefix("err:") {
-        return hex(h, 8, 64);
+        return plausible_hex(h, 8, 64);
     }
-    hex(r.strip_prefix("commit:").unwrap_or(&r), 7, 40)
+    commit_sha(&r).is_some()
+}
+
+/// The sha of a commit ref (`commit:<hex>` or bare hex, 7-40 digits) that passes the format check.
+pub fn commit_sha(raw: &str) -> Option<&str> {
+    let r = raw.trim();
+    let sha = r.strip_prefix("commit:").unwrap_or(r);
+    plausible_hex(sha, 7, 40).then_some(sha)
+}
+
+fn plausible_hex(s: &str, lo: usize, hi: usize) -> bool {
+    let date_like = s.len() == 8 && chrono::NaiveDate::parse_from_str(s, "%Y%m%d").is_ok();
+    (lo..=hi).contains(&s.len())
+        && s.bytes().all(|c| c.is_ascii_hexdigit())
+        && !s.bytes().all(|c| c == b'0')
+        && !date_like
 }
 
 pub fn unsourced(rec: &Meta) -> bool {
@@ -864,9 +878,24 @@ mod tests {
             "session:s-green",
             "session:0c76ddc1-d32c",
             "token: abcdefghijklmnop",
+            "commit:0000000",
+            "0000000000",
+            "20261202",
+            "commit:20261202",
+            "err:20261202",
+            "err:00000000",
         ] {
             assert!(!strict_source(r, &failing), "{r}");
         }
+        assert_eq!(commit_sha("commit:448a90f"), Some("448a90f"));
+        assert_eq!(commit_sha("a4fc6c4"), Some("a4fc6c4"));
+        assert_eq!(commit_sha("err:9f2c1d0e"), None);
+        assert_eq!(commit_sha("session:s-red"), None);
+        assert_eq!(commit_sha("20261203"), None, "date-like");
+        assert!(
+            strict_source("20261399", &failing),
+            "not a date: a plausible sha"
+        );
     }
 
     #[test]

@@ -289,6 +289,8 @@ fn not_scored(
 /// Nothing is credited here: the Stop hook credits the latest outcome per HEAD once the agent's cites are
 /// in (`record_cites`); when a Stop already credited an earlier outcome at that HEAD (red, Stop, green), the
 /// next Stop replaces that credit. `bullets` lists exactly what that next Stop changes for this outcome.
+/// `via` (one of VIAS) says who ran the tests; a `manual` row is recorded and credited but is not an outcome
+/// for decisions 6 and 7 (`trusted_outcome`).
 pub fn score_session(
     ledger_path: &Path,
     vault_path: &Path,
@@ -296,7 +298,13 @@ pub fn score_session(
     test_exit_code: i32,
     project: Option<&str>,
     repo_dir: Option<&Path>,
+    via: &str,
 ) -> Result<ScoredSessionResult, String> {
+    if !VIAS.contains(&via) {
+        return Err(format!(
+            "ledger score: --via {via:?} is not one of {VIAS:?}"
+        ));
+    }
     let session = crate::ledger::resolve_session(session_id);
     if crate::ledger::is_anonymous(&session) {
         let why = format!("anonymous session {session}: pass --session or run inside an agent");
@@ -311,24 +319,17 @@ pub fn score_session(
     let head = crate::ledger::repo_head(repo_dir.unwrap_or(&cwd));
     let reward: i64 = if test_exit_code == 0 { 1 } else { -1 };
     let query = format!("exit_code={test_exit_code};reward={reward}");
+    // a trusted row is still recorded after a manual one with the same result
     if outcomes(&entries, &session)
         .iter()
-        .any(|o| o.repo_sha == head && o.query == query)
+        .any(|o| o.repo_sha == head && o.query == query && (trusted_outcome(o) || via == "manual"))
     {
         let why = format!("already scored at HEAD {head:?}");
         return Ok(not_scored(&session, test_exit_code, project, why));
     }
     let books = load_books(vault_path, &ledger_scopes(&entries, &session, project));
     let plan = session_plan(&entries, &session, project, &books);
-    crate::ledger::record_at_head(
-        ledger_path,
-        "session_scored",
-        &plan.scope,
-        &query,
-        &[],
-        &session,
-        &head,
-    );
+    crate::ledger::record_outcome(ledger_path, &plan.scope, &query, &session, &head, via);
     // what the next Stop credits for this outcome (skills are reported separately)
     let bullets = pending_credit(&entries, &session, &head, reward > 0, &eligible(&plan))
         .into_iter()
@@ -348,13 +349,22 @@ pub fn score_session(
     })
 }
 
-/// Sessions with at least one failing (`exit_code` != 0) `session_scored` row: the ones a lesson may cite as
-/// `session:<id>` (ADR 0011 decision 7).
+/// Who may record a `session_scored` row (`ledger score --via`); only the first three are trusted.
+pub const VIAS: [&str; 4] = ["hook", "testcache", "pre-commit", "manual"];
+
+/// A `session_scored` row recorded by a hook, testcache or pre-commit. A hand-run `ledger score` (`manual`)
+/// and rows from before `via` existed are not: an agent could otherwise mint the outcome it cites.
+pub fn trusted_outcome(e: &LedgerEntry) -> bool {
+    e.event == "session_scored" && VIAS[..3].contains(&e.via.as_str())
+}
+
+/// Sessions with at least one failing (`exit_code` != 0) trusted `session_scored` row: the ones a lesson may
+/// cite as `session:<id>` (ADR 0011 decision 7).
 pub fn failing_sessions(entries: &[LedgerEntry]) -> BTreeSet<String> {
     entries
         .iter()
         .filter(|e| {
-            e.event == "session_scored"
+            trusted_outcome(e)
                 && e.query.starts_with("exit_code=")
                 && !e.query.starts_with("exit_code=0;")
         })
@@ -362,14 +372,14 @@ pub fn failing_sessions(entries: &[LedgerEntry]) -> BTreeSet<String> {
         .collect()
 }
 
-/// Sessions with at least one `session_scored` row: ADR 0011 decision 6 counts only their exposures toward
-/// staleness, since without an outcome a session could never have produced evidence.
+/// Sessions with at least one trusted `session_scored` row: ADR 0011 decision 6 counts only their exposures
+/// toward staleness, since without an outcome a session could never have produced evidence.
 pub fn outcome_sessions<'a>(
     entries: impl IntoIterator<Item = &'a LedgerEntry>,
 ) -> BTreeSet<String> {
     entries
         .into_iter()
-        .filter(|e| e.event == "session_scored")
+        .filter(|e| trusted_outcome(e))
         .map(|e| e.session_id.clone())
         .collect()
 }
@@ -566,7 +576,7 @@ mod tests {
             Some("claude"),
             Some("sess-route-1"),
         );
-        score_session(&ledger, &vault, Some("sess-route-1"), 0, None, None).unwrap();
+        score_session(&ledger, &vault, Some("sess-route-1"), 0, None, None, "hook").unwrap();
         let cited = BTreeSet::from(["str-00001".to_string()]);
         assert_eq!(
             record_cites(&ledger, &vault, "sess-route-1", &cited),
@@ -606,7 +616,16 @@ mod tests {
             );
         };
         inject("sess-cite-1", &["demo:str-00001", "demo:str-00002"]);
-        let res = score_session(&ledger, &vault, Some("sess-cite-1"), 0, None, Some(&tmp)).unwrap();
+        let res = score_session(
+            &ledger,
+            &vault,
+            Some("sess-cite-1"),
+            0,
+            None,
+            Some(&tmp),
+            "hook",
+        )
+        .unwrap();
         assert!(res.scored && res.bullets.is_empty(), "no cite, no credit");
         let helpful = |scope: &str, i: usize| {
             crate::ace::load(&vault, scope).unwrap()["strategies"][i].helpful
@@ -660,7 +679,17 @@ mod tests {
             None,
             Some("sess-tdd"),
         );
-        let score = |code| score_session(&ledger, &vault, Some("sess-tdd"), code, None, Some(&tmp));
+        let score = |code| {
+            score_session(
+                &ledger,
+                &vault,
+                Some("sess-tdd"),
+                code,
+                None,
+                Some(&tmp),
+                "hook",
+            )
+        };
         assert!(score(1).unwrap().scored);
         assert!(
             score(0).unwrap().scored,
@@ -700,8 +729,17 @@ mod tests {
             None,
             Some("sess-tdd2"),
         );
-        let score =
-            |code| score_session(&ledger, &vault, Some("sess-tdd2"), code, None, Some(&tmp));
+        let score = |code| {
+            score_session(
+                &ledger,
+                &vault,
+                Some("sess-tdd2"),
+                code,
+                None,
+                Some(&tmp),
+                "hook",
+            )
+        };
         let cited = BTreeSet::from(["str-00001".to_string()]);
         let counters = || {
             let b = &crate::ace::load(&vault, "demo").unwrap()["strategies"][0];
@@ -770,7 +808,8 @@ mod tests {
             None,
             Some("sess-idem-1"),
         );
-        let score = |s: &str| score_session(&ledger, &vault, Some(s), 0, None, Some(&tmp)).unwrap();
+        let score =
+            |s: &str| score_session(&ledger, &vault, Some(s), 0, None, Some(&tmp), "hook").unwrap();
         let first = score("sess-idem-1");
         assert!(first.scored, "{}", first.reason);
         let again = score("sess-idem-1");

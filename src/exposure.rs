@@ -427,6 +427,7 @@ mod tests {
             duration_ms: 0.0,
             repo_sha: String::new(),
             content_sha256: String::new(),
+            via: String::new(),
         })
         .unwrap()
     }

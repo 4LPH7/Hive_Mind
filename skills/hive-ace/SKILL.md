@@ -35,14 +35,16 @@ Write only NEW lessons that the playbook does not already say. Rules:
   `commands` (exact invocations and tool quirks), `conventions` (project rules).
 - Scope: `global` for lessons true across projects; the project slug for project-specific ones
   (slug = folder under the projects root, lowercased, spaces to hyphens). Split into two applies if needed.
-- Every ADD cites the failure it came from in `failure_ref`: a commit sha (`commit:448a90f`, 7-40 hex), an
-  error hash (`err:9f2c1d0e`, 8-64 hex) or `session:<id>` of a session whose test run the ledger shows failing
-  (`hive ledger score` recorded a non-zero exit code). Anything else is rejected and the whole delta is refused
-  (ADR 0011):
+- Every ADD cites the failure it came from in `failure_ref`: a commit sha (`commit:448a90f`, 7-40 hex) that
+  exists in the vault repo or the scope's project repo, an error hash (`err:9f2c1d0e`, 8-64 hex; all-zero and
+  date-like digits are rejected) or `session:<id>` of a session whose failing test run a hook, testcache or
+  pre-commit recorded (a hand-run `hive ledger score` does not count). Anything else is rejected and the whole
+  delta is refused (ADR 0011):
   `ADD rejected (<section>: "<lesson>"): failure_ref "<ref>" is not a commit sha (commit:<7-40 hex>), an error
   hash (err:<8-64 hex>) or session:<id> of a session the ledger shows failing; cite the failure this lesson came
-  from`, or for a session that never failed: `... the ledger shows no failing test run for session "<id>"; cite a
-  commit sha or an error hash instead`. Fix the ref or drop that ADD, then apply again; the tags in the same
+  from`; for a commit that is not there: `... commit <sha> could not be verified (...)`; or for a session with no
+  such failing run: `... the ledger shows no failing test run recorded by a hook, testcache or pre-commit for
+  session "<id>" ...`. Fix the ref or drop that ADD, then apply again; the tags in the same
   delta were not applied either. An ADD that near-duplicates a bullet in its own section needs no ref: it
   reinforces that bullet.
 - Do not restate a lesson that is already in any section. An ADD with the same polarity (both "do" or both

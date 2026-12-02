@@ -25,6 +25,10 @@ pub struct LedgerEntry {
     /// PROV-02: sha256 of the playbook file after an ACE delta was applied.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub content_sha256: String,
+    /// ADR 0011: who recorded a `session_scored` row: `hook`, `testcache`, `pre-commit` or `manual` (a
+    /// hand-run `hive ledger score`). Only the first three count as outcomes (`scoring::trusted_outcome`).
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub via: String,
 }
 
 // ---------------------------------------------------------------- provenance (PROV-01)
@@ -185,6 +189,7 @@ pub fn record(
         duration_ms: (duration_ms * 100.0).round() / 100.0,
         repo_sha: String::new(),
         content_sha256: String::new(),
+        via: String::new(),
     };
     append_entry(ledger_path, &entry)
 }
@@ -200,7 +205,37 @@ pub fn record_at_head(
     session: &str,
     repo_sha: &str,
 ) -> bool {
+    append_entry(
+        ledger_path,
+        &at_head(event, project, query, refs, session, repo_sha),
+    )
+}
+
+/// A `session_scored` row (see `record_at_head`) recorded `via` a hook, testcache, pre-commit or by hand.
+pub fn record_outcome(
+    ledger_path: &Path,
+    project: &str,
+    query: &str,
+    session: &str,
+    repo_sha: &str,
+    via: &str,
+) -> bool {
     let entry = LedgerEntry {
+        via: via.to_string(),
+        ..at_head("session_scored", project, query, &[], session, repo_sha)
+    };
+    append_entry(ledger_path, &entry)
+}
+
+fn at_head(
+    event: &str,
+    project: &str,
+    query: &str,
+    refs: &[String],
+    session: &str,
+    repo_sha: &str,
+) -> LedgerEntry {
+    LedgerEntry {
         ts: chrono::Utc::now().to_rfc3339(),
         session_id: session.to_string(),
         agent: resolve_agent(None),
@@ -212,8 +247,8 @@ pub fn record_at_head(
         duration_ms: 0.0,
         repo_sha: repo_sha.to_string(),
         content_sha256: String::new(),
-    };
-    append_entry(ledger_path, &entry)
+        via: String::new(),
+    }
 }
 
 /// PROV-02/04: an ACE delta was merged. `added` lists the new bullet ids, which records each bullet's
@@ -237,6 +272,7 @@ pub fn record_ace_apply(
         duration_ms: 0.0,
         repo_sha: repo_sha.to_string(),
         content_sha256: content_sha256.to_string(),
+        via: String::new(),
     };
     append_entry(ledger_path, &entry)
 }
@@ -251,6 +287,47 @@ pub fn repo_head(dir: &Path) -> String {
         .filter(|o| o.status.success())
         .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string())
         .unwrap_or_default()
+}
+
+/// Whether commit `sha` exists in the git repo containing `dir` (`git cat-file -e <sha>^{commit}`), bounded
+/// by `timeout`. Err when git cannot answer: not a repository, git missing, or the timeout.
+pub fn git_has_commit(dir: &Path, sha: &str, timeout: std::time::Duration) -> Result<bool, String> {
+    use std::io::Read;
+    let mut child = std::process::Command::new("git")
+        .arg("-C")
+        .arg(dir)
+        .args(["cat-file", "-e", &format!("{sha}^{{commit}}")])
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::piped())
+        .spawn()
+        .map_err(|e| format!("cannot run git: {e}"))?;
+    let deadline = std::time::Instant::now() + timeout;
+    loop {
+        if let Some(status) = child.try_wait().map_err(|e| format!("git: {e}"))? {
+            if status.success() {
+                return Ok(true);
+            }
+            let mut err = String::new();
+            if let Some(mut s) = child.stderr.take() {
+                let _ = s.read_to_string(&mut err);
+            }
+            return if err.contains("not a git repository") {
+                Err(format!("{} is not in a git repository", dir.display()))
+            } else {
+                Ok(false)
+            };
+        }
+        if std::time::Instant::now() >= deadline {
+            let _ = child.kill();
+            let _ = child.wait();
+            return Err(format!(
+                "git timed out after {timeout:?} in {}",
+                dir.display()
+            ));
+        }
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
 }
 
 /// PROV-03: how many events carry provenance. `fallback_session` counts process-scoped ids

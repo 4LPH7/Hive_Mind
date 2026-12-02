@@ -69,7 +69,7 @@ def run(cmd, force):
     data[key] = {"cmd": cmd, "sha": sha, "tree": tree, "exit": proc.returncode, "tail": tail,
                  "ts": datetime.datetime.now(datetime.timezone.utc).isoformat(timespec="seconds")}
     save(store_path, data)
-    __import__("shutil").which("hive") and subprocess.run(["hive", "ledger", "score", "--exit-code", str(proc.returncode), "--repo", str(root)], capture_output=True)  # ADR 0011 outcome signal
+    __import__("shutil").which("hive") and subprocess.run(["hive", "ledger", "score", "--via", "testcache", "--exit-code", str(proc.returncode), "--repo", str(root)], capture_output=True)  # ADR 0011 outcome signal
     print(f"testcache: recorded exit {proc.returncode} for sha {sha[:8]} tree {tree}")
     return proc.returncode
 
