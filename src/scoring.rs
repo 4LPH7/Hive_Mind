@@ -373,11 +373,19 @@ fn record_score(
     let head = crate::ledger::repo_head(repo_dir.unwrap_or(&cwd));
     let reward: i64 = if test_exit_code == 0 { 1 } else { -1 };
     let query = format!("exit_code={test_exit_code};reward={reward}");
+    let latest = outcomes(&entries, &session)
+        .into_iter()
+        .find(|o| o.repo_sha == head);
+    // a manual row never overrides a trusted one (`outcomes` would ignore it); say so instead
+    if let Some(o) = latest.filter(|o| via == "manual" && trusted_outcome(o)) {
+        let why = format!(
+            "a trusted outcome ({}, via {}) is recorded at HEAD {head:?}; a hand-run score does not replace it",
+            o.query, o.via
+        );
+        return Ok(not_scored(&session, test_exit_code, project, why));
+    }
     // a trusted row is still recorded after a manual one with the same result
-    if outcomes(&entries, &session)
-        .iter()
-        .any(|o| o.repo_sha == head && o.query == query && (trusted_outcome(o) || via == "manual"))
-    {
+    if latest.is_some_and(|o| o.query == query && (trusted_outcome(o) || via == "manual")) {
         let why = format!("already scored at HEAD {head:?}");
         return Ok(not_scored(&session, test_exit_code, project, why));
     }
@@ -450,13 +458,19 @@ pub fn outcome_sessions<'a>(
         .collect()
 }
 
-/// A session's latest `session_scored` row per HEAD (ordered by HEAD).
+/// A session's latest `session_scored` row per HEAD (ordered by HEAD). `manual` rows are ignored at a HEAD
+/// that has a trusted row: a hand-run score can never replace an outcome hive ran itself.
 fn outcomes<'a>(entries: &'a [LedgerEntry], session: &str) -> Vec<&'a LedgerEntry> {
-    let latest: BTreeMap<&str, &LedgerEntry> = entries
+    let mut latest: BTreeMap<&str, &LedgerEntry> = BTreeMap::new();
+    for e in entries
         .iter()
         .filter(|e| e.event == "session_scored" && e.session_id == session)
-        .map(|e| (e.repo_sha.as_str(), e))
-        .collect();
+    {
+        let slot = latest.entry(e.repo_sha.as_str()).or_insert(e);
+        if trusted_outcome(e) || !trusted_outcome(slot) {
+            *slot = e;
+        }
+    }
     latest.into_values().collect()
 }
 
@@ -909,6 +923,76 @@ mod tests {
         assert_eq!(state(), (0, 1, 0), "no test_pass evidence left");
         score_stop(0);
         assert_eq!(state(), (1, 0, 1), "green again: evidence again");
+        let _ = std::fs::remove_dir_all(&tmp);
+    }
+
+    /// A hand-run (`manual`) outcome never overrides a trusted one at the same (session, HEAD): `ledger score`
+    /// refuses it, and a manual row that is in the ledger anyway is ignored by the next Stop. Without a
+    /// trusted row a manual one still counts.
+    #[test]
+    fn test_manual_outcome_never_overrides_a_trusted_one() {
+        let tmp = std::env::temp_dir().join(format!("hive-score-manual-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&tmp);
+        let vault = tmp.join("vault");
+        std::fs::create_dir_all(vault.join("projects").join("demo")).unwrap();
+        std::fs::write(
+            vault.join("projects/demo/playbook.md"),
+            "## strategies\n- [str-00001] seen=0 helpful=0 harmful=0 :: lesson\n",
+        )
+        .unwrap();
+        let ledger = tmp.join("ledger.jsonl");
+        let refs = ["demo:str-00001".to_string()];
+        let cited = BTreeSet::from(["str-00001".to_string()]);
+        let counters = || {
+            let b = &crate::ace::load(&vault, "demo").unwrap()["strategies"][0];
+            (b.helpful, b.harmful)
+        };
+        let score = |s: &str, code, via| {
+            score_session(&ledger, &vault, Some(s), code, None, Some(&tmp), via).unwrap()
+        };
+        record(
+            &ledger,
+            "inject",
+            "demo",
+            "",
+            &[],
+            &refs,
+            0.0,
+            None,
+            Some("s-man"),
+        );
+        assert!(score("s-man", 0, "testcache").scored);
+        record_cites(&ledger, &vault, "s-man", &cited);
+        assert_eq!(counters(), (1, 0));
+        let red = score("s-man", 1, "manual");
+        assert!(
+            !red.scored && red.reason.contains("trusted"),
+            "{}",
+            red.reason
+        );
+        let head = repo_head_of(&read_ledger(&ledger, None, None));
+        let q = "exit_code=1;reward=-1";
+        crate::ledger::record_outcome(&ledger, "demo", q, "s-man", &head, "manual", "");
+        record_cites(&ledger, &vault, "s-man", &cited);
+        assert_eq!(counters(), (1, 0), "the trusted green still stands");
+
+        record(
+            &ledger,
+            "inject",
+            "demo",
+            "",
+            &[],
+            &refs,
+            0.0,
+            None,
+            Some("s-man2"),
+        );
+        assert!(
+            score("s-man2", 1, "manual").scored,
+            "no trusted row: manual counts"
+        );
+        record_cites(&ledger, &vault, "s-man2", &cited);
+        assert_eq!(counters(), (1, 1));
         let _ = std::fs::remove_dir_all(&tmp);
     }
 
