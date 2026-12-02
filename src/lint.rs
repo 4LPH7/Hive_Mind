@@ -1,3 +1,4 @@
+use crate::hygiene;
 use crate::index::{parse_note, SKIP_DIRS};
 use crate::secrets::is_secret;
 use chrono::NaiveDate;
@@ -15,8 +16,6 @@ pub const EXEMPT_FRONTMATTER: &[&str] = &["AGENTS.md", "CLAUDE.md", "GEMINI.md"]
 pub const MEMORY_CAP: usize = 150;
 pub const STALE_DAYS: i64 = 30;
 pub const CONVENTIONAL_NAMES: &[&str] = &["_memory", "playbook"];
-pub const SOURCE_RULE_FROM: &str = "2026-11-23";
-pub const SOURCED_PREFIXES: &[&str] = &["projects/", "inbox/"];
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Finding {
@@ -386,22 +385,8 @@ pub fn lint(vault: &Path, files_filter: Option<&HashSet<String>>) -> Vec<Finding
             }
         }
 
-        // Sourced claim checks
-        if let Some(updated) = meta.get("updated") {
-            if updated.as_str() >= SOURCE_RULE_FROM
-                && meta.get("agent").map(|a| a != "user").unwrap_or(false)
-                && SOURCED_PREFIXES.iter().any(|p| rel.starts_with(p))
-                && !rel.ends_with("/playbook.md")
-                && (!meta.contains_key("source") || meta["source"].is_empty())
-            {
-                findings.push(Finding {
-                    severity: "ERROR".to_string(),
-                    code: "source-missing".to_string(),
-                    path: rel.clone(),
-                    message: "source: required on agent notes created since 2026-11-23".to_string(),
-                });
-            }
-        }
+        // Sourced claim checks: every agent note; legacy ones WARN, recent ones ERROR
+        findings.extend(hygiene::check_source(rel, &meta));
 
         // Line caps
         if rel == "_meta/active-work.md" {
