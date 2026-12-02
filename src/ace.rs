@@ -802,7 +802,9 @@ fn check_adds(
 
 /// ADR 0011 decision 6, run by every apply under the playbook lock: canonical bullets of `scope` shown to
 /// STALE_EXPOSURES sessions since their last evidence drop to quorum. Counts start at the ledger's deploy
-/// marker (written by the first apply that finds none, which then demotes nothing).
+/// marker (written by the first apply that finds none, which then demotes nothing). Only sessions that
+/// produced an outcome (`session_scored`) count: without outcomes flowing no bullet could earn evidence, so
+/// nothing demotes. At least INJECT_LIMIT canonical bullets stay (`quorum::demote_stale` floor).
 fn demote_exposed(
     vault: &Path,
     ledger: &Path,
@@ -831,9 +833,12 @@ fn demote_exposed(
         scopes.push(slug.clone());
     }
     let books = crate::scoring::load_books(vault, &scopes);
-    let shown = crate::exposure::exposures(&crate::exposure::rows_in(&text, &epoch), &books);
+    let scored = crate::scoring::outcome_sessions(&crate::exposure::scored_rows(&text));
+    let mut rows = crate::exposure::rows_in(&text, &epoch);
+    rows.retain(|r| scored.contains(r.session_id.as_ref()));
+    let shown = crate::exposure::exposures(&rows, &books);
     let live: Vec<String> = live.iter().cloned().collect();
-    crate::quorum::demote_stale(meta, &live, &epoch, |id, since| {
+    crate::quorum::demote_stale(meta, &live, &epoch, INJECT_LIMIT, |id, since| {
         crate::exposure::shown_since(&shown, &slug, id, since)
     })
 }

@@ -545,11 +545,19 @@ fn test_decay_and_adr_staleness_rust() {
     std::fs::create_dir_all(&proj_dir).unwrap();
 
     let playbook = proj_dir.join("playbook.md");
-    let content = "---\ntype: note\nproject: ai-hive\nstatus: active\nupdated: 2026-11-24\n---\n# Playbook: ai-hive\n\n## strategies\n- [str-00001] seen=12 updated=2026-09-01 helpful=0 harmful=0 :: Stale forgotten rule\n- [str-00002] seen=15 updated=2026-09-01 helpful=2 harmful=0 :: Proven helpful rule\n\n## pitfalls\n\n## commands\n\n## conventions\n";
+    // 20 canonical bullets, the first 15 shown to the sessions below, the last 5 never
+    let mut content = "---\ntype: note\nproject: ai-hive\nstatus: active\nupdated: 2026-11-24\n---\n# Playbook: ai-hive\n\n## strategies\n".to_string();
+    for i in 1..=20 {
+        content += &format!(
+            "- [str-{i:05}] seen=12 updated=2026-09-01 helpful=0 harmful=0 :: rule number {i} about topic{i}\n"
+        );
+    }
+    content += "\n## pitfalls\n\n## commands\n\n## conventions\n";
     std::fs::write(&playbook, content).unwrap();
 
     // ADR 0011 decision 6 replaced pruning by decay: an unhelpful bullet is no longer deleted for its age;
-    // a canonical one shown to 10 sessions after the deploy marker with no evidence drops to quorum (kept).
+    // a canonical one shown to 10 sessions with an outcome after the deploy marker, with no evidence, drops
+    // to quorum (kept), but never below INJECT_LIMIT canonical bullets.
     let ops = ai_hive::ace::DeltaOps {
         add: None,
         tag: None,
@@ -566,30 +574,57 @@ fn test_decay_and_adr_staleness_rust() {
             .map(|b| b.id.clone())
             .collect()
     };
+    let canonical = || ids().iter().filter(|id| state(id) == "canonical").count();
+    let append = |rows: &str| {
+        let mut text = std::fs::read_to_string(&ledger).unwrap();
+        text += rows;
+        std::fs::write(&ledger, text).unwrap();
+    };
     // first apply: writes the deploy marker; legacy history counts for nothing, nothing changes
     ai_hive::ace::apply_with_lock(&vault, &ledger, "ai-hive", &ops).unwrap();
-    assert_eq!(ids(), ["str-00001", "str-00002"], "nothing pruned by decay");
-    assert_eq!(state("str-00001"), "canonical");
+    assert_eq!(ids().len(), 20, "nothing pruned by decay");
+    assert_eq!(canonical(), 20);
     assert!(std::fs::read_to_string(&ledger)
         .unwrap()
         .contains("\"event\":\"exposure_epoch\""));
-    // 10 sessions shown str-00001 after the marker
+    // 10 sessions shown str-00001..15 after the marker, none with an outcome: no evidence could flow
     let later = (chrono::Utc::now() + chrono::Duration::minutes(5)).to_rfc3339();
+    let shown: Vec<String> = (1..=15).map(|i| format!("ai-hive:str-{i:05}")).collect();
     let mut rows = String::new();
     for i in 0..10 {
         rows += &serde_json::json!({"ts": later, "session_id": format!("s{i}"), "agent": "claude",
             "project": "ai-hive", "event": "inject", "query": "", "hits": [],
-            "injected_bullets": ["ai-hive:str-00001"], "duration_ms": 0.0})
+            "injected_bullets": shown, "duration_ms": 0.0})
         .to_string();
         rows += "\n";
     }
-    let mut text = std::fs::read_to_string(&ledger).unwrap();
-    text += &rows;
-    std::fs::write(&ledger, text).unwrap();
-    ai_hive::ace::apply_with_lock(&vault, &ledger, "ai-hive", &ops).unwrap();
-    assert_eq!(ids(), ["str-00001", "str-00002"], "demoted, not deleted");
+    append(&rows);
+    for _ in 0..2 {
+        ai_hive::ace::apply_with_lock(&vault, &ledger, "ai-hive", &ops).unwrap();
+        assert_eq!(canonical(), 20, "no outcomes: nothing demotes");
+    }
+    // the same sessions produce outcomes (a hook's `ledger score`), still no cites: demotion stops at the floor
+    let mut rows = String::new();
+    for i in 0..10 {
+        rows += &serde_json::json!({"ts": later, "session_id": format!("s{i}"), "agent": "claude",
+            "project": "ai-hive", "event": "session_scored", "query": "exit_code=0;reward=1",
+            "hits": [], "injected_bullets": [], "duration_ms": 0.0, "repo_sha": "abc1234", "via": "hook"})
+        .to_string();
+        rows += "\n";
+    }
+    append(&rows);
+    for _ in 0..2 {
+        ai_hive::ace::apply_with_lock(&vault, &ledger, "ai-hive", &ops).unwrap();
+        assert_eq!(ids().len(), 20, "demoted, not deleted");
+        assert_eq!(canonical(), ai_hive::ace::INJECT_LIMIT, "floor");
+    }
     assert_eq!(state("str-00001"), "quorum");
-    assert_eq!(state("str-00002"), "canonical", "not shown: not stale");
+    assert_eq!(
+        state("str-00009"),
+        "canonical",
+        "most evidenced (ties: id) stay"
+    );
+    assert_eq!(state("str-00020"), "canonical", "not shown: not stale");
 
     // Test ADR staleness check
     let projects_root = tmp.join("projects");

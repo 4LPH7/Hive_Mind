@@ -567,28 +567,37 @@ pub fn stale_since(rec: Option<&Meta>, epoch: &str) -> String {
 
 /// Live canonical bullets (`live` = ids in the playbook) that `shown_since(id, since)` sessions have seen
 /// at least STALE_EXPOSURES times since `stale_since` become quorum: kept, out of the exploit slots, still
-/// explorable, and promoted again by new evidence. Returns the new map and the demoted ids, sorted.
+/// explorable, and promoted again by new evidence. At least `floor` canonical bullets stay: when more are
+/// stale than the floor allows, the least evidenced (quorum score, then id) drop first. Returns the new map
+/// and the demoted ids, sorted.
 pub fn demote_stale(
     meta: &MetaMap,
     live: &[String],
     epoch: &str,
+    floor: usize,
     shown_since: impl Fn(&str, &str) -> usize,
 ) -> (MetaMap, Vec<String>) {
+    let canonical: Vec<&String> = live
+        .iter()
+        .filter(|id| state_of(meta, id) == "canonical")
+        .collect();
+    let mut stale: Vec<(f64, &String)> = canonical
+        .iter()
+        .filter(|id| shown_since(id, &stale_since(meta.get(**id), epoch)) >= STALE_EXPOSURES)
+        .map(|id| (meta.get(*id).map(score).unwrap_or(0.0), *id))
+        .collect();
+    stale.sort_by(|a, b| a.0.total_cmp(&b.0).then_with(|| a.1.cmp(b.1)));
+    let mut demoted: Vec<String> = stale
+        .into_iter()
+        .take(canonical.len().saturating_sub(floor))
+        .map(|(_, id)| id.clone())
+        .collect();
+    demoted.sort();
     let mut out = meta.clone();
-    let mut demoted = Vec::new();
-    let mut ids: Vec<&String> = live.iter().collect();
-    ids.sort();
-    for id in ids {
-        if state_of(meta, id) != "canonical" {
-            continue;
-        }
-        let since = stale_since(meta.get(id), epoch);
-        if shown_since(id, &since) >= STALE_EXPOSURES {
-            out.entry(id.clone())
-                .or_insert_with(|| Meta::legacy(id))
-                .state = "quorum".into();
-            demoted.push(id.clone());
-        }
+    for id in &demoted {
+        out.entry(id.clone())
+            .or_insert_with(|| Meta::legacy(id))
+            .state = "quorum".into();
     }
     (out, demoted)
 }
@@ -648,7 +657,7 @@ mod tests {
         let live: Vec<String> = ["str-00003", "str-00002", "str-00001", "str-00004"]
             .map(String::from)
             .to_vec();
-        let (out, demoted) = demote_stale(&meta, &live, epoch, shown);
+        let (out, demoted) = demote_stale(&meta, &live, epoch, 0, shown);
         assert_eq!(demoted, ["str-00001", "str-00004"]);
         assert_eq!(state_of(&out, "str-00001"), "quorum");
         assert_eq!(state_of(&out, "str-00002"), "canonical");
@@ -659,7 +668,15 @@ mod tests {
             r#"{"id":"str-00001","state":"quorum","origin_session":"","origin_agent":"","origin_ts":0,"evidence":[]}"#
         );
         // nothing shown since the deploy marker: nothing drops
-        assert!(demote_stale(&meta, &live, epoch, |_, _| 0).1.is_empty());
+        assert!(demote_stale(&meta, &live, epoch, 0, |_, _| 0).1.is_empty());
+        // floor: 3 canonical (str-00001, 2, 4), keep 2; of the stale ones the least evidenced drops first
+        let (_, demoted) = demote_stale(&meta, &live, epoch, 2, shown);
+        assert_eq!(
+            demoted,
+            ["str-00001"],
+            "str-00004 ties at 0 evidence, id order"
+        );
+        assert!(demote_stale(&meta, &live, epoch, 3, shown).1.is_empty());
         // demoted with two sessions of evidence: one new confirm promotes it back
         let mut back = out.clone();
         back.get_mut("str-00004").unwrap().evidence = vec![ev("s1", Some(day(2)))];

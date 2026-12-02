@@ -51,6 +51,14 @@ pub fn exposures(rows: &[Row], books: &Books) -> Shown {
     out
 }
 
+/// The `session_scored` rows of ledger `text`; only those lines are parsed.
+pub fn scored_rows(text: &str) -> Vec<crate::ledger::LedgerEntry> {
+    text.lines()
+        .filter(|l| l.contains("\"event\":\"session_scored\""))
+        .filter_map(|l| serde_json::from_str(l).ok())
+        .collect()
+}
+
 /// Distinct sessions shown (scope, id) strictly after `since`.
 pub fn shown_since(shown: &Shown, scope: &str, id: &str, since: &str) -> usize {
     shown

@@ -376,7 +376,8 @@ fn stale(
         .count())
 }
 
-/// How many bullets `quorum::demote_stale` would demote across `scopes` with exposure counted from `epoch`.
+/// How many bullets `quorum::demote_stale` would demote across `scopes` with exposure counted from `epoch`
+/// (as `ace::demote_exposed`: only sessions with an outcome count, INJECT_LIMIT canonical bullets stay).
 fn demotions(
     vault: &Path,
     scopes: &[String],
@@ -385,9 +386,10 @@ fn demotions(
     epoch: &str,
 ) -> Result<usize, String> {
     use std::borrow::Cow;
+    let scored = crate::scoring::outcome_sessions(entries);
     let rows: Vec<crate::exposure::Row> = entries
         .iter()
-        .filter(|e| is_exposure(e))
+        .filter(|e| is_exposure(e) && scored.contains(&e.session_id))
         .map(|e| crate::exposure::Row {
             ts: Cow::Borrowed(&e.ts),
             session_id: Cow::Borrowed(&e.session_id),
@@ -404,9 +406,11 @@ fn demotions(
     let mut n = 0;
     for s in scopes {
         let live: Vec<String> = books.get(s).into_iter().flatten().cloned().collect();
-        let (_, demoted) = crate::quorum::demote_stale(&meta[s], &live, epoch, |id, since| {
-            crate::exposure::shown_since(&shown, s, id, since)
-        });
+        let floor = crate::ace::INJECT_LIMIT;
+        let (_, demoted) =
+            crate::quorum::demote_stale(&meta[s], &live, epoch, floor, |id, since| {
+                crate::exposure::shown_since(&shown, s, id, since)
+            });
         n += demoted.len();
     }
     Ok(n)
@@ -475,8 +479,9 @@ mod tests {
         );
         assert_eq!(
             (r.demoted_at_deploy, r.demoted_from_zero),
-            (0, 1),
-            "no deploy marker: nothing demoted; from zero str-00001 would be"
+            (0, 0),
+            "no deploy marker: nothing demoted; from zero only s1 has an outcome, and the floor keeps \
+             INJECT_LIMIT canonical bullets"
         );
         assert_eq!(
             r.reached, 2,

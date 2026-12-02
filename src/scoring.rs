@@ -362,6 +362,18 @@ pub fn failing_sessions(entries: &[LedgerEntry]) -> BTreeSet<String> {
         .collect()
 }
 
+/// Sessions with at least one `session_scored` row: ADR 0011 decision 6 counts only their exposures toward
+/// staleness, since without an outcome a session could never have produced evidence.
+pub fn outcome_sessions<'a>(
+    entries: impl IntoIterator<Item = &'a LedgerEntry>,
+) -> BTreeSet<String> {
+    entries
+        .into_iter()
+        .filter(|e| e.event == "session_scored")
+        .map(|e| e.session_id.clone())
+        .collect()
+}
+
 /// A session's latest `session_scored` row per HEAD (ordered by HEAD).
 fn outcomes<'a>(entries: &'a [LedgerEntry], session: &str) -> Vec<&'a LedgerEntry> {
     let latest: BTreeMap<&str, &LedgerEntry> = entries
