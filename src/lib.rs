@@ -4,6 +4,7 @@ pub mod bench;
 pub mod codex;
 pub mod common;
 pub mod eval;
+pub mod exposure;
 pub mod governance;
 pub mod graph;
 pub mod hooks;

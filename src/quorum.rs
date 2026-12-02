@@ -61,8 +61,8 @@ pub fn promote(rec: &mut Meta, gate: f64) {
     .into();
 }
 
-/// Only canonical bullets reach agents; quorum too when HIVE_INJECT_QUORUM=1. Scouts never, so the
-/// confirmations that promote them stay independent.
+/// Exploit slots: only canonical bullets; quorum too when HIVE_INJECT_QUORUM=1. Sourced scouts and quorum
+/// bullets reach agents only through the explore slots (ADR 0011 decision 5, replacing QUOR-03's "never").
 pub fn injectable(state: &str) -> bool {
     state == "canonical"
         || (state == "quorum"

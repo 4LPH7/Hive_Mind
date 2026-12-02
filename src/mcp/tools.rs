@@ -274,7 +274,13 @@ pub fn tool_context(
     if slug != "global" {
         scopes.push(slug.clone());
     }
-    let rows = crate::ace::select(&idx.vault, &scopes, task, crate::ace::INJECT_LIMIT);
+    let rows = crate::ace::select(
+        &idx.vault,
+        &crate::ledger::default_ledger_path(),
+        &scopes,
+        task,
+        crate::ace::INJECT_LIMIT,
+    );
     if !rows.is_empty() {
         let refs: Vec<String> = rows
             .iter()

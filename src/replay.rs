@@ -8,8 +8,7 @@ use chrono::NaiveDate;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
-/// ADR 0011: a canonical bullet shown this often with no evidence is stale.
-pub const STALE_EXPOSURES: usize = 10;
+use crate::exposure::STALE_EXPOSURES;
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct Report {
@@ -26,6 +25,8 @@ pub struct Report {
     pub injectable: usize,
     pub ambiguous_bare: usize,
     pub selected: usize,
+    /// distinct bullets the selection reaches when every inject session of the window is replayed through it
+    pub reached: usize,
     pub promotions: usize,
     pub stale_canonical: usize,
     pub render_identical: bool,
@@ -70,6 +71,14 @@ impl std::fmt::Display for Report {
             self.selected,
             self.injectable,
             ratio(self.selected, self.injectable)
+        )?;
+        writeln!(
+            f,
+            "simulated  reach over {} inject sessions      {}/{} = {:.2}  (target >= 0.8)",
+            self.inject_sessions,
+            self.reached,
+            self.injectable,
+            ratio(self.reached, self.injectable)
         )?;
         writeln!(
             f,
@@ -171,21 +180,53 @@ pub fn run(
         .collect();
 
     // simulated selection with an empty task, per scope as the SessionStart hook does
+    let start_scopes = |s: &str| {
+        let mut sc = vec!["global".to_string()];
+        if s != "global" && scopes.iter().any(|x| x == s) {
+            sc.push(s.to_string());
+        }
+        sc
+    };
+    let none = crate::exposure::Counts::new();
     let pick = || -> BTreeSet<(String, String)> {
         scopes
             .iter()
             .flat_map(|s| {
-                let mut sc = vec!["global".to_string()];
-                if s != "global" {
-                    sc.push(s.clone());
-                }
-                crate::ace::select_at(vault, &sc, "", crate::ace::INJECT_LIMIT, today)
+                crate::ace::select_at(
+                    vault,
+                    &start_scopes(s),
+                    "",
+                    crate::ace::INJECT_LIMIT,
+                    today,
+                    &none,
+                )
             })
             .map(|(s, _, b)| (s, b.id))
             .collect()
     };
     let selected = pick();
     let select_identical = selected == pick();
+
+    // each inject session of the window, in ledger order, gets the new selection; its picks become exposures
+    let mut sim_shown = crate::exposure::Counts::new();
+    let mut reached = BTreeSet::new();
+    let mut done = BTreeSet::new();
+    for e in window.iter().filter(|e| e.event == "inject") {
+        if !done.insert(&e.session_id) {
+            continue;
+        }
+        for (s, _, b) in crate::ace::select_at(
+            vault,
+            &start_scopes(&e.project),
+            "",
+            crate::ace::INJECT_LIMIT,
+            today,
+            &sim_shown,
+        ) {
+            *sim_shown.entry((s.clone(), b.id.clone())).or_default() += 1;
+            reached.insert((s, b.id));
+        }
+    }
 
     let promotions = simulate_credit(vault, &scopes, &books, &entries, &window)?;
     let stale_canonical = stale(vault, &scopes, &books, &entries, &injectable)?;
@@ -211,6 +252,7 @@ pub fn run(
         injectable: injectable.len(),
         ambiguous_bare: ambiguous.len(),
         selected: selected.len(),
+        reached: reached.intersection(&injectable).count(),
         promotions,
         stale_canonical,
         render_identical,
@@ -375,6 +417,10 @@ mod tests {
         assert_eq!(
             r.stale_canonical, 1,
             "str-00001: shown 10 times, no evidence"
+        );
+        assert_eq!(
+            r.reached, 2,
+            "10 global sessions reach both global bullets, never demo's"
         );
         assert!(r.render_identical && r.select_identical);
         assert_eq!(r.today.to_string(), "2026-11-20");

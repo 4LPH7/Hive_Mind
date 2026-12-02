@@ -229,11 +229,19 @@ pub fn parse(text: &str) -> HashMap<String, Vec<Bullet>> {
         sections.insert(name.to_string(), Vec::new());
     }
 
-    let re_line = Regex::new(
-        r"^- \[([a-z]{3}-\d{5})\] (?:seen=(\d+)\s+)?(?:updated=(\d{4}-\d{2}-\d{2})\s+)?helpful=(\d+)\s+harmful=(\d+)\s+::\s+(.+)$"
-    ).unwrap();
-    let re_heading = Regex::new(r"^##\s+(\w+)").unwrap();
-    let re_up = Regex::new(r"^updated:\s*(\d{4}-\d{2}-\d{2})").unwrap();
+    // compiled once per process: SessionStart parses every playbook on its 5 ms budget
+    static RE_LINE: std::sync::LazyLock<Regex> = std::sync::LazyLock::new(|| {
+        Regex::new(
+            r"^- \[([a-z]{3}-[0-9]{5})\] (?:seen=([0-9]+)(?-u:\s)+)?(?:updated=([0-9]{4}-[0-9]{2}-[0-9]{2})(?-u:\s)+)?helpful=([0-9]+)(?-u:\s)+harmful=([0-9]+)(?-u:\s)+::(?-u:\s)+(.+)$",
+        )
+        .unwrap()
+    });
+    static RE_HEADING: std::sync::LazyLock<Regex> =
+        std::sync::LazyLock::new(|| Regex::new(r"^##(?-u:\s)+((?-u:\w)+)").unwrap());
+    static RE_UP: std::sync::LazyLock<Regex> = std::sync::LazyLock::new(|| {
+        Regex::new(r"^updated:(?-u:\s)*([0-9]{4}-[0-9]{2}-[0-9]{2})").unwrap()
+    });
+    let (re_line, re_heading, re_up) = (&*RE_LINE, &*RE_HEADING, &*RE_UP);
 
     let mut default_updated: Option<String> = None;
     for line in text.lines() {
@@ -774,7 +782,8 @@ pub fn verify_with_lock(
         .ok_or_else(|| format!("verify: {bullet_id} has no record"))
 }
 
-/// QUOR-03: the playbook as agents may see it: only bullets whose quorum state is injectable.
+/// The bullets eligible for exploit slots: only those whose quorum state is injectable (explore slots also
+/// reach sourced scouts and quorum bullets, see `select`).
 pub fn load_injectable(vault: &Path, scope: &str) -> Result<HashMap<String, Vec<Bullet>>, String> {
     let mut sections = load(vault, scope)?;
     let meta = crate::quorum::load(&crate::quorum::meta_path(&scope_path(vault, scope)?));
@@ -801,59 +810,105 @@ fn select_tokens(text: &str) -> HashSet<String> {
 /// Global bullets kept for any task, by highest positive net, ties by id.
 pub const PINNED_GLOBAL: usize = 2;
 
-/// (scope, section, bullet) rows of the top injectable lessons across scopes: net evidence (minus decay)
-/// first, task-term overlap as a multiplier, ties by id. With a task, bullets sharing no content word with it
-/// are dropped, except the PINNED_GLOBAL best global ones. The one selection used by hooks, `ace show` and
-/// `hive_context`.
+/// A bullet selection may show (any state but retired; never quarantined by GOV-02 or replaced by a shipped
+/// RATCHET-02 rule), with what selection ranks it by.
+#[derive(Debug, Clone)]
+pub struct Candidate {
+    pub scope: String,
+    pub section: String,
+    pub bullet: Bullet,
+    pub state: String,
+    /// quorum evidence score (0 for a legacy bullet without a sidecar record)
+    pub score: f64,
+    /// false for a RATCHET-01 unsourced scout, which is never shown
+    pub sourced: bool,
+}
+
+/// Every showable bullet of `scope`, in playbook order.
+pub fn candidates(vault: &Path, scope: &str) -> Result<Vec<Candidate>, String> {
+    let sections = load(vault, scope)?;
+    let meta = crate::quorum::load(&crate::quorum::meta_path(&scope_path(vault, scope)?));
+    let rules = crate::policy::load_rules(vault);
+    let shipped = crate::ratchet_rules::load_rules(vault);
+    let slug = crate::common::slugify(scope);
+    let mut out = Vec::new();
+    for (name, _) in SECTIONS {
+        for b in sections.get(*name).into_iter().flatten() {
+            let rec = meta.get(&b.id);
+            let state = crate::quorum::state_of(&meta, &b.id);
+            if state == "retired"
+                || crate::policy::bullet_hidden(&rules, rec)
+                || crate::ratchet_rules::retired(&shipped, &slug, &b.id)
+            {
+                continue;
+            }
+            out.push(Candidate {
+                scope: scope.to_string(),
+                section: name.to_string(),
+                bullet: b.clone(),
+                state: state.to_string(),
+                score: rec.map(crate::quorum::score).unwrap_or(0.0),
+                sourced: !rec.is_some_and(crate::quorum::unsourced),
+            });
+        }
+    }
+    Ok(out)
+}
+
+/// (scope, section, bullet) rows across scopes. Exploit first: injectable lessons by net evidence (minus decay),
+/// task-term overlap as a multiplier, ties by id; with a task, bullets sharing no content word with it are
+/// dropped, except the PINNED_GLOBAL best global ones. Then ADR 0011 decision 5: EXPLORE_SLOTS slots go to
+/// the best deterministic UCB score over the last 14 days of exposures (`exposure::explore`). The one
+/// selection used by hooks, `ace show` and `hive_context`.
 pub fn select(
     vault: &Path,
+    ledger: &Path,
     scopes: &[String],
     task: &str,
     limit: usize,
 ) -> Vec<(String, String, Bullet)> {
+    let shown = crate::exposure::recent(ledger, || crate::scoring::load_books(vault, scopes));
     select_at(
         vault,
         scopes,
         task,
         limit,
         chrono::Local::now().date_naive(),
+        &shown,
     )
 }
 
-/// `select` with a fixed `today` (decay depends on it), so a replay is deterministic.
+/// `select` with a fixed `today` (decay depends on it) and given exposure counts, so a replay is deterministic.
 pub fn select_at(
     vault: &Path,
     scopes: &[String],
     task: &str,
     limit: usize,
     today: chrono::NaiveDate,
+    shown: &crate::exposure::Counts,
 ) -> Vec<(String, String, Bullet)> {
     let want = select_tokens(task);
     let mut pool = Vec::new();
+    let mut rest = Vec::new();
     for scope in scopes {
-        let Ok(sections) = load_injectable(vault, scope) else {
+        let Ok(cands) = candidates(vault, scope) else {
             continue;
         };
-        for (name, _) in SECTIONS {
-            for b in sections.get(*name).into_iter().flatten() {
-                let net = b.helpful - b.harmful - bullet_decay(b, today);
-                let overlap = want.intersection(&select_tokens(&b.content)).count() as i64;
-                pool.push((
-                    (net + 1) * (1 + overlap),
-                    overlap,
-                    net,
-                    scope.clone(),
-                    name.to_string(),
-                    b.clone(),
-                ));
+        for c in cands {
+            let overlap = want.intersection(&select_tokens(&c.bullet.content)).count() as i64;
+            if crate::quorum::injectable(&c.state) {
+                let net = c.bullet.helpful - c.bullet.harmful - bullet_decay(&c.bullet, today);
+                pool.push(((net + 1) * (1 + overlap), overlap, net, c));
+            } else if c.sourced && (want.is_empty() || overlap > 0) {
+                rest.push(c);
             }
         }
     }
     if !want.is_empty() {
         let mut globals: Vec<(i64, &str)> = pool
             .iter()
-            .filter(|(_, _, net, scope, ..)| scope == "global" && *net > 0)
-            .map(|(_, _, net, _, _, b)| (*net, b.id.as_str()))
+            .filter(|(_, _, net, c)| c.scope == "global" && *net > 0)
+            .map(|(_, _, net, c)| (*net, c.bullet.id.as_str()))
             .collect();
         globals.sort_by(|a, b| b.0.cmp(&a.0).then(a.1.cmp(b.1)));
         let pinned: HashSet<String> = globals
@@ -861,14 +916,44 @@ pub fn select_at(
             .take(PINNED_GLOBAL)
             .map(|(_, id)| id.to_string())
             .collect();
-        pool.retain(|(_, overlap, _, scope, _, b)| {
-            *overlap > 0 || (scope == "global" && pinned.contains(&b.id))
+        pool.retain(|(_, overlap, _, c)| {
+            *overlap > 0 || (c.scope == "global" && pinned.contains(&c.bullet.id))
         });
     }
-    pool.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| a.5.id.cmp(&b.5.id)));
-    pool.into_iter()
-        .take(limit)
-        .map(|(_, _, _, s, n, b)| (s, n, b))
+    pool.sort_by(|a, b| {
+        b.0.cmp(&a.0)
+            .then_with(|| a.3.bullet.id.cmp(&b.3.bullet.id))
+    });
+    let mut ranked: Vec<Candidate> = pool.into_iter().map(|(.., c)| c).collect();
+    let n_explore = crate::exposure::EXPLORE_SLOTS.min(limit);
+    let unpicked = ranked.split_off((limit - n_explore).min(ranked.len()));
+    // explore: non-injectable bullets plus unpicked canonical ones that are still rarely shown
+    rest.extend(
+        unpicked
+            .iter()
+            .filter(|c| {
+                let key = (c.scope.clone(), c.bullet.id.clone());
+                shown.get(&key).copied().unwrap_or(0) < crate::exposure::STALE_EXPOSURES
+            })
+            .cloned(),
+    );
+    let explored = crate::exposure::explore(&rest, shown, n_explore);
+    let is_explored = |c: &Candidate| {
+        explored
+            .iter()
+            .any(|e| (&e.scope, &e.bullet.id) == (&c.scope, &c.bullet.id))
+    };
+    let backfill = limit - ranked.len() - explored.len();
+    let refill: Vec<Candidate> = unpicked
+        .into_iter()
+        .filter(|c| !is_explored(c))
+        .take(backfill)
+        .collect();
+    ranked
+        .into_iter()
+        .chain(refill)
+        .chain(explored)
+        .map(|c| (c.scope, c.section, c.bullet))
         .collect()
 }
 
@@ -939,16 +1024,87 @@ mod tests {
         )
         .unwrap();
         let ids = |task: &str| {
-            super::select(&vault, &["global".to_string()], task, super::INJECT_LIMIT)
-                .into_iter()
-                .map(|(_, _, b)| b.id)
-                .collect::<Vec<_>>()
+            super::select(
+                &vault,
+                &vault.join("no-ledger.jsonl"),
+                &["global".to_string()],
+                task,
+                super::INJECT_LIMIT,
+            )
+            .into_iter()
+            .map(|(_, _, b)| b.id)
+            .collect::<Vec<_>>()
         };
         assert_eq!(
             ids("fix the caption timing"),
             vec!["cmd-00001", "con-00002", "pit-00004"]
         );
         assert_eq!(ids("").len(), 5, "no task, no filter");
+        let _ = std::fs::remove_dir_all(&vault);
+    }
+
+    /// ADR 0011 decision 5: 9 exploit slots by net, 3 explore slots by UCB over exposures. Sourced scouts and
+    /// quorum bullets are explorable, unsourced scouts never; rarely shown bullets rotate in.
+    #[test]
+    fn test_select_explores_scouts_and_quorum_by_ucb() {
+        let vault = std::env::temp_dir().join(format!("hive_ace_explore_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&vault);
+        std::fs::create_dir_all(vault.join("_meta")).unwrap();
+        let mut md = String::from("## commands\n");
+        for i in 1..=12 {
+            md += &format!(
+                "- [cmd-{i:05}] seen={h} helpful={h} harmful=0 :: command lesson {i}\n",
+                h = 20 - i
+            );
+        }
+        md += "## pitfalls\n- [pit-00001] seen=1 helpful=0 harmful=0 :: sourced scout\n\
+               - [pit-00002] seen=1 helpful=0 harmful=0 :: unsourced scout\n\
+               - [pit-00003] seen=1 helpful=0 harmful=0 :: quorum lesson\n";
+        std::fs::write(vault.join("_meta").join("playbook.md"), md).unwrap();
+        let ev = r#"[{"session":"sa","agent":"a","kind":"confirm"},{"session":"sb","agent":"a","kind":"self_tag"}]"#;
+        std::fs::write(
+            vault.join("_meta").join("playbook.meta.jsonl"),
+            [
+                r#"{"id":"pit-00001","state":"scout","origin_session":"s","origin_agent":"a","origin_ts":1,"failure_ref":"commit:abc1234","evidence":[]}"#.to_string(),
+                r#"{"id":"pit-00002","state":"scout","origin_session":"s","origin_agent":"a","origin_ts":1,"failure_ref":"","evidence":[]}"#.to_string(),
+                format!(r#"{{"id":"pit-00003","state":"quorum","origin_session":"s","origin_agent":"a","origin_ts":1,"evidence":{ev}}}"#),
+            ]
+            .join("\n")
+                + "\n",
+        )
+        .unwrap();
+        let today = chrono::NaiveDate::from_ymd_opt(2026, 12, 1).unwrap();
+        let pick = |shown: &crate::exposure::Counts| {
+            super::select_at(&vault, &["global".to_string()], "", 12, today, shown)
+                .into_iter()
+                .map(|(_, _, b)| b.id)
+                .collect::<Vec<_>>()
+        };
+        let none = crate::exposure::Counts::new();
+        let first = pick(&none);
+        assert_eq!(first.len(), 12);
+        assert_eq!(
+            &first[..9],
+            (1..=9).map(|i| format!("cmd-{i:05}")).collect::<Vec<_>>()
+        );
+        assert_eq!(
+            &first[9..],
+            ["pit-00003", "cmd-00010", "cmd-00011"],
+            "no exposures: evidence score, then id"
+        );
+        assert_eq!(first, pick(&none), "deterministic");
+        let key = |id: &str| ("global".to_string(), id.to_string());
+        let shown = crate::exposure::Counts::from([
+            (key("cmd-00010"), 5),
+            (key("cmd-00011"), 5),
+            (key("cmd-00012"), 5),
+            (key("pit-00003"), 3),
+        ]);
+        assert_eq!(
+            &pick(&shown)[9..],
+            ["pit-00001", "pit-00003", "cmd-00010"],
+            "never-shown sourced scout first; the unsourced one never"
+        );
         let _ = std::fs::remove_dir_all(&vault);
     }
 

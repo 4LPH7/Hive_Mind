@@ -88,7 +88,7 @@ pub fn start(cfg: &HiveConfig, input: &HookInput, scope: Option<&str>) -> Option
     if scope != "global" {
         scopes.push(scope.clone());
     }
-    let rows = ace::select(&cfg.vault, &scopes, "", ace::INJECT_LIMIT);
+    let rows = ace::select(&cfg.vault, &cfg.ledger, &scopes, "", ace::INJECT_LIMIT);
     if rows.is_empty() {
         return None;
     }

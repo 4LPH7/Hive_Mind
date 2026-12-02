@@ -855,6 +855,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                         }
                         let rows = ai_hive::ace::select(
                             &vault,
+                            &cfg.ledger,
                             &scopes,
                             task.as_deref().unwrap_or(""),
                             ai_hive::ace::INJECT_LIMIT,
