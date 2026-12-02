@@ -74,6 +74,11 @@ enum Commands {
         #[arg(long)]
         staged: bool,
     },
+    /// Commit only these vault paths ("chore(vault): snapshot <n> notes"); never .obsidian, never other changes
+    Snapshot {
+        #[arg(long, num_args = 1.., required = true)]
+        paths: Vec<PathBuf>,
+    },
     /// Run golden retrieval evaluation suite (vault from the global --vault)
     Eval {
         golden: Option<PathBuf>,
@@ -366,6 +371,13 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     std::process::exit(1);
                 }
             }
+            Commands::Snapshot { paths } => match ai_hive::snapshot::snapshot(&cfg.vault, &paths) {
+                Ok(msg) => println!("{msg}"),
+                Err(e) => {
+                    eprintln!("hive snapshot: {e}");
+                    std::process::exit(1);
+                }
+            },
             Commands::Eval {
                 golden,
                 golden_flag,
