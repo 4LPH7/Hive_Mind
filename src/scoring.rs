@@ -542,8 +542,8 @@ pub fn credit_session(
         }
         let new: Vec<String> = todo.iter().map(|(r, _)| r.clone()).collect();
         // ponytail: one session green at two HEADs, then red at the first: the undo drops only the first HEAD's
-        // test_pass, so the green at the second still counts as this session's evidence for the bullet. Upgrade:
-        // on a red, drop every test_pass the session gave the bullet.
+        // test_pass, so the green at the second still counts as this session's evidence for the bullet. If
+        // per-session revocation is wanted, credit per session rather than per (session, HEAD).
         let replaced: Vec<(String, String, Option<String>)> = todo
             .iter()
             .filter_map(|(r, prev)| {
