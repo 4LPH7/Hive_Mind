@@ -2,9 +2,7 @@
 //! `include_bytes!` (ADR 0010). Downloads are cached under `target/model-cache`, so rebuilds are offline.
 
 fn main() {
-    if std::env::var_os("CARGO_FEATURE_SEMANTIC").is_none() {
-        return;
-    }
+    // Without the feature the build script does nothing (and needs no network).
     #[cfg(feature = "semantic")]
     model::build();
 }
@@ -140,8 +138,10 @@ mod model {
             .collect();
         let data = &bytes[8 + hlen + off[0]..8 + hlen + off[1]];
         let vals: Vec<f32> = data
-            .chunks_exact(4)
-            .map(|c| f32::from_le_bytes(c.try_into().unwrap()))
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .map(|&c| f32::from_le_bytes(c))
             .collect();
         assert_eq!(vals.len(), shape[0] * shape[1]);
         (shape[0], shape[1], vals)
@@ -159,7 +159,7 @@ mod model {
             at += raw.len();
         }
         let mut h = serde_json::to_vec(&header).unwrap();
-        while h.len() % 8 != 0 {
+        while !h.len().is_multiple_of(8) {
             h.push(b' ');
         }
         let mut out = (h.len() as u64).to_le_bytes().to_vec();
