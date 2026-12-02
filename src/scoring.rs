@@ -3,6 +3,7 @@
 
 use crate::ledger::{read_ledger, record, LedgerEntry};
 use serde::{Deserialize, Serialize};
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -17,74 +18,34 @@ pub struct ScoredSessionResult {
     pub changes: usize,
 }
 
-pub fn score_session(
-    ledger_path: &Path,
-    vault_path: &Path,
-    session_id: Option<&str>,
-    test_exit_code: i32,
-    project: Option<&str>,
-    _repo_dir: Option<&Path>,
-) -> Result<ScoredSessionResult, String> {
-    let entries = read_ledger(ledger_path, None, None);
-    if entries.is_empty() {
-        return Ok(ScoredSessionResult {
-            session_id: session_id.unwrap_or_default().to_string(),
-            scored: false,
-            reward: 0,
-            test_exit_code,
-            bullets: Vec::new(),
-            skills: Vec::new(),
-            scope: project.unwrap_or("global").to_string(),
-            changes: 0,
-        });
-    }
+/// Bullet ids per playbook scope, loaded once per caller.
+pub type Books = BTreeMap<String, BTreeSet<String>>;
 
-    let target_session_id = match session_id {
-        Some(s) if !s.is_empty() => s.to_string(),
-        _ => entries
-            .iter()
-            .rev()
-            .find(|e| !e.session_id.is_empty())
-            .map(|e| e.session_id.clone())
-            .unwrap_or_default(),
-    };
-
-    if target_session_id.is_empty() {
-        return Ok(ScoredSessionResult {
-            session_id: String::new(),
-            scored: false,
-            reward: 0,
-            test_exit_code,
-            bullets: Vec::new(),
-            skills: Vec::new(),
-            scope: project.unwrap_or("global").to_string(),
-            changes: 0,
-        });
-    }
-
-    let session_entries: Vec<&LedgerEntry> = entries
+/// Every bullet id (any state) in each scope's playbook.
+pub fn load_books(vault: &Path, scopes: &[String]) -> Books {
+    scopes
         .iter()
-        .filter(|e| e.session_id == target_session_id)
-        .collect();
+        .map(|s| {
+            let ids = crate::ace::load(vault, s)
+                .map(|secs| secs.values().flatten().map(|b| b.id.clone()).collect())
+                .unwrap_or_default();
+            (s.clone(), ids)
+        })
+        .collect()
+}
 
-    if session_entries.is_empty() {
-        return Ok(ScoredSessionResult {
-            session_id: target_session_id,
-            scored: false,
-            reward: 0,
-            test_exit_code,
-            bullets: Vec::new(),
-            skills: Vec::new(),
-            scope: project.unwrap_or("global").to_string(),
-            changes: 0,
-        });
-    }
+/// What a session used: its project scope, the bullet refs it was shown and the skills it loaded.
+#[derive(Debug, Clone, Default)]
+pub struct SessionPlan {
+    pub scope: String,
+    pub bullets: Vec<String>,
+    pub skills: Vec<String>,
+}
 
-    let mut bullets: Vec<String> = Vec::new();
-    let mut skills: Vec<String> = Vec::new();
+pub fn session_plan(entries: &[LedgerEntry], session: &str, project: Option<&str>) -> SessionPlan {
+    let mut plan = SessionPlan::default();
     let mut session_project: Option<String> = project.map(|s| s.to_string());
-
-    for e in &session_entries {
+    for e in entries.iter().filter(|e| e.session_id == session) {
         if session_project.is_none()
             && !e.project.is_empty()
             && e.project != "all"
@@ -94,16 +55,90 @@ pub fn score_session(
             session_project = Some(e.project.clone());
         }
         for b in &e.injected_bullets {
-            if !bullets.contains(b) {
-                bullets.push(b.clone());
+            if !plan.bullets.contains(b) {
+                plan.bullets.push(b.clone());
             }
         }
-        if e.event == "skill" && !e.project.is_empty() && !skills.contains(&e.project) {
-            skills.push(e.project.clone());
+        if e.event == "skill" && !e.project.is_empty() && !plan.skills.contains(&e.project) {
+            plan.skills.push(e.project.clone());
         }
     }
+    plan.scope = session_project.unwrap_or_else(|| "global".to_string());
+    plan
+}
 
-    let scope = session_project.unwrap_or_else(|| "global".to_string());
+/// (scope, id) pairs a plan credits: each bullet in the session scope and in global, where it exists.
+pub fn targets(plan: &SessionPlan, books: &Books) -> Vec<(String, String)> {
+    let mut scopes = vec![plan.scope.clone()];
+    if plan.scope != "global" {
+        scopes.push("global".to_string());
+    }
+    let mut out = Vec::new();
+    for b in &plan.bullets {
+        for s in &scopes {
+            if books.get(s).is_some_and(|ids| ids.contains(b)) {
+                out.push((s.clone(), b.clone()));
+            }
+        }
+    }
+    out
+}
+
+/// (scope, id) pairs a ledger bullet ref names: a bare id in a row of `row_project` names that project's
+/// bullet and the global one, where each exists.
+pub fn resolve_refs(raw: &str, row_project: &str, books: &Books) -> Vec<(String, String)> {
+    let mut scopes = vec!["global"];
+    if !matches!(row_project, "" | "all" | "global") {
+        scopes.insert(0, row_project);
+    }
+    scopes
+        .into_iter()
+        .filter(|s| books.get(*s).is_some_and(|ids| ids.contains(raw)))
+        .map(|s| (s.to_string(), raw.to_string()))
+        .collect()
+}
+
+fn not_scored(session: &str, exit: i32, project: Option<&str>) -> ScoredSessionResult {
+    ScoredSessionResult {
+        session_id: session.to_string(),
+        scored: false,
+        reward: 0,
+        test_exit_code: exit,
+        bullets: Vec::new(),
+        skills: Vec::new(),
+        scope: project.unwrap_or("global").to_string(),
+        changes: 0,
+    }
+}
+
+pub fn score_session(
+    ledger_path: &Path,
+    vault_path: &Path,
+    session_id: Option<&str>,
+    test_exit_code: i32,
+    project: Option<&str>,
+    _repo_dir: Option<&Path>,
+) -> Result<ScoredSessionResult, String> {
+    let entries = read_ledger(ledger_path, None, None);
+    let target_session_id = match session_id {
+        Some(s) if !s.is_empty() => s.to_string(),
+        _ => entries
+            .iter()
+            .rev()
+            .find(|e| !e.session_id.is_empty())
+            .map(|e| e.session_id.clone())
+            .unwrap_or_default(),
+    };
+    if target_session_id.is_empty() || !entries.iter().any(|e| e.session_id == target_session_id) {
+        return Ok(not_scored(&target_session_id, test_exit_code, project));
+    }
+
+    let plan = session_plan(&entries, &target_session_id, project);
+    let (scope, bullets, skills) = (
+        plan.scope.clone(),
+        plan.bullets.clone(),
+        plan.skills.clone(),
+    );
     let is_success = test_exit_code == 0;
     let reward: i64 = if is_success { 1 } else { -1 };
 

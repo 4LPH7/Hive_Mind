@@ -18,6 +18,7 @@ pub mod policy;
 pub mod quorum;
 pub mod ratchet;
 pub mod ratchet_rules;
+pub mod replay;
 pub mod scoring;
 pub mod secrets;
 pub mod skill;

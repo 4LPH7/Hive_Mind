@@ -811,8 +811,24 @@ pub fn select(
     task: &str,
     limit: usize,
 ) -> Vec<(String, String, Bullet)> {
+    select_at(
+        vault,
+        scopes,
+        task,
+        limit,
+        chrono::Local::now().date_naive(),
+    )
+}
+
+/// `select` with a fixed `today` (decay depends on it), so a replay is deterministic.
+pub fn select_at(
+    vault: &Path,
+    scopes: &[String],
+    task: &str,
+    limit: usize,
+    today: chrono::NaiveDate,
+) -> Vec<(String, String, Bullet)> {
     let want = select_tokens(task);
-    let today = chrono::Local::now().date_naive();
     let mut pool = Vec::new();
     for scope in scopes {
         let Ok(sections) = load_injectable(vault, scope) else {

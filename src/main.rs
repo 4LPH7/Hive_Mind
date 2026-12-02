@@ -91,6 +91,15 @@ enum Commands {
     },
     /// Run index, search and graph benchmarks
     Bench,
+    /// Replay the ledger and vault through select, credit and staleness; print the ADR 0011 targets.
+    /// Read-only, but point HIVE_LEDGER and HIVE_VAULT at copies.
+    Replay {
+        #[arg(long, default_value = "14")]
+        days: i64,
+        /// Window end, YYYY-MM-DD (default: the last ledger day)
+        #[arg(long)]
+        today: Option<String>,
+    },
     /// Show recent session telemetry events or score session outcome
     Ledger {
         #[command(subcommand)]
@@ -390,6 +399,16 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 let mut idx = Index::new(Some(cfg.vault), Some(cfg.db))?;
                 let res = run_bench(&mut idx)?;
                 println!("{}", res);
+            }
+            Commands::Replay { days, today } => {
+                let today = today
+                    .map(|t| chrono::NaiveDate::parse_from_str(&t, "%Y-%m-%d"))
+                    .transpose()
+                    .map_err(|e| format!("replay: bad --today: {e}"))?;
+                println!(
+                    "{}",
+                    ai_hive::replay::run(&cfg.ledger, &cfg.vault, days, today)?
+                );
             }
             Commands::Ledger {
                 command,
