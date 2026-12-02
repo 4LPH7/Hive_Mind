@@ -206,8 +206,10 @@ static ACE_APPLY: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|
 
 /// Vault files this session wrote: successful Write/Edit/MultiEdit/NotebookEdit and lean-ctx ctx_patch/ctx_edit
 /// calls, plus the playbook and its `.meta.jsonl` sidecar for every `hive ace apply <scope>` shell call.
-/// A tool call whose result is an error wrote nothing, so it is skipped.
-pub fn vault_writes(transcript: &Path, vault: &Path) -> Vec<PathBuf> {
+/// A tool call whose result is an error wrote nothing, so it is skipped. A relative path is resolved against
+/// the session's `cwd` (dropped without one), never against the vault: `AGENTS.md` edited in a repo is not
+/// the vault's `AGENTS.md`.
+pub fn vault_writes(transcript: &Path, vault: &Path, cwd: Option<&Path>) -> Vec<PathBuf> {
     let items = tool_items(transcript);
     let str_of = |v: &Value, k: &str| v.get(k).and_then(Value::as_str).map(str::to_string);
     let failed: std::collections::HashSet<String> = items
@@ -230,7 +232,12 @@ pub fn vault_writes(transcript: &Path, vault: &Path) -> Vec<PathBuf> {
         } else {
             None
         };
-        out.extend(file.filter(|f| !f.is_empty()).map(PathBuf::from));
+        let file = file.filter(|f| !f.is_empty()).map(PathBuf::from);
+        out.extend(file.and_then(|f| match cwd {
+            _ if f.is_absolute() => Some(f),
+            Some(c) => Some(c.join(f)),
+            None => None,
+        }));
         let command = str_of(&input, "command").unwrap_or_default();
         for cap in ACE_APPLY.captures_iter(&command) {
             if let Ok(p) = ace::scope_path(vault, &cap[1]) {
@@ -252,7 +259,8 @@ fn snapshot_session(cfg: &HiveConfig, input: &HookInput) {
     let Some(transcript) = &input.transcript_path else {
         return;
     };
-    let paths = vault_writes(Path::new(transcript), &cfg.vault);
+    let cwd = input.cwd.as_deref().map(Path::new);
+    let paths = vault_writes(Path::new(transcript), &cfg.vault, cwd);
     if paths.is_empty() {
         return;
     }
@@ -413,10 +421,20 @@ mod tests {
                 "Read",
                 serde_json::json!({"file_path": v("journal/x.md")}),
             ),
+            // relative to the session's repo cwd, not to the vault
+            use_(
+                "9",
+                "mcp__lean-ctx__ctx_edit",
+                serde_json::json!({"path": "AGENTS.md"}),
+            ),
         ];
         let t = dir.join("t.jsonl");
         std::fs::write(&t, lines.join("\n")).unwrap();
-        let mut got: Vec<String> = vault_writes(&t, &vault)
+        let repo = dir.join("repo");
+        assert!(!vault_writes(&t, &vault, None)
+            .iter()
+            .any(|p| p.ends_with("AGENTS.md")));
+        let mut got: Vec<String> = vault_writes(&t, &vault, Some(&repo))
             .iter()
             .filter_map(|p| crate::snapshot::vault_rel(&vault, p))
             .collect();
