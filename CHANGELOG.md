@@ -12,8 +12,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   sha256, fetched once at build time and compiled in), used as a rescue path (ADR 0012): BM25 runs first and the
   model loads only when BM25 finds nothing or its best hit covers less than half the query; cosine hits above a
   similarity floor of 0.40 then join below the hits that cover the query, and gibberish returns nothing. Off by
-  default: on the held-out set it lifts paraphrase nDCG@5 only from 0.262 to 0.314 (the bar is +0.10) and costs
-  cross-project 0.013, while adding about 17 MB to the binary and about 80 ms to searches that take the rescue
+  default: on the held-out set it lifts paraphrase nDCG@5 only from 0.262 to 0.314 (the bar is +0.10), with no
+  other category lower than BM25 at the same commit, while adding about 17 MB to the binary and about 80 ms to searches that take the rescue
   path. Confident keyword queries keep their latency. Turning it on needs network once at build time (the weights
   are not in git). See `THIRD_PARTY_NOTICES.md`.
 
