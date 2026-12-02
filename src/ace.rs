@@ -737,6 +737,12 @@ fn check_adds(
     ops: &DeltaOps,
     ledger: &Path,
 ) -> Result<(), String> {
+    // ADDs run after the delta's REMOVEs (`apply_reserving`): check them against the playbook as they see it
+    let mut view = sections.clone();
+    for bullets in view.values_mut() {
+        bullets.retain(|b| !ops.remove.iter().flatten().any(|r| *r == b.id));
+    }
+    let sections = &view;
     let mut failing: Option<std::collections::BTreeSet<String>> = None;
     let mut errors = Vec::new();
     for (sec, a) in new_adds(sections, ops) {
@@ -1464,6 +1470,35 @@ mod tests {
         )
         .unwrap();
         assert_eq!(super::load(&vault, "global").unwrap()["pitfalls"].len(), 2);
+        let _ = std::fs::remove_dir_all(&vault);
+    }
+
+    /// ADDs are checked after the delta's REMOVEs, as `apply_reserving` runs them: removing a bullet and adding
+    /// its near-duplicate needs a failure_ref (it mints a new bullet), and a rewrite that shares the removed
+    /// bullet's anchors is not a duplicate of it.
+    #[test]
+    fn test_add_checks_see_the_delta_removes() {
+        let vault = std::env::temp_dir().join(format!("hive-ace-rm-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&vault);
+        std::fs::create_dir_all(vault.join("_meta")).unwrap();
+        std::fs::write(
+            vault.join("_meta").join("playbook.md"),
+            "## strategies\n- [str-00001] seen=1 helpful=0 harmful=0 :: rebuild with `hive index` before `hive_search` after a pull\n",
+        )
+        .unwrap();
+        let ledger = vault.join("ledger.jsonl");
+        let near_dup = r#"{"remove":["str-00001"],"add":[{"section":"strategies","content":"rebuild with `hive index` before `hive_search` after every pull"}]}"#;
+        let err = apply_with_lock(&vault, &ledger, "global", &parse_delta(near_dup).unwrap())
+            .unwrap_err();
+        assert!(
+            err.contains("ADD rejected (strategies:") && err.contains("failure_ref \"\""),
+            "{err}"
+        );
+        let rewrite = r#"{"remove":["str-00001"],"add":[{"section":"commands","content":"run `hive index` once, then `hive_search` stays fresh","failure_ref":"commit:448a90f"}]}"#;
+        apply_with_lock(&vault, &ledger, "global", &parse_delta(rewrite).unwrap()).unwrap();
+        let s = super::load(&vault, "global").unwrap();
+        assert!(s["strategies"].is_empty());
+        assert_eq!(s["commands"][0].id, "cmd-00001");
         let _ = std::fs::remove_dir_all(&vault);
     }
 
