@@ -452,8 +452,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                             );
                         } else {
                             println!(
-                                "ledger score: session not scored (session={})",
-                                res.session_id
+                                "ledger score: session not scored (session={}): {}",
+                                res.session_id, res.reason
                             );
                         }
                     }
@@ -506,6 +506,26 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 let status = std::process::Command::new("cargo")
                     .args(["test", "--quiet"])
                     .status();
+                // ADR 0011: a real test run in a Rust repo is this session's outcome signal
+                if let (Ok(s), true) = (&status, std::path::Path::new("Cargo.toml").is_file()) {
+                    match ai_hive::scoring::score_session(
+                        &cfg.ledger,
+                        &cfg.vault,
+                        None,
+                        s.code().unwrap_or(1),
+                        None,
+                        None,
+                    ) {
+                        Ok(r) if r.scored => println!(
+                            "pre-commit: scored session {} (exit {}, {} bullets credited)",
+                            r.session_id,
+                            r.test_exit_code,
+                            r.bullets.len()
+                        ),
+                        Ok(r) => println!("pre-commit: not scored: {}", r.reason),
+                        Err(e) => eprintln!("pre-commit: scoring skipped: {e}"),
+                    }
+                }
                 match status {
                     Ok(s) if s.success() => {
                         println!("All pre-commit checks passed cleanly.");

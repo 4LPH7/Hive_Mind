@@ -189,6 +189,33 @@ pub fn record(
     append_entry(ledger_path, &entry)
 }
 
+/// An outcome-loop row (`session_scored`, `credit`) for `session` at repo commit `repo_sha`: the pair is the
+/// idempotency key, so a row is written before the playbook changes it stands for.
+pub fn record_at_head(
+    ledger_path: &Path,
+    event: &str,
+    project: &str,
+    query: &str,
+    refs: &[String],
+    session: &str,
+    repo_sha: &str,
+) -> bool {
+    let entry = LedgerEntry {
+        ts: chrono::Utc::now().to_rfc3339(),
+        session_id: session.to_string(),
+        agent: resolve_agent(None),
+        project: project.to_string(),
+        event: event.to_string(),
+        query: query.to_string(),
+        hits: Vec::new(),
+        injected_bullets: refs.to_vec(),
+        duration_ms: 0.0,
+        repo_sha: repo_sha.to_string(),
+        content_sha256: String::new(),
+    };
+    append_entry(ledger_path, &entry)
+}
+
 /// PROV-02/04: an ACE delta was merged. `added` lists the new bullet ids, which records each bullet's
 /// origin session and agent without a second store.
 pub fn record_ace_apply(

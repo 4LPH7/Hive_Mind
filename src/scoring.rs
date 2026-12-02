@@ -1,7 +1,7 @@
 //! Outcome scoring (`hive ledger score`): credits or penalises the playbook lessons and skills a session used,
 //! from its test exit code. Lives outside `ledger` so the ledger stays a leaf module (it only records and reads).
 
-use crate::ledger::{read_ledger, record, scoped_ref, split_ref, LedgerEntry};
+use crate::ledger::{read_ledger, scoped_ref, split_ref, LedgerEntry};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
@@ -16,6 +16,9 @@ pub struct ScoredSessionResult {
     pub skills: Vec<String>,
     pub scope: String,
     pub changes: usize,
+    /// why a session was not scored; empty when it was
+    #[serde(default)]
+    pub reason: String,
 }
 
 /// Bullet ids per playbook scope, loaded once per caller.
@@ -190,7 +193,12 @@ pub fn apply_credit(
     changes
 }
 
-fn not_scored(session: &str, exit: i32, project: Option<&str>) -> ScoredSessionResult {
+fn not_scored(
+    session: &str,
+    exit: i32,
+    project: Option<&str>,
+    reason: String,
+) -> ScoredSessionResult {
     ScoredSessionResult {
         session_id: session.to_string(),
         scored: false,
@@ -200,79 +208,145 @@ fn not_scored(session: &str, exit: i32, project: Option<&str>) -> ScoredSessionR
         skills: Vec::new(),
         scope: project.unwrap_or("global").to_string(),
         changes: 0,
+        reason,
     }
 }
 
+/// ADR 0011 decision 3: record a test outcome for (session, HEAD) once, then credit the session.
+/// The session is the explicit one, else this process's agent session; an anonymous per-process id is
+/// never scored. A second outcome for the same (session, HEAD) is ignored.
 pub fn score_session(
     ledger_path: &Path,
     vault_path: &Path,
     session_id: Option<&str>,
     test_exit_code: i32,
     project: Option<&str>,
-    _repo_dir: Option<&Path>,
+    repo_dir: Option<&Path>,
 ) -> Result<ScoredSessionResult, String> {
-    let entries = read_ledger(ledger_path, None, None);
-    let target_session_id = match session_id {
-        Some(s) if !s.is_empty() => s.to_string(),
-        _ => entries
-            .iter()
-            .rev()
-            .find(|e| !e.session_id.is_empty())
-            .map(|e| e.session_id.clone())
-            .unwrap_or_default(),
-    };
-    if target_session_id.is_empty() || !entries.iter().any(|e| e.session_id == target_session_id) {
-        return Ok(not_scored(&target_session_id, test_exit_code, project));
+    let session = crate::ledger::resolve_session(session_id);
+    if crate::ledger::is_anonymous(&session) {
+        let why = format!("anonymous session {session}: pass --session or run inside an agent");
+        return Ok(not_scored(&session, test_exit_code, project, why));
     }
-
-    let books = load_books(
-        vault_path,
-        &ledger_scopes(&entries, &target_session_id, project),
-    );
-    let plan = session_plan(&entries, &target_session_id, project, &books);
-    let (scope, bullets, skills) = (
-        plan.scope.clone(),
-        plan.bullets.clone(),
-        plan.skills.clone(),
-    );
-    let is_success = test_exit_code == 0;
-    let reward: i64 = if is_success { 1 } else { -1 };
-    let changes = apply_credit(
-        vault_path,
-        &target_session_id,
-        is_success,
-        &targets(&plan),
-        &skills,
-        &scope,
-    );
-
-    record(
+    let entries = read_ledger(ledger_path, None, None);
+    if !entries.iter().any(|e| e.session_id == session) {
+        let why = "no ledger rows for this session".to_string();
+        return Ok(not_scored(&session, test_exit_code, project, why));
+    }
+    let cwd = std::env::current_dir().unwrap_or_default();
+    let head = crate::ledger::repo_head(repo_dir.unwrap_or(&cwd));
+    if outcomes(&entries, &session)
+        .iter()
+        .any(|o| o.repo_sha == head)
+    {
+        let why = format!("already scored at HEAD {head:?}");
+        return Ok(not_scored(&session, test_exit_code, project, why));
+    }
+    let books = load_books(vault_path, &ledger_scopes(&entries, &session, project));
+    let scope = session_plan(&entries, &session, project, &books).scope;
+    let reward: i64 = if test_exit_code == 0 { 1 } else { -1 };
+    // the marker goes first: a crash before the credit loses it, but nothing is ever counted twice
+    crate::ledger::record_at_head(
         ledger_path,
         "session_scored",
         &scope,
-        &format!("exit_code={};reward={}", test_exit_code, reward),
-        &skills,
-        &bullets,
-        0.0,
-        None,
-        Some(&target_session_id),
+        &format!("exit_code={test_exit_code};reward={reward}"),
+        &[],
+        &session,
+        &head,
     );
-
+    let (credited, changes) = credit_session(ledger_path, vault_path, &session, project);
+    let (skills, bullets): (Vec<String>, Vec<String>) =
+        credited.into_iter().partition(|r| r.starts_with("skill:"));
     Ok(ScoredSessionResult {
-        session_id: target_session_id,
+        session_id: session,
         scored: true,
         reward,
         test_exit_code,
         bullets,
-        skills,
+        skills: skills
+            .iter()
+            .map(|s| s.trim_start_matches("skill:").to_string())
+            .collect(),
         scope,
         changes,
+        reason: String::new(),
     })
+}
+
+/// A session's `session_scored` rows, the first per HEAD.
+fn outcomes<'a>(entries: &'a [LedgerEntry], session: &str) -> Vec<&'a LedgerEntry> {
+    let mut seen = BTreeSet::new();
+    entries
+        .iter()
+        .filter(|e| e.event == "session_scored" && e.session_id == session)
+        .filter(|e| seen.insert(e.repo_sha.clone()))
+        .collect()
+}
+
+/// Credit each recorded outcome of `session` with what it may credit and has not yet credited at that HEAD
+/// (`credit` rows, written before the playbook changes). Returns (refs credited now, playbook changes).
+pub fn credit_session(
+    ledger_path: &Path,
+    vault_path: &Path,
+    session: &str,
+    project: Option<&str>,
+) -> (Vec<String>, usize) {
+    let entries = read_ledger(ledger_path, None, None);
+    let books = load_books(vault_path, &ledger_scopes(&entries, session, project));
+    let plan = session_plan(&entries, session, project, &books);
+    let eligible: Vec<String> = targets(&plan)
+        .iter()
+        .map(|(s, id)| scoped_ref(s, id))
+        .chain(plan.skills.iter().map(|s| format!("skill:{s}")))
+        .collect();
+    let (mut credited, mut changes) = (Vec::new(), 0);
+    for o in outcomes(&entries, session) {
+        let done: BTreeSet<&String> = entries
+            .iter()
+            .filter(|e| e.event == "credit" && e.session_id == session && e.repo_sha == o.repo_sha)
+            .flat_map(|e| &e.injected_bullets)
+            .collect();
+        let new: Vec<String> = eligible
+            .iter()
+            .filter(|r| !done.contains(r))
+            .cloned()
+            .collect();
+        if new.is_empty() {
+            continue;
+        }
+        let success = o.query.starts_with("exit_code=0;");
+        crate::ledger::record_at_head(
+            ledger_path,
+            "credit",
+            &plan.scope,
+            &o.query,
+            &new,
+            session,
+            &o.repo_sha,
+        );
+        let skills: Vec<String> = new
+            .iter()
+            .filter_map(|r| r.strip_prefix("skill:").map(str::to_string))
+            .collect();
+        let bullets: Vec<(String, String)> = new
+            .iter()
+            .filter_map(|r| split_ref(r).map(|(s, id)| (s.to_string(), id.to_string())))
+            .collect();
+        changes += apply_credit(vault_path, session, success, &bullets, &skills, &plan.scope);
+        for r in new {
+            if !credited.contains(&r) {
+                credited.push(r);
+            }
+        }
+    }
+    (credited, changes)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::ledger::record;
 
     fn books() -> Books {
         Books::from([
@@ -351,6 +425,61 @@ mod tests {
         let helpful =
             |scope: &str| crate::ace::load(&vault, scope).unwrap()["strategies"][0].helpful;
         assert_eq!((helpful("demo"), helpful("global")), (1, 0));
+        let _ = std::fs::remove_dir_all(&tmp);
+    }
+
+    /// ADR 0011 decision 3: one outcome per (session, HEAD) never adds counters twice; an anonymous
+    /// per-process session is never scored (it would credit whatever session ran last).
+    #[test]
+    fn test_score_is_idempotent_per_session_and_head() {
+        let tmp = std::env::temp_dir().join(format!("hive-score-idem-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&tmp);
+        let vault = tmp.join("vault");
+        std::fs::create_dir_all(vault.join("projects").join("demo")).unwrap();
+        std::fs::write(
+            vault.join("projects/demo/playbook.md"),
+            "## strategies\n- [str-00001] seen=0 helpful=0 harmful=0 :: lesson\n",
+        )
+        .unwrap();
+        let ledger = tmp.join("ledger.jsonl");
+        let refs = ["demo:str-00001".to_string()];
+        record(
+            &ledger,
+            "inject",
+            "demo",
+            "",
+            &[],
+            &refs,
+            0.0,
+            None,
+            Some("sess-idem-1"),
+        );
+        let score = |s: &str| score_session(&ledger, &vault, Some(s), 0, None, Some(&tmp)).unwrap();
+        let first = score("sess-idem-1");
+        assert!(first.scored, "{}", first.reason);
+        let again = score("sess-idem-1");
+        assert!(
+            !again.scored && again.reason.contains("already scored"),
+            "{}",
+            again.reason
+        );
+        let anon = score("proc-1-20260101T000000");
+        assert!(
+            !anon.scored && anon.reason.contains("anonymous"),
+            "{}",
+            anon.reason
+        );
+        let helpful = crate::ace::load(&vault, "demo").unwrap()["strategies"][0].helpful;
+        assert_eq!(helpful, 1);
+        let rows = read_ledger(&ledger, None, None);
+        let scored: Vec<_> = rows
+            .iter()
+            .filter(|e| e.event == "session_scored")
+            .collect();
+        assert_eq!(scored.len(), 1);
+        let credits: Vec<_> = rows.iter().filter(|e| e.event == "credit").collect();
+        assert_eq!(credits.len(), 1);
+        assert_eq!(credits[0].injected_bullets, refs.to_vec());
         let _ = std::fs::remove_dir_all(&tmp);
     }
 }
