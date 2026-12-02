@@ -35,23 +35,30 @@ Write only NEW lessons that the playbook does not already say. Rules:
   `commands` (exact invocations and tool quirks), `conventions` (project rules).
 - Scope: `global` for lessons true across projects; the project slug for project-specific ones
   (slug = folder under the projects root, lowercased, spaces to hyphens). Split into two applies if needed.
-- Every ADD cites the failure it came from in `failure_ref`. Exactly two kinds are accepted (ADR 0011):
-  (a) a commit sha (`commit:448a90f`, 7-40 hex) that exists in the vault repo or the scope's project repo;
+- Every ADD cites the failure it came from in `failure_ref`, a new lesson and a near-duplicate alike. Exactly two
+  kinds are accepted (ADR 0011):
+  (a) a commit sha (`commit:448a90f`, or bare hex; 7-40 hex digits) that exists in the vault repo or the scope's project repo;
   (b) `session:<id>` of a session whose failing test run `hive ledger score-run -- <test command>` recorded
   (it runs the command and records its real exit code; this is what testcache uses). Failures from hive
-  hooks, `hive pre-commit` or a hand-run `hive ledger score` (only `--via manual`) do not count.
+  hooks, `hive pre-commit` or a hand-run `hive ledger score` (only `--via manual`) do not count. A hive
+  launcher given to `score-run` is refused before it runs: a program whose file name without extension is `hive`
+  or `ace` (`hive.exe`, `ace.py`, any case). It returns `hive commands cannot be recorded as outcomes`, records
+  nothing, so its session cannot be cited.
   Nothing else sources a lesson. An `err:` ref is refused, in any case and length, so do not cite error hashes
-  or tool output. A rejected delta is refused whole (ADR 0011):
-  `ADD rejected (<section>: "<lesson>"): failure_ref "<ref>" is not a commit sha (commit:<7-40 hex>) or session:<id> of a session the ledger shows failing; cite the failure this lesson came from`;
-  for a commit that is not there: `... commit <sha> could not be verified (...)`;
-  for an `err:` ref: `... err: refs are not accepted; cite a commit sha, or record a failing run with hive ledger score-run and cite session:<id>`;
-  for a session with no such run: `... the ledger shows no failing test run recorded by hive ledger score-run for session "<id>" ...`.
-  Fix the ref or drop that ADD, then apply again; the tags in the same delta were not applied either. An ADD
-  that near-duplicates a bullet in its own section needs no ref: it reinforces that bullet.
+  or tool output. A rejected delta is refused whole (ADR 0011). Every rejected ADD is listed, each with one of:
+  - not a source: `ADD rejected (<section>: "<lesson>"): failure_ref "<ref>" is not a commit sha (commit:<7-40 hex>) or session:<id> of a session the ledger shows failing; cite the failure this lesson came from`
+  - a commit that is not there: `ADD rejected (<section>: "<lesson>"): failure_ref "<ref>": commit <sha> could not be verified (<where it looked>); cite a commit that exists there`
+  - an `err:` ref: `ADD rejected (<section>: "<lesson>"): failure_ref "<ref>": err: refs are not accepted; cite a commit sha, or record a failing run with hive ledger score-run and cite session:<id>`
+  - a session with no such run: `ADD rejected (<section>: "<lesson>"): failure_ref "<ref>": the ledger shows no failing test run recorded by `hive ledger score-run` for session "<id>" (a hand-run `hive ledger score` does not count); cite a commit sha instead, or record the failing run with `hive ledger score-run` and cite its session`
+  The delta then ends with `ace: nothing was applied; fix the rejected ADDs (or drop them) and apply again`.
+  Fix the ref or drop that ADD, then apply again; the tags in the same delta were not applied either. A
+  near-duplicate of a bullet in its own section reinforces that bullet only with a source from (a) or (b): a
+  missing or weak ref (`PR#8`, `ENOENT`) is refused. With no source, TAG the bullet helpful instead.
 - Why the check exists (threat model): the provenance checks stop an honest agent from adding an unsourced
   lesson by mistake. They are not authentication: the ledger is a plain appendable file, so a local agent with
-  shell access can still forge a row. A `score-run` failure is a real command exit, but an agent may run a
-  failing command on purpose, and a cited commit is only checked to exist, not to relate to the lesson. Do neither.
+  shell access can still forge a row. Known residuals: a failing command run on purpose by a local agent, a
+  `cmd /c` wrapper of hive (not recognised as a hive command), and commit refs checked for existence only, not for
+  relation to the lesson. Do none of these.
 - Limitation (evidence per HEAD): a bullet keeps the `test_pass` evidence of each HEAD a session was green at.
   If the session is green at two HEADs and then red at the first, the red undoes only that HEAD's credit and
   evidence, so the green at the second still counts as this session's evidence for the bullet.
