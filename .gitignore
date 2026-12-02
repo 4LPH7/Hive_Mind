@@ -5,6 +5,7 @@ __pycache__/
 *.sqlite-*
 .venv/
 target/
+target-rel/
 eval_golden.json
 .planning/
 Hive research.md

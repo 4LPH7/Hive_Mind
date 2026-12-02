@@ -3,9 +3,10 @@ name = "ai-hive"
 version = "2.8.1"
 edition = "2021"
 # Our code needs 1.80 (std::sync::LazyLock) and >= 1.77.2, which escapes Command args for .bat/.cmd
-# (CVE-2024-24576). The locked clap 4.6 needs 1.85; model2vec-rs (feature `semantic`) needs 1.88,
-# the highest rust-version in the dependency graph.
-rust-version = "1.88"
+# (CVE-2024-24576). The locked clap 4.6 needs 1.85, so 1.85 is the floor of the default build.
+# `--features semantic` needs 1.88: its dependency model2vec-rs declares rust-version 1.88. Our own code
+# avoids newer std APIs (as_chunks, is_multiple_of) so the feature costs nothing beyond that dependency.
+rust-version = "1.85"
 authors = ["4LPH7"]
 description = "High-performance shared memory MCP server for AI coding agents"
 license = "BUSL-1.1"

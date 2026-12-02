@@ -422,14 +422,14 @@ impl Index {
 
         tx.commit().map_err(|e| e.to_string())?;
         #[cfg(feature = "semantic")]
-        self.embed_missing(changed > 0)?;
+        self.embed_missing()?;
         Ok(changed)
     }
 
     /// Embed every note without a vector for its current sha and model (new, changed, or indexed by a build
     /// without `semantic`); drop vectors of deleted notes.
     #[cfg(feature = "semantic")]
-    fn embed_missing(&mut self, prune: bool) -> Result<(), String> {
+    fn embed_missing(&mut self) -> Result<(), String> {
         let e = |e: rusqlite::Error| e.to_string();
         let missing: HashMap<String, String> = {
             let mut stmt = self
@@ -447,13 +447,13 @@ impl Index {
             rows.flatten().collect()
         };
         let tx = self.conn.transaction().map_err(e)?;
-        if prune {
-            tx.execute(
-                "DELETE FROM note_vecs WHERE path NOT IN (SELECT path FROM notes)",
-                [],
-            )
-            .map_err(e)?;
-        }
+        // Every refresh, not only when notes changed: a DB shared with a build without `semantic` can lose notes
+        // that build never pruned vectors for.
+        tx.execute(
+            "DELETE FROM note_vecs WHERE path NOT IN (SELECT path FROM notes)",
+            [],
+        )
+        .map_err(e)?;
         if !missing.is_empty() {
             // One pass over the FTS table (its path column has no index).
             let mut todo: Vec<(String, String, String)> = Vec::new();

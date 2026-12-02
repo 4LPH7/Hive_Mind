@@ -1,5 +1,5 @@
 //! Feature `semantic` only: fetch a pinned model2vec model once, verify it, shrink it and hand it to
-//! `include_bytes!` (ADR 0010). Downloads are cached under `target/model-cache`, so rebuilds are offline.
+//! `include_bytes!` (ADR 0010). Downloads are cached under `<target dir>/model-cache`, so rebuilds are offline.
 
 fn main() {
     // Without the feature the build script does nothing (and needs no network).
@@ -16,6 +16,8 @@ mod model {
 
     /// f16 tables above this size are stored as int8 with one scale per row instead.
     const MAX_F16_BYTES: usize = 40 * 1024 * 1024;
+    /// Bump when `shrink` changes its output, so a cached OUT_DIR copy is rebuilt.
+    const SHRINK_VERSION: u32 = 1;
 
     struct Pin {
         name: &'static str,
@@ -139,10 +141,8 @@ mod model {
             .collect();
         let data = &bytes[8 + hlen + off[0]..8 + hlen + off[1]];
         let vals: Vec<f32> = data
-            .as_chunks::<4>()
-            .0
-            .iter()
-            .map(|&c| f32::from_le_bytes(c))
+            .chunks_exact(4)
+            .map(|c| f32::from_le_bytes(c.try_into().unwrap()))
             .collect();
         assert_eq!(vals.len(), shape[0] * shape[1]);
         (shape[0], shape[1], vals)
@@ -160,7 +160,7 @@ mod model {
             at += raw.len();
         }
         let mut h = serde_json::to_vec(&header).unwrap();
-        while !h.len().is_multiple_of(8) {
+        while h.len() % 8 != 0 {
             h.push(b' ');
         }
         let mut out = (h.len() as u64).to_le_bytes().to_vec();
@@ -236,13 +236,15 @@ mod model {
         let pin = PINS.iter().find(|p| p.name == name).unwrap_or_else(|| {
             panic!("semantic: HIVE_SEMANTIC_MODEL={name} is not pinned in build.rs")
         });
-        let manifest = PathBuf::from(std::env::var("CARGO_MANIFEST_DIR").unwrap());
-        let cache = manifest
-            .join("target")
+        let out = PathBuf::from(std::env::var("OUT_DIR").unwrap());
+        // The real target dir: CARGO_TARGET_DIR, else OUT_DIR = <target>[/<triple>]/<profile>/build/<pkg>/out.
+        let target = std::env::var_os("CARGO_TARGET_DIR")
+            .map(PathBuf::from)
+            .unwrap_or_else(|| out.ancestors().nth(4).unwrap().to_path_buf());
+        let cache = target
             .join("model-cache")
             .join(format!("{}-{}", pin.name, pin.rev));
         fs::create_dir_all(&cache).expect("semantic: cannot create the model cache");
-        let out = PathBuf::from(std::env::var("OUT_DIR").unwrap());
 
         let [(_, model_sha), (_, tok_sha), (_, cfg_sha)] = pin.files;
         let model = fetch(pin, &cache, "model.safetensors", model_sha);
@@ -251,7 +253,7 @@ mod model {
 
         let shrunk = out.join("model.safetensors");
         let stamp = out.join("model.stamp");
-        let want_stamp = format!("{}@{}", pin.name, pin.rev);
+        let want_stamp = format!("{}@{} shrink v{SHRINK_VERSION}", pin.name, pin.rev);
         if fs::read_to_string(&stamp).ok().as_deref() != Some(want_stamp.as_str())
             || !shrunk.exists()
         {
