@@ -455,9 +455,10 @@ pub fn write_report(
 }
 
 // ---------------------------------------------------------------- RATCHET-01 failure refs
-// A lesson must cite the failure it came from: a commit sha, an error hash or a session id. An ADD without a
-// valid ref still lands, as a scout with weight 0 that never promotes, until a later ADD of the same lesson
-// cites one. Records written before RATCHET-01 have no failure_ref key and keep their old behaviour.
+// A lesson must cite the failure it came from: a commit sha, an error hash or a session id. Since ADR 0011
+// decision 7 an ADD whose ref fails `strict_source` is rejected; scouts recorded unsourced before that keep
+// weight 0 and never promote until a later ADD of the same lesson cites a ref. Records written before
+// RATCHET-01 have no failure_ref key and keep their old behaviour.
 
 /// The ref when it is a plausible pointer (4-120 safe chars, no secret), else "".
 pub fn valid_failure_ref(raw: &str) -> String {
@@ -472,6 +473,23 @@ pub fn valid_failure_ref(raw: &str) -> String {
     } else {
         String::new()
     }
+}
+
+/// ADR 0011 decision 7: whether `raw` may source a NEW lesson: a commit sha (`commit:<hex>` or bare hex, 7-40
+/// digits), an error hash (`err:<hex>`, 8-64 digits) or `session:<id>` of a session in `failing` (the ledger
+/// shows it failing). Weaker refs (`PR#8`) still upgrade an existing unsourced bullet through `cite`.
+pub fn strict_source(raw: &str, failing: &std::collections::BTreeSet<String>) -> bool {
+    let r = valid_failure_ref(raw);
+    let hex = |s: &str, lo: usize, hi: usize| {
+        (lo..=hi).contains(&s.len()) && s.bytes().all(|c| c.is_ascii_hexdigit())
+    };
+    if let Some(s) = r.strip_prefix("session:") {
+        return failing.contains(s);
+    }
+    if let Some(h) = r.strip_prefix("err:") {
+        return hex(h, 8, 64);
+    }
+    hex(r.strip_prefix("commit:").unwrap_or(&r), 7, 40)
 }
 
 pub fn unsourced(rec: &Meta) -> bool {
@@ -651,6 +669,27 @@ mod tests {
             "-leading",
         ] {
             assert_eq!(valid_failure_ref(r), "", "{r}");
+        }
+    }
+
+    /// ADR 0011 decision 7: a new lesson needs a commit sha, an error hash or a failing session.
+    #[test]
+    fn test_strict_source_accepts_commit_error_and_failing_session() {
+        let failing = std::collections::BTreeSet::from(["s-red".to_string()]);
+        for r in ["a4fc6c4", "commit:448a90f", "err:9f2c1d0e", "session:s-red"] {
+            assert!(strict_source(r, &failing), "{r}");
+        }
+        for r in [
+            "",
+            "PR#8",
+            "commit:xyz1234",
+            "a4fc6",
+            "err:12ab",
+            "session:s-green",
+            "session:0c76ddc1-d32c",
+            "token: abcdefghijklmnop",
+        ] {
+            assert!(!strict_source(r, &failing), "{r}");
         }
     }
 

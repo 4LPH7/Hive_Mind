@@ -641,13 +641,94 @@ pub fn apply_reserving(
     Ok(changed)
 }
 
-pub fn apply_with_lock(vault: &Path, scope: &str, ops: &DeltaOps) -> Result<usize, String> {
+/// The ADDs of `ops` that `apply_reserving` would turn into new bullets, as (section, content): a valid
+/// section, non-empty secret-free content, and no near-duplicate (Jaccard) in its section to reinforce.
+fn new_adds<'a>(
+    sections: &HashMap<String, Vec<Bullet>>,
+    ops: &'a DeltaOps,
+) -> Vec<(String, &'a AddOp)> {
+    let adds = ops.add.as_deref().unwrap_or_default();
+    adds.iter()
+        .take(MAX_ADDS_PER_APPLY)
+        .filter_map(|a| {
+            let sec = a.section.to_lowercase();
+            let content = a.content.trim();
+            let ok = SECTIONS.iter().any(|&(s, _)| s == sec)
+                && !content.is_empty()
+                && content.len() <= MAX_BULLET_CHARS
+                && !is_secret(content)
+                && !sections[&sec]
+                    .iter()
+                    .any(|b| jaccard_similarity(&b.content, content) >= DUP_JACCARD);
+            ok.then_some((sec, a))
+        })
+        .collect()
+}
+
+fn snippet(content: &str) -> String {
+    let s: String = content.trim().chars().take(60).collect();
+    if s.len() < content.trim().len() {
+        format!("{s}...")
+    } else {
+        s
+    }
+}
+
+/// ADR 0011 decision 7: every new lesson must cite its failure; `ledger` tells which sessions failed. All
+/// problems are reported at once and nothing is applied.
+fn check_adds(
+    sections: &HashMap<String, Vec<Bullet>>,
+    ops: &DeltaOps,
+    ledger: &Path,
+) -> Result<(), String> {
+    let mut failing: Option<std::collections::BTreeSet<String>> = None;
+    let mut errors = Vec::new();
+    for (sec, a) in new_adds(sections, ops) {
+        let r = a.failure_ref.as_deref().unwrap_or("").trim();
+        let failing = failing.get_or_insert_with(|| {
+            crate::scoring::failing_sessions(&crate::ledger::read_ledger(ledger, None, None))
+        });
+        if crate::quorum::strict_source(r, failing) {
+            continue;
+        }
+        let what = format!("ADD rejected ({sec}: \"{}\")", snippet(&a.content));
+        errors.push(match r.strip_prefix("session:") {
+            Some(s) => format!(
+                "{what}: failure_ref {r:?}: the ledger shows no failing test run for session {s:?}; cite a \
+                 commit sha or an error hash instead"
+            ),
+            None => format!(
+                "{what}: failure_ref {r:?} is not a commit sha (commit:<7-40 hex>), an error hash \
+                 (err:<8-64 hex>) or session:<id> of a session the ledger shows failing; cite the failure \
+                 this lesson came from"
+            ),
+        });
+    }
+    if errors.is_empty() {
+        Ok(())
+    } else {
+        Err(format!(
+            "{}\nace: nothing was applied; fix the rejected ADDs (or drop them) and apply again",
+            errors.join("\n")
+        ))
+    }
+}
+
+/// Merge `ops` into `scope` under the playbook lock and keep the quorum sidecar in step. `ledger` is read
+/// for ADR 0011 checks (failing sessions); a missing ledger is an empty one.
+pub fn apply_with_lock(
+    vault: &Path,
+    ledger: &Path,
+    scope: &str,
+    ops: &DeltaOps,
+) -> Result<usize, String> {
     let path = scope_path(vault, scope)?;
     if let Some(parent) = path.parent() {
         fs::create_dir_all(parent).map_err(|e| e.to_string())?;
     }
     let _lock = PlaybookLock::acquire(&path, std::time::Duration::from_secs(30))?;
     let mut sections = load(vault, scope)?;
+    check_adds(&sections, ops, ledger)?;
     let ids = |s: &HashMap<String, Vec<Bullet>>| -> std::collections::HashSet<String> {
         s.values().flatten().map(|b| b.id.clone()).collect()
     };
@@ -709,13 +790,6 @@ pub fn apply_with_lock(vault: &Path, scope: &str, ops: &DeltaOps) -> Result<usiz
             &refs,
             &added,
         );
-        let unsourced: Vec<&String> = added
-            .iter()
-            .filter(|id| refs.get(*id).is_none_or(|r| r.is_empty()))
-            .collect();
-        if !unsourced.is_empty() {
-            eprintln!("ace: {unsourced:?} added without a valid failure_ref (commit sha, error hash or session id): weight 0 until a later ADD cites one");
-        }
         let gates = crate::quorum::gates(&base, &pairs);
         meta = crate::quorum::displace(
             &base,
@@ -983,7 +1057,7 @@ pub fn apply_recorded(
             .unwrap_or_default()
     };
     let before = ids(vault);
-    let changed = apply_with_lock(vault, scope, ops)?;
+    let changed = apply_with_lock(vault, ledger, scope, ops)?;
     let mut added: Vec<String> = ids(vault).difference(&before).cloned().collect();
     added.sort();
     let content_sha = scope_path(vault, scope)
@@ -1182,14 +1256,21 @@ mod tests {
     fn test_apply_with_lock_records_scout_then_retired_without_id_reuse() {
         let vault = std::env::temp_dir().join(format!("hive-quorum-apply-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&vault);
+        // ADR 0011 decision 7: ADDs cite a commit sha now (an unsourced ADD is rejected)
         let add = |c: &str| {
             crate::ace::parse_delta(&format!(
-                r#"{{"add":[{{"section":"pitfalls","content":"{c}"}}]}}"#
+                r#"{{"add":[{{"section":"pitfalls","content":"{c}","failure_ref":"commit:448a90f"}}]}}"#
             ))
             .unwrap()
         };
-        crate::ace::apply_with_lock(&vault, "demo", &add("first scout lesson about tokenizer"))
-            .unwrap();
+        let ledger = vault.join("ledger.jsonl");
+        crate::ace::apply_with_lock(
+            &vault,
+            &ledger,
+            "demo",
+            &add("first scout lesson about tokenizer"),
+        )
+        .unwrap();
         let mf = meta_path(&crate::ace::scope_path(&vault, "demo").unwrap());
         let m = crate::quorum::load(&mf);
         let (id, rec) = m.iter().next().unwrap();
@@ -1197,12 +1278,90 @@ mod tests {
         let id = id.clone();
         let tag = crate::ace::parse_delta(&format!(r#"{{"tag":[{{"id":"{id}","harmful":9}}]}}"#))
             .unwrap();
-        crate::ace::apply_with_lock(&vault, "demo", &tag).unwrap();
+        crate::ace::apply_with_lock(&vault, &ledger, "demo", &tag).unwrap();
         assert_eq!(state_of(&crate::quorum::load(&mf), &id), "retired");
-        crate::ace::apply_with_lock(&vault, "demo", &add("another unrelated graph cache rule"))
-            .unwrap();
+        crate::ace::apply_with_lock(
+            &vault,
+            &ledger,
+            "demo",
+            &add("another unrelated graph cache rule"),
+        )
+        .unwrap();
         let m = crate::quorum::load(&mf);
         assert_eq!(m.len(), 2, "second ADD got a fresh id: {m:?}");
+        let _ = std::fs::remove_dir_all(&vault);
+    }
+
+    /// ADR 0011 decision 7: an ADD with no (or a weak) failure_ref fails the whole delta with a message naming
+    /// the accepted forms; a failing session from the ledger is accepted; a near-duplicate still reinforces.
+    #[test]
+    fn test_unsourced_add_is_rejected_and_nothing_is_applied() {
+        let vault = std::env::temp_dir().join(format!("hive-ace-unsourced-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&vault);
+        std::fs::create_dir_all(vault.join("_meta")).unwrap();
+        let book = vault.join("_meta").join("playbook.md");
+        std::fs::write(&book, "## pitfalls\n- [pit-00001] seen=1 helpful=0 harmful=0 :: graph cache goes stale after a rebase\n").unwrap();
+        let ledger = vault.join("ledger.jsonl");
+        crate::ledger::record_at_head(
+            &ledger,
+            "session_scored",
+            "global",
+            "exit_code=1;reward=-1",
+            &[],
+            "s-red",
+            "abc",
+        );
+        let delta = |r: &str, c: &str| {
+            parse_delta(&format!(
+                r#"{{"add":[{{"section":"commands","content":"{c}","failure_ref":"{r}"}}],"tag":[{{"id":"pit-00001","helpful":1}}]}}"#
+            ))
+            .unwrap()
+        };
+        let before = std::fs::read(&book).unwrap();
+        for r in ["", "PR#8", "session:s-green"] {
+            let err = apply_with_lock(
+                &vault,
+                &ledger,
+                "global",
+                &delta(r, "run hive index before search"),
+            )
+            .unwrap_err();
+            assert!(
+                err.contains("ADD rejected (commands: \"run hive index before search\")"),
+                "{err}"
+            );
+            assert!(err.contains("nothing was applied"), "{err}");
+            assert_eq!(
+                std::fs::read(&book).unwrap(),
+                before,
+                "the tag was not applied either"
+            );
+        }
+        let err = apply_with_lock(&vault, &ledger, "global", &delta("PR#8", "x")).unwrap_err();
+        assert!(
+            err.contains("commit:<7-40 hex>") && err.contains("err:<8-64 hex>"),
+            "{err}"
+        );
+        // a near-duplicate of an existing bullet reinforces it: no ref needed
+        apply_with_lock(&vault, &ledger, "global", &parse_delta(
+            r#"{"add":[{"section":"pitfalls","content":"graph cache goes stale after a git rebase"}]}"#).unwrap()).unwrap();
+        apply_with_lock(
+            &vault,
+            &ledger,
+            "global",
+            &delta("session:s-red", "run hive index before search"),
+        )
+        .unwrap();
+        apply_with_lock(
+            &vault,
+            &ledger,
+            "global",
+            &delta("err:9f2c1d0e", "use forward slashes in delta paths"),
+        )
+        .unwrap();
+        let s = super::load(&vault, "global").unwrap();
+        assert_eq!(s["commands"].len(), 2);
+        assert_eq!(s["pitfalls"][0].seen, 2);
         let _ = std::fs::remove_dir_all(&vault);
     }
 

@@ -174,12 +174,13 @@ fn test_rust_concurrent_writers_no_lost_updates() {
                 add: Some(vec![ai_hive::ace::AddOp {
                     section: "strategies".to_string(),
                     content: format!("Thread A bullet {:02}", i),
-                    failure_ref: None,
+                    // ADR 0011 decision 7: a new lesson must cite its failure
+                    failure_ref: Some("commit:448a90f".to_string()),
                 }]),
                 tag: None,
                 remove: None,
             };
-            ai_hive::ace::apply_with_lock(&v1, scope, &ops).unwrap();
+            ai_hive::ace::apply_with_lock(&v1, &v1.join("ledger.jsonl"), scope, &ops).unwrap();
         }
     });
 
@@ -190,12 +191,12 @@ fn test_rust_concurrent_writers_no_lost_updates() {
                 add: Some(vec![ai_hive::ace::AddOp {
                     section: "pitfalls".to_string(),
                     content: format!("Thread B bullet {:02}", i),
-                    failure_ref: None,
+                    failure_ref: Some("commit:448a90f".to_string()),
                 }]),
                 tag: None,
                 remove: None,
             };
-            ai_hive::ace::apply_with_lock(&v2, scope, &ops).unwrap();
+            ai_hive::ace::apply_with_lock(&v2, &v2.join("ledger.jsonl"), scope, &ops).unwrap();
         }
     });
 
@@ -553,7 +554,8 @@ fn test_decay_and_adr_staleness_rust() {
         tag: None,
         remove: None,
     };
-    let _ = ai_hive::ace::apply_with_lock(&vault, "ai-hive", &ops).unwrap();
+    let _ =
+        ai_hive::ace::apply_with_lock(&vault, &tmp.join("ledger.jsonl"), "ai-hive", &ops).unwrap();
 
     let sections = ai_hive::ace::load(&vault, "ai-hive").unwrap();
     let remaining_ids: Vec<String> = sections["strategies"]

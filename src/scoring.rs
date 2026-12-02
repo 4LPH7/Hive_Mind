@@ -201,6 +201,7 @@ fn ledger_scopes(entries: &[LedgerEntry], session: &str, project: Option<&str>) 
 /// Tag each (scope, id) target once in its own playbook; skills in `skill_scope`. Returns the change count.
 pub fn apply_credit(
     vault: &Path,
+    ledger: &Path,
     session: &str,
     success: bool,
     targets: &[(String, String)],
@@ -237,7 +238,7 @@ pub fn apply_credit(
             tag: Some(tags),
             remove: None,
         };
-        match crate::ace::apply_with_lock(vault, &scope, &ops) {
+        match crate::ace::apply_with_lock(vault, ledger, &scope, &ops) {
             Ok(ch) => changes += ch,
             Err(e) => eprintln!("ledger score: {scope} not credited: {e}"),
         }
@@ -326,6 +327,20 @@ pub fn score_session(
     })
 }
 
+/// Sessions with at least one failing (`exit_code` != 0) `session_scored` row: the ones a lesson may cite as
+/// `session:<id>` (ADR 0011 decision 7).
+pub fn failing_sessions(entries: &[LedgerEntry]) -> BTreeSet<String> {
+    entries
+        .iter()
+        .filter(|e| {
+            e.event == "session_scored"
+                && e.query.starts_with("exit_code=")
+                && !e.query.starts_with("exit_code=0;")
+        })
+        .map(|e| e.session_id.clone())
+        .collect()
+}
+
 /// A session's latest `session_scored` row per HEAD (ordered by HEAD).
 fn outcomes<'a>(entries: &'a [LedgerEntry], session: &str) -> Vec<&'a LedgerEntry> {
     let latest: BTreeMap<&str, &LedgerEntry> = entries
@@ -385,7 +400,15 @@ pub fn credit_session(
             .iter()
             .filter_map(|r| split_ref(r).map(|(s, id)| (s.to_string(), id.to_string())))
             .collect();
-        changes += apply_credit(vault_path, session, success, &bullets, &skills, &plan.scope);
+        changes += apply_credit(
+            vault_path,
+            ledger_path,
+            session,
+            success,
+            &bullets,
+            &skills,
+            &plan.scope,
+        );
         for r in new {
             if !credited.contains(&r) {
                 credited.push(r);

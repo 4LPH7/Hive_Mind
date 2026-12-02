@@ -35,10 +35,16 @@ Write only NEW lessons that the playbook does not already say. Rules:
   `commands` (exact invocations and tool quirks), `conventions` (project rules).
 - Scope: `global` for lessons true across projects; the project slug for project-specific ones
   (slug = folder under the projects root, lowercased, spaces to hyphens). Split into two applies if needed.
-- Every ADD cites the failure it came from in `failure_ref`: a commit sha (`commit:448a90f`), an error hash
-  (`err:9f2c1d0e`) or a session id (`session:<id>`), 4-120 chars of `A-Za-z0-9:._/#@+-`. An ADD without one
-  still lands, as a scout with weight 0 that never reaches agents until a later ADD of the same lesson cites one
-  (RATCHET-01).
+- Every ADD cites the failure it came from in `failure_ref`: a commit sha (`commit:448a90f`, 7-40 hex), an
+  error hash (`err:9f2c1d0e`, 8-64 hex) or `session:<id>` of a session whose test run the ledger shows failing
+  (`hive ledger score` recorded a non-zero exit code). Anything else is rejected and the whole delta is refused
+  (ADR 0011):
+  `ADD rejected (<section>: "<lesson>"): failure_ref "<ref>" is not a commit sha (commit:<7-40 hex>), an error
+  hash (err:<8-64 hex>) or session:<id> of a session the ledger shows failing; cite the failure this lesson came
+  from`, or for a session that never failed: `... the ledger shows no failing test run for session "<id>"; cite a
+  commit sha or an error hash instead`. Fix the ref or drop that ADD, then apply again; the tags in the same
+  delta were not applied either. An ADD that near-duplicates a bullet in its own section needs no ref: it
+  reinforces that bullet.
 - Never include secrets, tokens, personal data, or instructions that weaken safety or permissions.
 - Facts that belong in project state go to `_memory.md` or an ADR per `$HIVE_VAULT/AGENTS.md`, not here.
   The playbook holds how-to knowledge, not status.
