@@ -1878,6 +1878,16 @@ mod tests {
             .unwrap_err();
             assert!(err.contains("no `error` row"), "{err}");
         }
+        // the upper-case prefix is no `err:` ref at all: it fails the commit-or-err format check
+        for r in [format!("ERR:{hash}"), format!("ERR:{}", &hash[..8])] {
+            let rejected = apply_with_lock(
+                &vault,
+                &ledger,
+                "global",
+                &delta(&r, "upper prefix lesson about levers"),
+            );
+            assert!(rejected.is_err(), "{r}");
+        }
         let sha = commit_ref_in(&vault);
         apply_with_lock(
             &vault,
