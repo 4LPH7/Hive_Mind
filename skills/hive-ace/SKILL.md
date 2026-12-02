@@ -36,17 +36,25 @@ Write only NEW lessons that the playbook does not already say. Rules:
 - Scope: `global` for lessons true across projects; the project slug for project-specific ones
   (slug = folder under the projects root, lowercased, spaces to hyphens). Split into two applies if needed.
 - Every ADD cites the failure it came from in `failure_ref`: a commit sha (`commit:448a90f`, 7-40 hex) that
-  exists in the vault repo or the scope's project repo, an error hash (`err:9f2c1d0e`, 8-64 hex; all-zero and
-  date-like digits are rejected) or `session:<id>` of a session whose failing test run a hook, testcache or
-  pre-commit recorded (a hand-run `hive ledger score` does not count). Anything else is rejected and the whole
-  delta is refused (ADR 0011):
+  exists in the vault repo or the scope's project repo, an error hash `err:<hash>` (at least its first 8 hex)
+  that hive recorded, or `session:<id>` of a session whose failing test run a hook, testcache or
+  pre-commit recorded (a hand-run `hive ledger score` does not count). Error hashes are never made up: the
+  Stop hook records one per failing tool result when a turn ends; list them with
+  `hive ledger errors --session <id>` (default: your own session). A failure from the current turn appears
+  after the next Stop (an ACE checkpoint runs after the Stop that recorded it). Anything else is rejected and
+  the whole delta is refused (ADR 0011):
   `ADD rejected (<section>: "<lesson>"): failure_ref "<ref>" is not a commit sha (commit:<7-40 hex>), an error
   hash (err:<8-64 hex>) or session:<id> of a session the ledger shows failing; cite the failure this lesson came
-  from`; for a commit that is not there: `... commit <sha> could not be verified (...)`; or for a session with no
+  from`; for a commit that is not there: `... commit <sha> could not be verified (...)`; for an error hash hive
+  never recorded: ``... no `error` row in the ledger has hash <hex>; ...``; or for a session with no
   such failing run: `... the ledger shows no failing test run recorded by a hook, testcache or pre-commit for
   session "<id>" ...`. Fix the ref or drop that ADD, then apply again; the tags in the same
   delta were not applied either. An ADD that near-duplicates a bullet in its own section needs no ref: it
   reinforces that bullet.
+- Why the check exists (threat model): it stops an honest agent from adding an unsourced lesson by mistake.
+  It is not authentication. The ledger is a plain appendable file and any local agent with shell access can
+  forge provenance; the check only makes every ref kind verifiable against data hive itself recorded, so a
+  typo or an invented value fails. A cited commit is only checked to exist, not to relate to the lesson.
 - Do not restate a lesson that is already in any section. An ADD with the same polarity (both "do" or both
   "never/avoid") that shares two or more anchors (paths, `backticked` spans, --flags, snake_case names) with
   an existing bullet is rejected: `ADD rejected (<section>: "<lesson>"): duplicates <id> (<its section>), same

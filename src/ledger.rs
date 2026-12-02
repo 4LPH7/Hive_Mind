@@ -277,6 +277,26 @@ pub fn record_ace_apply(
     append_entry(ledger_path, &entry)
 }
 
+/// Hex digits of sha256 an `error` row keeps (`error_hash`).
+pub const ERROR_HASH_LEN: usize = 12;
+
+/// ADR 0011 decision 7: stable id of a failing tool result, the first ERROR_HASH_LEN hex of sha256 of its
+/// text with whitespace runs collapsed and the ends trimmed. The Stop hook records one `error` row per hash
+/// (`hooks::record_errors`), so an `err:<hash>` failure_ref is checkable against what hive itself saw.
+pub fn error_hash(text: &str) -> String {
+    let norm = text.split_whitespace().collect::<Vec<_>>().join(" ");
+    crate::common::sha256(norm.as_bytes())[..ERROR_HASH_LEN].to_string()
+}
+
+/// Every hash an `error` row recorded (`query`).
+pub fn error_hashes(entries: &[LedgerEntry]) -> std::collections::BTreeSet<String> {
+    entries
+        .iter()
+        .filter(|e| e.event == "error")
+        .map(|e| e.query.clone())
+        .collect()
+}
+
 /// Short HEAD sha of the repo at `dir`, or empty when it is not a git repo (fail-open).
 pub fn repo_head(dir: &Path) -> String {
     std::process::Command::new("git")

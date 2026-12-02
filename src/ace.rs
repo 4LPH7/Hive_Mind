@@ -778,9 +778,32 @@ fn commit_found(vault: &Path, scope: &str, sha: &str) -> Result<(), String> {
     ))
 }
 
-/// ADR 0011 decisions 7 and 9: every new lesson must cite its failure (`ledger` tells which sessions failed;
-/// a cited commit must exist in the vault or project repo) and must not restate a bullet of any section. All
-/// problems are reported at once and nothing is applied.
+/// Ok when `hex` (an `err:` ref, any case) names an `error` row the Stop hook recorded: the recorded hash
+/// starts with it, or it starts with the recorded hash (a full sha256 was cited).
+fn error_found(hashes: &std::collections::BTreeSet<String>, hex: &str) -> Result<(), String> {
+    let h = hex.to_ascii_lowercase();
+    if hashes
+        .iter()
+        .any(|r| r.starts_with(&h) || h.starts_with(r.as_str()))
+    {
+        return Ok(());
+    }
+    Err(format!(
+        "no `error` row in the ledger has hash {h}; the Stop hook records one per failing tool result, list \
+         them with `hive ledger errors --session <id>` and cite one of those"
+    ))
+}
+
+/// ADR 0011 decisions 7 and 9: every new lesson must cite its failure and must not restate a bullet of any
+/// section. All problems are reported at once and nothing is applied.
+///
+/// Threat model: this stops an honest agent from adding an unsourced lesson by mistake. It authenticates
+/// nothing: the ledger is a plain appendable JSONL file and a local agent with shell access can forge any
+/// row. What it does is make every ref kind checkable against data hive itself recorded, so a typo or an
+/// invented value fails: `session:<id>` needs a failing trusted outcome row (`scoring::trusted_outcome`),
+/// `err:<hash>` an `error` row the Stop hook wrote (`hooks::record_errors`), `commit:<sha>` a commit that
+/// exists in the vault or project repo. Residual: a commit proves only that it exists, not that it relates
+/// to the lesson, and an agent can still run a failing command on purpose to mint a failing session.
 fn check_adds(
     vault: &Path,
     scope: &str,
@@ -794,7 +817,11 @@ fn check_adds(
         bullets.retain(|b| !ops.remove.iter().flatten().any(|r| *r == b.id));
     }
     let sections = &view;
-    let mut failing: Option<std::collections::BTreeSet<String>> = None;
+    // (failing sessions, recorded error hashes), read from the ledger once, on the first ADD that needs it
+    let mut seen: Option<(
+        std::collections::BTreeSet<String>,
+        std::collections::BTreeSet<String>,
+    )> = None;
     let mut errors = Vec::new();
     for (sec, a) in new_adds(sections, ops) {
         if let Some((dsec, id, shared)) = duplicate_of(sections, &a.content) {
@@ -811,14 +838,21 @@ fn check_adds(
             continue;
         }
         let r = a.failure_ref.as_deref().unwrap_or("").trim();
-        let failing = failing.get_or_insert_with(|| {
-            crate::scoring::failing_sessions(&crate::ledger::read_ledger(ledger, None, None))
+        let (failing, hashes) = seen.get_or_insert_with(|| {
+            let rows = crate::ledger::read_ledger(ledger, None, None);
+            (
+                crate::scoring::failing_sessions(&rows),
+                crate::ledger::error_hashes(&rows),
+            )
         });
         let what = format!("ADD rejected ({sec}: \"{}\")", snippet(&a.content));
         if crate::quorum::strict_source(r, failing) {
-            if let Some(Err(why)) =
-                crate::quorum::commit_sha(r).map(|sha| commit_found(vault, scope, sha))
-            {
+            let found = match r.strip_prefix("err:") {
+                Some(h) => error_found(hashes, h),
+                None => crate::quorum::commit_sha(r)
+                    .map_or(Ok(()), |sha| commit_found(vault, scope, sha)),
+            };
+            if let Err(why) = found {
                 errors.push(format!("{what}: failure_ref {r:?}: {why}"));
             }
             continue;
@@ -1680,6 +1714,19 @@ mod tests {
         let red = "exit_code=1;reward=-1";
         crate::ledger::record_outcome(&ledger, "global", red, "s-red", "abc", "hook");
         crate::ledger::record_outcome(&ledger, "global", red, "s-self", "abc", "manual");
+        // what the Stop hook records for a failing tool result (`hooks::record_errors`)
+        let hash = crate::ledger::error_hash("error: path not found");
+        crate::ledger::record(
+            &ledger,
+            "error",
+            "global",
+            &hash,
+            &[],
+            &[],
+            0.0,
+            None,
+            Some("s-red"),
+        );
         let delta = |r: &str, c: &str| {
             parse_delta(&format!(
                 r#"{{"add":[{{"section":"commands","content":"{c}","failure_ref":"{r}"}}],"tag":[{{"id":"pit-00001","helpful":1}}]}}"#
@@ -1688,7 +1735,7 @@ mod tests {
         };
         let before = std::fs::read(&book).unwrap();
         // decision 7 bypasses: an invented sha (not in the vault repo), all-zero and date-like digits, and a
-        // session whose only failing row is a hand-run `ledger score`
+        // session whose only failing row is a hand-run `ledger score`, and an error hash no Stop recorded
         for r in [
             "",
             "PR#8",
@@ -1697,6 +1744,7 @@ mod tests {
             "commit:0000000",
             "20261202",
             "commit:1234567",
+            "err:9f2c1d0e",
         ] {
             let err = apply_with_lock(
                 &vault,
@@ -1730,6 +1778,12 @@ mod tests {
         let err =
             apply_with_lock(&vault, &ledger, "global", &delta("session:s-self", "x")).unwrap_err();
         assert!(err.contains("hand-run `hive ledger score`"), "{err}");
+        let err =
+            apply_with_lock(&vault, &ledger, "global", &delta("err:9f2c1d0e", "x")).unwrap_err();
+        assert!(
+            err.contains("no `error` row") && err.contains("hive ledger errors --session"),
+            "{err}"
+        );
         let sha = commit_ref_in(&vault);
         apply_with_lock(
             &vault,
@@ -1752,7 +1806,11 @@ mod tests {
             &vault,
             &ledger,
             "global",
-            &delta("err:9f2c1d0e", "use forward slashes in delta paths"),
+            // an 8-hex prefix of a recorded hash, in either case
+            &delta(
+                &format!("err:{}", hash[..8].to_uppercase()),
+                "use forward slashes in delta paths",
+            ),
         )
         .unwrap();
         let s = super::load(&vault, "global").unwrap();

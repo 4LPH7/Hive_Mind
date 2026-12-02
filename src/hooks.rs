@@ -181,6 +181,85 @@ pub fn count_tools(transcript: &Path) -> (u64, u64) {
     (uses.len() as u64, edits as u64)
 }
 
+/// The text of a tool result's `content`: a string, or the `text` blocks of an array joined by newlines.
+fn result_text(content: Option<&Value>) -> String {
+    match content {
+        Some(Value::String(s)) => s.clone(),
+        Some(Value::Array(items)) => items
+            .iter()
+            .filter_map(|i| i.get("text").and_then(Value::as_str))
+            .collect::<Vec<_>>()
+            .join("\n"),
+        Some(v) => v.to_string(),
+        None => String::new(),
+    }
+}
+
+/// Text of each failing tool result (`is_error`), in transcript order; hook gate denials (`PreToolUse:`) are
+/// not failures.
+pub fn failed_results(transcript: &Path) -> Vec<String> {
+    tool_items(transcript)
+        .into_iter()
+        .filter(|i| {
+            i.get("type").and_then(Value::as_str) == Some("tool_result")
+                && i.get("is_error").and_then(Value::as_bool) == Some(true)
+        })
+        .map(|i| result_text(i.get("content")))
+        .filter(|t| {
+            !t.trim().is_empty()
+                && !t
+                    .chars()
+                    .take(300)
+                    .collect::<String>()
+                    .contains("PreToolUse:")
+        })
+        .collect()
+}
+
+/// Longest error snippet an `error` row keeps, so `hive ledger errors` can show which failure a hash is.
+const ERROR_SNIPPET_CHARS: usize = 80;
+
+/// ADR 0011 decision 7: one `error` row (`query` = `ledger::error_hash`) per failing tool result of this
+/// session not recorded yet, with a short snippet unless it looks like a secret. Returns the new hashes.
+pub fn record_errors(ledger: &Path, scope: &str, session: &str, transcript: &Path) -> Vec<String> {
+    if crate::ledger::is_anonymous(session) {
+        return Vec::new();
+    }
+    let mut seen: std::collections::BTreeSet<String> =
+        crate::ledger::read_ledger(ledger, None, None)
+            .into_iter()
+            .filter(|e| e.event == "error" && e.session_id == session)
+            .map(|e| e.query)
+            .collect();
+    let mut new = Vec::new();
+    for text in failed_results(transcript) {
+        let hash = crate::ledger::error_hash(&text);
+        if !seen.insert(hash.clone()) {
+            continue;
+        }
+        let snippet: String = text.split_whitespace().collect::<Vec<_>>().join(" ");
+        let snippet: String = snippet.chars().take(ERROR_SNIPPET_CHARS).collect();
+        let hits = if crate::secrets::is_secret(&snippet) {
+            Vec::new()
+        } else {
+            vec![snippet]
+        };
+        crate::ledger::record(
+            ledger,
+            "error",
+            scope,
+            &hash,
+            &hits,
+            &[],
+            0.0,
+            None,
+            Some(session),
+        );
+        new.push(hash);
+    }
+    new
+}
+
 /// {file: errored tool calls}; hook gate denials (`PreToolUse:`) are not failures.
 pub fn failed_files(transcript: &Path) -> BTreeMap<PathBuf, usize> {
     let mut paths: BTreeMap<String, PathBuf> = BTreeMap::new();
@@ -255,6 +334,8 @@ pub fn stop(cfg: &HiveConfig, input: &HookInput, scope: Option<&str>) -> Option<
     );
     // ADR 0011: cites first, also on the stop that follows an ACE checkpoint, where they are most likely
     if let (Some(session), Some(transcript)) = (&input.session_id, &input.transcript_path) {
+        // decision 7: failing tool results become `error` rows an `err:<hash>` failure_ref is checked against
+        record_errors(&cfg.ledger, &scope, session, Path::new(transcript));
         let ids = cited_ids(Path::new(transcript));
         crate::scoring::record_cites(&cfg.ledger, &cfg.vault, session, &ids);
     }
@@ -362,6 +443,48 @@ mod tests {
         std::fs::write(&t, lines.join("\n")).unwrap();
         let got: Vec<String> = cited_ids(&t).into_iter().collect();
         assert_eq!(got, vec!["cmd-00010", "str-00004"]);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// ADR 0011 decision 7: each failing tool result becomes one `error` row keyed by its hash; gate denials,
+    /// repeats on a later Stop and anonymous sessions record nothing.
+    #[test]
+    fn test_record_errors_one_row_per_failing_result() {
+        let dir = std::env::temp_dir().join(format!("hive-errors-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let (t, ledger) = (dir.join("t.jsonl"), dir.join("ledger.jsonl"));
+        let result = |content: Value| {
+            line(
+                serde_json::json!({"type": "tool_result", "tool_use_id": "u", "is_error": true, "content": content}),
+            )
+        };
+        let lines = [
+            result(serde_json::json!("error: no such   file\n src/a.rs")),
+            result(serde_json::json!([{"type": "text", "text": "PreToolUse: gate denied"}])),
+            result(serde_json::json!([{"type": "text", "text": "error: no such file src/a.rs"}])),
+            line(serde_json::json!({"type": "tool_result", "tool_use_id": "v", "content": "fine"})),
+        ];
+        std::fs::write(&t, lines.join("\n")).unwrap();
+        let hash = crate::ledger::error_hash("error: no such file src/a.rs");
+        assert_eq!(hash.len(), crate::ledger::ERROR_HASH_LEN);
+        assert_eq!(
+            record_errors(&ledger, "demo", "sess-err", &t),
+            vec![hash.clone()],
+            "whitespace-normalized: the two failures are one hash"
+        );
+        assert!(
+            record_errors(&ledger, "demo", "sess-err", &t).is_empty(),
+            "a second Stop adds no row"
+        );
+        assert!(record_errors(&ledger, "demo", "proc-1-20260101T000000", &t).is_empty());
+        let rows = crate::ledger::read_ledger(&ledger, None, None);
+        assert_eq!(rows.len(), 1);
+        assert_eq!(
+            (rows[0].event.as_str(), rows[0].query.as_str()),
+            ("error", hash.as_str())
+        );
+        assert_eq!(rows[0].hits, vec!["error: no such file src/a.rs"]);
         let _ = std::fs::remove_dir_all(&dir);
     }
 
