@@ -472,24 +472,75 @@ pub fn apply(sections: &mut HashMap<String, Vec<Bullet>>, ops: &DeltaOps) -> Res
     apply_reserving(
         sections,
         ops,
-        &std::collections::HashSet::new(),
+        &crate::quorum::MetaMap::new(),
         &mut Vec::new(),
         &mut std::collections::BTreeMap::new(),
     )
 }
 
-/// `apply`, but new ids also skip `reserved` (retired ids from the quorum sidecar are never reissued), and
-/// ids an ADD reinforced as a near-duplicate are pushed to `reinforced` (QUOR-03 confirmations). `refs`
-/// gets each added id's validated failure_ref ("" when none) and each reinforced id's ref when one was given
-/// (RATCHET-01).
+/// ADR 0011 decision 8: when a playbook is over MAX_BULLETS, keep the most valuable ones and drop the rest,
+/// lines kept in place. Value, highest first: quorum state (canonical > quorum > scout), evidence score, net
+/// counters (helpful - harmful; what a legacy bullet without evidence has), age (newer, by origin_ts, then
+/// by id number). Ids in `fresh` (this apply's ADDs) are never dropped by the apply that added them, so a
+/// full playbook still takes a new lesson in place of its least valuable one.
+fn enforce_cap(
+    sections: &mut HashMap<String, Vec<Bullet>>,
+    meta: &crate::quorum::MetaMap,
+    fresh: &HashSet<String>,
+) {
+    let total: usize = sections.values().map(Vec::len).sum();
+    if total <= MAX_BULLETS {
+        return;
+    }
+    let rank = |state: &str| match state {
+        "canonical" => 3,
+        "quorum" => 2,
+        "scout" => 1,
+        _ => 0,
+    };
+    let mut ranked: Vec<(u8, f64, i64, i64, &str)> = sections
+        .values()
+        .flatten()
+        .filter(|b| !fresh.contains(&b.id))
+        .map(|b| {
+            let rec = meta.get(&b.id);
+            (
+                rank(crate::quorum::state_of(meta, &b.id)),
+                rec.map(crate::quorum::score).unwrap_or(0.0),
+                b.helpful - b.harmful,
+                rec.map(|r| r.origin_ts).unwrap_or(0),
+                b.id.as_str(),
+            )
+        })
+        .collect();
+    // highest value first; f64 by total_cmp, ids by their number then text, so ties never depend on order
+    let num = |id: &str| id.rsplit('-').next().and_then(|n| n.parse::<u64>().ok());
+    ranked.sort_by(|a, b| {
+        b.0.cmp(&a.0)
+            .then(b.1.total_cmp(&a.1))
+            .then((b.2, b.3).cmp(&(a.2, a.3)))
+            .then_with(|| (num(b.4), b.4).cmp(&(num(a.4), a.4)))
+    });
+    let room = MAX_BULLETS.saturating_sub(total - ranked.len());
+    let drop: HashSet<String> = ranked.iter().skip(room).map(|r| r.4.to_string()).collect();
+    for bullets in sections.values_mut() {
+        bullets.retain(|b| !drop.contains(&b.id));
+    }
+}
+
+/// `apply`, but new ids also skip every id in `meta` (retired ids from the quorum sidecar are never
+/// reissued), and ids an ADD reinforced as a near-duplicate are pushed to `reinforced` (QUOR-03
+/// confirmations). `refs` gets each added id's validated failure_ref ("" when none) and each reinforced id's
+/// ref when one was given (RATCHET-01). `meta` also ranks bullets for the cap (`enforce_cap`).
 pub fn apply_reserving(
     sections: &mut HashMap<String, Vec<Bullet>>,
     ops: &DeltaOps,
-    reserved: &std::collections::HashSet<String>,
+    meta: &crate::quorum::MetaMap,
     reinforced: &mut Vec<String>,
     refs: &mut std::collections::BTreeMap<String, String>,
 ) -> Result<usize, String> {
     let mut changed = 0usize;
+    let mut fresh: HashSet<String> = HashSet::new();
 
     // 1. Process TAG
     if let Some(tags) = &ops.tag {
@@ -581,7 +632,7 @@ pub fn apply_reserving(
             // Generate new ID
             let prefix = SECTIONS.iter().find(|&&(s, _)| s == sec_name).unwrap().1;
             let mut next_num = 1;
-            for id in bullets.iter().map(|b| &b.id).chain(reserved.iter()) {
+            for id in bullets.iter().map(|b| &b.id).chain(meta.keys()) {
                 if let Some(num_str) = id.strip_prefix(&format!("{}-", prefix)) {
                     if let Ok(num) = num_str.parse::<usize>() {
                         if num >= next_num {
@@ -596,6 +647,7 @@ pub fn apply_reserving(
                 new_id.clone(),
                 crate::quorum::valid_failure_ref(a.failure_ref.as_deref().unwrap_or("")),
             );
+            fresh.insert(new_id.clone());
             bullets.push(Bullet {
                 id: new_id,
                 seen: 1,
@@ -618,25 +670,8 @@ pub fn apply_reserving(
         });
     }
 
-    // 5. Enforce MAX_BULLETS cap
-    let total_bullets: usize = sections.values().map(|v| v.len()).sum();
-    if total_bullets > MAX_BULLETS {
-        let mut all: Vec<(String, Bullet)> = Vec::new();
-        for (sec, bullets) in sections.iter() {
-            for b in bullets {
-                all.push((sec.clone(), b.clone()));
-            }
-        }
-        all.sort_by_key(|a| std::cmp::Reverse(a.1.helpful - a.1.harmful));
-        all.truncate(MAX_BULLETS);
-
-        for bullets in sections.values_mut() {
-            bullets.clear();
-        }
-        for (sec, b) in all {
-            sections.get_mut(&sec).unwrap().push(b);
-        }
-    }
+    // 5. Enforce MAX_BULLETS cap (ADR 0011 decision 8)
+    enforce_cap(sections, meta, &fresh);
 
     Ok(changed)
 }
@@ -772,10 +807,9 @@ pub fn apply_with_lock(
     let before = ids(&sections);
     let meta_file = crate::quorum::meta_path(&path);
     let meta = crate::quorum::load(&meta_file);
-    let reserved = meta.keys().cloned().collect();
     let mut reinforced = Vec::new();
     let mut refs = std::collections::BTreeMap::new();
-    let changed = apply_reserving(&mut sections, ops, &reserved, &mut reinforced, &mut refs)?;
+    let changed = apply_reserving(&mut sections, ops, &meta, &mut reinforced, &mut refs)?;
     save(vault, scope, &sections, None)?;
     // QUOR-01/PROV-04: state + origin sidecar, written under the same lock
     let after = ids(&sections);
@@ -1491,6 +1525,77 @@ mod tests {
 
         assert!(parse_delta(r#"{"adds":[]}"#).is_err());
         assert!(parse_delta(r#"{"operations":[{"type":"DELETE"}]}"#).is_err());
+    }
+
+    /// ADR 0011 decision 8: over the cap, the least valuable existing bullets go, by (state, score, net, age,
+    /// id); this apply's ADD stays; lines keep their place. Property: the same playbook built into HashMaps in
+    /// different insertion orders (and hash seeds) renders identical bytes.
+    #[test]
+    fn test_cap_eviction_is_value_ordered_and_order_independent() {
+        let bullet = |id: String, helpful: i64| Bullet {
+            content: format!("lesson {id} about topic {}", id.replace('-', " ")),
+            id,
+            seen: 1,
+            updated: Some("2026-11-01".into()),
+            explicit_updated: None,
+            helpful,
+            harmful: 0,
+        };
+        let book: Vec<(String, Vec<Bullet>)> = SECTIONS
+            .iter()
+            .map(|&(name, prefix)| {
+                let n = if name == "strategies" { 22 } else { 20 };
+                let helpful = i64::from(name == "pitfalls");
+                let bs = (1..=n)
+                    .map(|i| bullet(format!("{prefix}-{i:05}"), helpful))
+                    .collect();
+                (name.to_string(), bs)
+            })
+            .collect();
+        let meta: crate::quorum::MetaMap = serde_json::from_str::<Vec<crate::quorum::Meta>>(
+            r#"[{"id":"con-00001","state":"scout","origin_session":"s","origin_agent":"a","origin_ts":5,"failure_ref":"commit:448a90f","evidence":[]},
+                {"id":"con-00002","state":"quorum","origin_session":"s","origin_agent":"a","origin_ts":5,"evidence":[]}]"#,
+        )
+        .unwrap()
+        .into_iter()
+        .map(|m| (m.id.clone(), m))
+        .collect();
+        let ops = parse_delta(
+            r#"{"add":[{"section":"strategies","content":"fresh rule for widget caches"}]}"#,
+        )
+        .unwrap();
+        let run = |reverse: bool| {
+            let mut s: HashMap<String, Vec<Bullet>> = HashMap::new();
+            let order: Vec<&(String, Vec<Bullet>)> = if reverse {
+                book.iter().rev().collect()
+            } else {
+                book.iter().collect()
+            };
+            for (k, v) in order {
+                s.insert(k.clone(), v.clone());
+            }
+            apply_reserving(&mut s, &ops, &meta, &mut Vec::new(), &mut BTreeMap::new()).unwrap();
+            (render("global", &s, "2026-12-01"), s)
+        };
+        let (bytes, s) = run(false);
+        for i in 0..6 {
+            assert_eq!(run(i % 2 == 0).0, bytes, "render depends on HashMap order");
+        }
+        let ids: HashSet<&str> = s.values().flatten().map(|b| b.id.as_str()).collect();
+        assert_eq!(ids.len(), MAX_BULLETS);
+        for gone in ["con-00001", "con-00002", "cmd-00001"] {
+            assert!(
+                !ids.contains(gone),
+                "{gone}: scout, then quorum, then oldest canonical"
+            );
+        }
+        assert!(ids.contains("str-00023"), "this apply's ADD stays");
+        assert!(ids.contains("pit-00001"), "net +1 outranks net 0");
+        assert_eq!(
+            s["conventions"][0].id, "con-00003",
+            "kept lines stay in place"
+        );
+        assert_eq!(s["strategies"].last().unwrap().id, "str-00023");
     }
 
     #[test]
