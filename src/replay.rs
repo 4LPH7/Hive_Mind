@@ -323,6 +323,7 @@ fn simulate_credit(
                 session: e.session_id.clone(),
                 agent: e.agent.clone(),
                 hint: "test_pass".into(),
+                ts: crate::ledger::row_unix_ts(e),
             });
         }
         for (s, tags) in by_scope {

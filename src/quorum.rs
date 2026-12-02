@@ -132,6 +132,9 @@ pub struct Tag {
     pub session: String,
     pub agent: String,
     pub hint: String,
+    /// when the evidence happened (unix seconds): the ledger row it comes from when there is one, so the same
+    /// ledger gives the same sidecar bytes; None stamps the time of the apply
+    pub ts: Option<i64>,
 }
 
 pub type MetaMap = BTreeMap<String, Meta>;
@@ -237,7 +240,7 @@ pub fn add_evidence(meta: &MetaMap, tags: &[Tag], gates: &BTreeMap<String, f64>)
             agent: t.agent.clone(),
             kind: kind.into(),
             artifact: None,
-            ts: Some(now),
+            ts: Some(t.ts.unwrap_or(now)),
         };
         // QUOR-06: a `verify:<sha256>` hint (set only by `hive verify`) counts as verify when valid,
         // otherwise as the plain kind above
@@ -699,6 +702,7 @@ mod tests {
             session: "s9".into(),
             agent: "b".into(),
             hint: String::new(),
+            ts: None,
         };
         let back = add_evidence(&back, &[tag], &BTreeMap::new());
         assert_eq!(state_of(&back, "str-00004"), "canonical");
@@ -778,6 +782,7 @@ mod tests {
             session: s.into(),
             agent: "c".into(),
             hint: hint.into(),
+            ts: None,
         };
         let g = gates(&meta, &pairs);
         assert_eq!(

@@ -402,6 +402,9 @@ pub struct TagOp {
     /// outcome at the same (session, HEAD) replaced. Trusted-only: a delta can never decrement.
     #[serde(skip_deserializing)]
     pub undo: bool,
+    /// When the evidence happened (unix seconds), from the ledger row behind a credit. Trusted-only.
+    #[serde(skip_deserializing)]
+    pub ts: Option<i64>,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -467,6 +470,7 @@ pub fn parse_delta(json_str: &str) -> Result<DeltaOps, String> {
                         session: None, // trusted-only fields are dropped at this boundary
                         evidence: None,
                         undo: false,
+                        ts: None,
                     });
                 }
             }
@@ -929,6 +933,7 @@ pub fn apply_with_lock(
             session: t.session.clone().unwrap_or_else(|| session.clone()),
             agent: agent.clone(),
             hint: t.evidence.clone().unwrap_or_default(),
+            ts: t.ts,
         })
         // QUOR-03: another session independently proposing the same lesson is a confirmation
         .chain(
@@ -940,6 +945,7 @@ pub fn apply_with_lock(
                     session: session.clone(),
                     agent: agent.clone(),
                     hint: String::new(),
+                    ts: None,
                 }),
         )
         .collect();
@@ -1017,6 +1023,7 @@ pub fn verify_with_lock(
         session: crate::ledger::resolve_session(None),
         agent: crate::ledger::resolve_agent(None),
         hint: format!("verify:{artifact_sha}"),
+        ts: None,
     };
     let gates = crate::quorum::gates(&meta, &pairs);
     let meta = crate::quorum::displace(
@@ -1475,6 +1482,7 @@ mod tests {
                     session: s.into(),
                     agent: "claude".into(),
                     hint: hint.into(),
+                    ts: None,
                 }],
                 &BTreeMap::new(),
             )

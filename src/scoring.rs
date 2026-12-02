@@ -199,19 +199,21 @@ fn ledger_scopes(entries: &[LedgerEntry], session: &str, project: Option<&str>) 
     scopes.into_iter().collect()
 }
 
-/// Tag each (scope, id) target once in its own playbook; skills in `skill_scope`. Each `replaced` target first
-/// has the other polarity's earlier credit undone (never below 0). Returns the change count.
-#[allow(clippy::too_many_arguments)]
+/// Tag each (scope, id) target once in its own playbook with `outcome` (a `session_scored` row); skills in
+/// `skill_scope`. Each `replaced` target first has the other polarity's earlier credit undone (never below 0).
+/// Evidence is stamped with the outcome row's ts, so the same ledger gives the same sidecar bytes. Returns
+/// the change count.
 pub fn apply_credit(
     vault: &Path,
     ledger: &Path,
-    session: &str,
-    success: bool,
+    outcome: &LedgerEntry,
     targets: &[(String, String)],
     skills: &[String],
     skill_scope: &str,
     replaced: &[(String, String)],
 ) -> usize {
+    let (session, success) = (outcome.session_id.as_str(), is_pass(&outcome.query));
+    let ts = crate::ledger::row_unix_ts(outcome);
     let tag = |id: String, session: Option<String>, evidence| crate::ace::TagOp {
         id,
         helpful: success.then_some(1),
@@ -219,6 +221,7 @@ pub fn apply_credit(
         session,
         evidence,
         undo: false,
+        ts,
     };
     let mut by_scope: BTreeMap<String, Vec<crate::ace::TagOp>> = BTreeMap::new();
     for (s, id) in replaced {
@@ -232,6 +235,7 @@ pub fn apply_credit(
                 session: None,
                 evidence: None,
                 undo: true,
+                ts: None,
             });
     }
     for (s, id) in targets {
@@ -483,8 +487,7 @@ pub fn credit_session(
         changes += apply_credit(
             vault_path,
             ledger_path,
-            session,
-            success,
+            o,
             &bullets,
             &skills,
             &plan.scope,
@@ -761,6 +764,53 @@ mod tests {
         let rows = read_ledger(&ledger, None, None);
         let pending = pending_credit(&rows, "sess-tdd2", &repo_head_of(&rows), true, &refs);
         assert!(pending.is_empty(), "one effective credit, green");
+        let _ = std::fs::remove_dir_all(&tmp);
+    }
+
+    /// Evidence from a credit carries the outcome row's ts: the same ledger credited at two wall-clock times
+    /// writes the same sidecar bytes.
+    #[test]
+    fn test_credit_evidence_ts_comes_from_the_ledger_row() {
+        let tmp = std::env::temp_dir().join(format!("hive-score-ts-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&tmp);
+        let row = |event: &str, query: &str, refs: &[&str]| {
+            serde_json::json!({"ts": "2026-11-20T10:00:00+00:00", "session_id": "sess-ts", "agent": "claude",
+                "project": "demo", "event": event, "query": query, "hits": [], "injected_bullets": refs,
+                "duration_ms": 0.0, "repo_sha": "abc1234", "via": "hook"})
+            .to_string()
+        };
+        let ledger_text = [
+            row("inject", "", &["demo:str-00001"]),
+            row("cite", "", &["demo:str-00001"]),
+            row("session_scored", "exit_code=0;reward=1", &[]),
+        ]
+        .join("\n")
+            + "\n";
+        let sidecar = |name: &str| {
+            let dir = tmp.join(name);
+            let vault = dir.join("vault");
+            std::fs::create_dir_all(vault.join("projects").join("demo")).unwrap();
+            std::fs::write(
+                vault.join("projects/demo/playbook.md"),
+                "## strategies\n- [str-00001] seen=0 helpful=0 harmful=0 :: lesson\n",
+            )
+            .unwrap();
+            let ledger = dir.join("ledger.jsonl");
+            std::fs::write(&ledger, &ledger_text).unwrap();
+            let (credited, _) = credit_session(&ledger, &vault, "sess-ts", None);
+            assert_eq!(credited, ["demo:str-00001"]);
+            std::fs::read(vault.join("projects/demo/playbook.meta.jsonl")).unwrap()
+        };
+        let a = sidecar("a");
+        std::thread::sleep(std::time::Duration::from_millis(1100));
+        let b = sidecar("b");
+        assert_eq!(String::from_utf8_lossy(&a), String::from_utf8_lossy(&b));
+        let rec: crate::quorum::Meta = serde_json::from_slice(&a[..a.len() - 1]).unwrap();
+        assert_eq!(
+            rec.evidence[0].ts,
+            Some(1_795_168_800),
+            "2026-11-20T10:00:00Z"
+        );
         let _ = std::fs::remove_dir_all(&tmp);
     }
 

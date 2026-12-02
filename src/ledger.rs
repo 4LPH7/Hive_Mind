@@ -289,6 +289,13 @@ pub fn repo_head(dir: &Path) -> String {
         .unwrap_or_default()
 }
 
+/// A row's ts as unix seconds (None when it is not RFC 3339).
+pub fn row_unix_ts(e: &LedgerEntry) -> Option<i64> {
+    chrono::DateTime::parse_from_rfc3339(&e.ts)
+        .ok()
+        .map(|d| d.timestamp())
+}
+
 /// Whether commit `sha` exists in the git repo containing `dir` (`git cat-file -e <sha>^{commit}`), bounded
 /// by `timeout`. Err when git cannot answer: not a repository, git missing, or the timeout.
 pub fn git_has_commit(dir: &Path, sha: &str, timeout: std::time::Duration) -> Result<bool, String> {

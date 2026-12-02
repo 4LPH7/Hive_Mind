@@ -34,7 +34,10 @@ pub type Shown = BTreeMap<(String, String), Vec<(String, String)>>;
 
 pub fn exposures(rows: &[Row], books: &Books) -> Shown {
     let mut out = Shown::new();
-    for r in rows {
+    for r in rows
+        .iter()
+        .filter(|r| !crate::ledger::is_anonymous(&r.session_id))
+    {
         let ts = r.ts.get(..19).unwrap_or(&r.ts).to_string();
         for raw in &r.injected_bullets {
             let keys = match crate::ledger::split_ref(raw) {
@@ -216,7 +219,11 @@ pub fn tally<'a>(rows: impl IntoIterator<Item = &'a Row<'a>>, books: &Books) -> 
     let mut session_of: std::collections::HashMap<&'a str, u32> = Default::default();
     let mut index: BTreeMap<(String, String), u32> = BTreeMap::new();
     let mut pairs: Vec<u64> = Vec::new();
-    for r in rows {
+    // an anonymous per-process id is new on every CLI call: counting it would inflate exposures
+    for r in rows
+        .into_iter()
+        .filter(|r| !crate::ledger::is_anonymous(&r.session_id))
+    {
         let n = session_of.len() as u32;
         let session = *session_of.entry(&r.session_id).or_insert(n);
         for raw in &r.injected_bullets {
@@ -399,10 +406,12 @@ fn window_rows(ledger: &Path, since: &str) -> String {
     }
     let end = from + whole as u64;
     if offset != Some(end) {
-        let tmp = cache.with_extension("tsv.tmp");
+        // a temp file per process, renamed over the cache: concurrent SessionStarts never write one file
+        // together, and a reader sees the old or the new aggregate, whole
+        let tmp = cache.with_extension(format!("tsv.{}.tmp", std::process::id()));
         let data = format!("{CACHE_TAG}\t{end}\t{head}\n{out}");
-        if std::fs::write(&tmp, data).is_ok() {
-            let _ = std::fs::rename(&tmp, &cache);
+        if std::fs::write(&tmp, data).is_err() || std::fs::rename(&tmp, &cache).is_err() {
+            let _ = std::fs::remove_file(&tmp);
         }
     }
     out
@@ -519,6 +528,17 @@ mod tests {
             "bare str-00001 is ambiguous"
         );
         assert!(tail_since(&dir.join("missing.jsonl"), "2026").is_none());
+        // an anonymous per-process session is a new id on every CLI call: it never counts as an exposure
+        let anon = line(
+            "2026-11-21T00:00:00+00:00",
+            "proc-42-20261121T000000",
+            "inject",
+            "global",
+            &["global:cmd-00002"],
+        );
+        let anon_rows = rows_in(&anon, since);
+        assert!(tally(&anon_rows, &books()).is_empty());
+        assert!(exposures(&anon_rows, &books()).is_empty());
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -590,9 +610,12 @@ mod tests {
     }
 
     /// SessionStart budget: `ace::select` on a 10k-row ledger, all inside the window, 1 row in 20 an inject of
-    /// 12 refs (5x the real ledger's exposure rate), and a 60-bullet vault. 5 ms in an optimized build (set
-    /// `CARGO_PROFILE_{TEST,DEV}_OPT_LEVEL=3` and `CARGO_PROFILE_{TEST,DEV}_DEBUG_ASSERTIONS=false`, own
-    /// --target-dir); unoptimized test builds get a looser bound.
+    /// 12 refs (5x the real ledger's exposure rate), and a 60-bullet vault, within 5 ms. The budget is a claim
+    /// about the shipped (optimized) binary, so this test exists only in builds without debug assertions
+    /// (`cargo test --release`, or `CARGO_PROFILE_TEST_OPT_LEVEL=3 CARGO_PROFILE_TEST_DEBUG_ASSERTIONS=false`
+    /// with its own --target-dir); a plain `cargo test` does not compile it and proves nothing about speed.
+    /// Without any test build, `hive bench` times the same select on the configured vault and ledger.
+    #[cfg(not(debug_assertions))]
     #[test]
     fn test_select_on_10k_row_ledger_is_fast() {
         let dir = std::env::temp_dir().join(format!("hive-exposure-bench-{}", std::process::id()));
@@ -681,7 +704,7 @@ mod tests {
         eprintln!(
             "cold select (builds the aggregate): {cold_ms:.2} ms; after appends: {appended_ms:.2} ms"
         );
-        let budget = if cfg!(debug_assertions) { 100.0 } else { 5.0 };
+        let budget = 5.0;
         eprintln!("select on a 10k-row ledger: {ms:.2} ms (budget {budget} ms)");
         assert!(ms < budget, "select took {ms:.2} ms");
         let _ = std::fs::remove_dir_all(&dir);
