@@ -20,6 +20,8 @@ pub mod ratchet;
 pub mod ratchet_rules;
 pub mod scoring;
 pub mod secrets;
+#[cfg(feature = "semantic")]
+pub mod semantic;
 pub mod skill;
 pub mod tokens;
 pub mod trace;

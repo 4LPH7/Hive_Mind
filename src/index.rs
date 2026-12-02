@@ -86,6 +86,43 @@ pub struct Index {
 
 pub const RECOVERED_SUFFIX: &str = ".recovered";
 
+/// `note_vecs` (feature `semantic`) sits beside the v4 tables without bumping user_version, so an older binary
+/// sharing the DB neither drops it nor loops on a rebuild. A row counts only while its sha and model match.
+const SCHEMA: &str =
+    "CREATE TABLE IF NOT EXISTS notes(path TEXT PRIMARY KEY, mtime REAL, size INTEGER, sha256 TEXT, project TEXT,
+        type TEXT, status TEXT, agent TEXT, updated TEXT, source TEXT, title TEXT);
+     CREATE VIRTUAL TABLE IF NOT EXISTS notes_fts USING fts5(
+        path UNINDEXED, title, meta, body, tokenize='porter unicode61');
+     CREATE TABLE IF NOT EXISTS note_vecs(path TEXT PRIMARY KEY, sha TEXT, model TEXT, vec BLOB, head TEXT);";
+
+/// Reciprocal rank fusion constant (ADR 0010).
+pub const RRF_K: f64 = 60.0;
+
+/// Reciprocal rank fusion of ranked path lists, scaled by (k + 1) so rank 1 in a single list scores 1.0.
+pub fn rrf(lists: &[Vec<String>]) -> HashMap<String, f64> {
+    let mut out: HashMap<String, f64> = HashMap::new();
+    for list in lists {
+        for (i, p) in list.iter().enumerate() {
+            *out.entry(p.clone()).or_default() += (RRF_K + 1.0) / (RRF_K + 1.0 + i as f64);
+        }
+    }
+    out
+}
+
+/// One candidate before the priors: BM25 row, or a cosine-only note when `semantic` is on.
+struct Cand {
+    path: String,
+    title: String,
+    project: String,
+    ntype: String,
+    status: String,
+    updated: String,
+    agent: String,
+    source: String,
+    score: f64,
+    snippet: String,
+}
+
 /// True when the SQLite file is absent (it will be created) or passes PRAGMA quick_check.
 fn healthy(path: &Path) -> bool {
     if !path.exists() {
@@ -191,24 +228,14 @@ impl Index {
             ).map_err(|e| e.to_string())?;
         }
 
-        conn.execute_batch(
-            "CREATE TABLE IF NOT EXISTS notes(path TEXT PRIMARY KEY, mtime REAL, size INTEGER, sha256 TEXT, project TEXT,
-                type TEXT, status TEXT, agent TEXT, updated TEXT, source TEXT, title TEXT);
-             CREATE VIRTUAL TABLE IF NOT EXISTS notes_fts USING fts5(
-                path UNINDEXED, title, meta, body, tokenize='porter unicode61');",
-        ).map_err(|e| e.to_string())?;
+        conn.execute_batch(SCHEMA).map_err(|e| e.to_string())?;
         Ok(())
     }
 
     pub fn in_memory() -> Result<Self, String> {
         let conn = Connection::open_in_memory().map_err(|e| e.to_string())?;
-        conn.execute_batch(
-            "PRAGMA user_version=4;
-             CREATE TABLE IF NOT EXISTS notes(path TEXT PRIMARY KEY, mtime REAL, size INTEGER, sha256 TEXT, project TEXT,
-                type TEXT, status TEXT, agent TEXT, updated TEXT, source TEXT, title TEXT);
-             CREATE VIRTUAL TABLE IF NOT EXISTS notes_fts USING fts5(
-                path UNINDEXED, title, meta, body, tokenize='porter unicode61');",
-        ).map_err(|e| e.to_string())?;
+        conn.execute_batch(&format!("PRAGMA user_version=4; {SCHEMA}"))
+            .map_err(|e| e.to_string())?;
 
         Ok(Self {
             vault: PathBuf::from("."),
@@ -394,7 +421,123 @@ impl Index {
         }
 
         tx.commit().map_err(|e| e.to_string())?;
+        #[cfg(feature = "semantic")]
+        self.embed_missing(changed > 0)?;
         Ok(changed)
+    }
+
+    /// Embed every note without a vector for its current sha and model (new, changed, or indexed by a build
+    /// without `semantic`); drop vectors of deleted notes.
+    #[cfg(feature = "semantic")]
+    fn embed_missing(&mut self, prune: bool) -> Result<(), String> {
+        let e = |e: rusqlite::Error| e.to_string();
+        let missing: HashMap<String, String> = {
+            let mut stmt = self
+                .conn
+                .prepare(
+                    "SELECT n.path, n.sha256 FROM notes n LEFT JOIN note_vecs v
+                     ON v.path = n.path AND v.sha = n.sha256 AND v.model = ?1 WHERE v.path IS NULL",
+                )
+                .map_err(e)?;
+            let rows = stmt
+                .query_map(params![crate::semantic::MODEL_ID], |r| {
+                    Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?))
+                })
+                .map_err(e)?;
+            rows.flatten().collect()
+        };
+        let tx = self.conn.transaction().map_err(e)?;
+        if prune {
+            tx.execute(
+                "DELETE FROM note_vecs WHERE path NOT IN (SELECT path FROM notes)",
+                [],
+            )
+            .map_err(e)?;
+        }
+        if !missing.is_empty() {
+            // One pass over the FTS table (its path column has no index).
+            let mut todo: Vec<(String, String, String)> = Vec::new();
+            {
+                let mut stmt = tx
+                    .prepare("SELECT path, title, body FROM notes_fts")
+                    .map_err(e)?;
+                let rows = stmt
+                    .query_map([], |r| {
+                        Ok((
+                            r.get::<_, String>(0)?,
+                            r.get::<_, String>(1)?,
+                            r.get::<_, String>(2)?,
+                        ))
+                    })
+                    .map_err(e)?;
+                for (path, title, body) in rows.flatten() {
+                    if missing.contains_key(&path) {
+                        todo.push((path, title, body));
+                    }
+                }
+            }
+            let texts: Vec<String> = todo.iter().map(|(_, t, b)| format!("{t}\n{b}")).collect();
+            let vecs = crate::semantic::embed(&texts);
+            for ((path, _, body), v) in todo.iter().zip(vecs) {
+                let head: String = body
+                    .split_whitespace()
+                    .take(18)
+                    .collect::<Vec<_>>()
+                    .join(" ");
+                tx.execute(
+                    "INSERT OR REPLACE INTO note_vecs VALUES(?,?,?,?,?)",
+                    params![
+                        path,
+                        missing[path],
+                        crate::semantic::MODEL_ID,
+                        crate::semantic::to_blob(&v),
+                        head
+                    ],
+                )
+                .map_err(e)?;
+            }
+        }
+        tx.commit().map_err(e)
+    }
+
+    /// Cosine top `n` over cached note vectors (same project filter as BM25), as candidates with their
+    /// metadata and a fallback snippet.
+    #[cfg(feature = "semantic")]
+    fn cosine_top(&self, query: &str, project_filter: &str, n: usize) -> Result<Vec<Cand>, String> {
+        let q = crate::semantic::embed(&[query.to_string()]).remove(0);
+        let mut stmt = self
+            .conn
+            .prepare(
+                "SELECT v.path, v.vec, v.head, n.title, n.project, n.type, n.status, n.updated, n.agent, n.source
+                 FROM note_vecs v JOIN notes n ON n.path = v.path AND n.sha256 = v.sha
+                 WHERE v.model = ?1 AND (?2 = '' OR n.project IN (?2, '', 'global'))",
+            )
+            .map_err(|e| e.to_string())?;
+        let rows = stmt
+            .query_map(params![crate::semantic::MODEL_ID, project_filter], |r| {
+                let v = crate::semantic::from_blob(&r.get::<_, Vec<u8>>(1)?);
+                Ok(Cand {
+                    path: r.get(0)?,
+                    snippet: r.get::<_, String>(2)?,
+                    title: r.get(3)?,
+                    project: r.get(4)?,
+                    ntype: r.get(5)?,
+                    status: r.get(6)?,
+                    updated: r.get(7)?,
+                    agent: r.get(8)?,
+                    source: r.get(9)?,
+                    score: crate::semantic::dot(&q, &v) as f64,
+                })
+            })
+            .map_err(|e| e.to_string())?;
+        let mut out: Vec<Cand> = rows.flatten().collect();
+        out.sort_by(|a, b| {
+            b.score
+                .partial_cmp(&a.score)
+                .unwrap_or(std::cmp::Ordering::Equal)
+        });
+        out.truncate(n);
+        Ok(out)
     }
 
     /// BM25 search; heals a corrupt index once.
@@ -439,100 +582,85 @@ impl Index {
         let cov_boost =
             |path: &str| 1.0 + COVERAGE_WEIGHT * coverage.get(path).copied().unwrap_or(0.0);
         let fetch_limit = (limit * 4).max(MIN_FETCH);
-        let mut hits = Vec::new();
-
-        if scope == "project" && !project.is_empty() {
-            let mut stmt = self.conn.prepare(
-                "SELECT f.path, n.title, n.project, n.type, n.status, n.updated, n.agent, n.source,
-                        -bm25(notes_fts, 0.0, 5.0, 2.0, 1.0) AS s,
-                        snippet(notes_fts, 3, '[', ']', '...', 18)
-                 FROM notes_fts f JOIN notes n ON n.path = f.path
-                 WHERE notes_fts MATCH ? AND n.project IN (?, '', 'global') ORDER BY s DESC LIMIT ?"
-            ).map_err(|e| e.to_string())?;
-
-            let rows = stmt
-                .query_map(params![match_expr, project, fetch_limit as i64], |row| {
-                    Ok((
-                        row.get::<_, String>(0)?,
-                        row.get::<_, String>(1)?,
-                        row.get::<_, String>(2)?,
-                        row.get::<_, String>(3)?,
-                        row.get::<_, String>(4)?,
-                        row.get::<_, String>(5)?,
-                        row.get::<_, String>(6)?,
-                        row.get::<_, String>(7)?,
-                        row.get::<_, f64>(8)?,
-                        row.get::<_, String>(9)?,
-                    ))
-                })
-                .map_err(|e| e.to_string())?;
-
-            for r in rows.flatten() {
-                let (path, title, proj, ntype, status, updated, agent, source, mut score, snip) = r;
-                score *= type_prior(&ntype) * status_prior(&status) * cov_boost(&path);
-                if proj == project {
-                    score *= PROJECT_BOOST;
-                }
-                let snippet_clean = snip.split_whitespace().collect::<Vec<_>>().join(" ");
-                hits.push(Hit {
-                    path,
-                    title,
-                    project: proj,
-                    r#type: ntype,
-                    status,
-                    updated,
-                    agent,
-                    source,
-                    score: (score * 1000.0).round() / 1000.0,
-                    snippet: snippet_clean,
-                });
-            }
+        // Same filter for both lists: own project plus global notes when scope is "project".
+        let project_filter = if scope == "project" && !project.is_empty() {
+            project
         } else {
-            let mut stmt = self.conn.prepare(
-                "SELECT f.path, n.title, n.project, n.type, n.status, n.updated, n.agent, n.source,
+            ""
+        };
+        let mut cands: Vec<Cand> = Vec::new();
+        {
+            let mut stmt = self
+                .conn
+                .prepare(
+                    "SELECT f.path, n.title, n.project, n.type, n.status, n.updated, n.agent, n.source,
                         -bm25(notes_fts, 0.0, 5.0, 2.0, 1.0) AS s,
                         snippet(notes_fts, 3, '[', ']', '...', 18)
                  FROM notes_fts f JOIN notes n ON n.path = f.path
-                 WHERE notes_fts MATCH ? ORDER BY s DESC LIMIT ?"
-            ).map_err(|e| e.to_string())?;
-
-            let rows = stmt
-                .query_map(params![match_expr, fetch_limit as i64], |row| {
-                    Ok((
-                        row.get::<_, String>(0)?,
-                        row.get::<_, String>(1)?,
-                        row.get::<_, String>(2)?,
-                        row.get::<_, String>(3)?,
-                        row.get::<_, String>(4)?,
-                        row.get::<_, String>(5)?,
-                        row.get::<_, String>(6)?,
-                        row.get::<_, String>(7)?,
-                        row.get::<_, f64>(8)?,
-                        row.get::<_, String>(9)?,
-                    ))
-                })
+                 WHERE notes_fts MATCH ?1 AND (?2 = '' OR n.project IN (?2, '', 'global'))
+                 ORDER BY s DESC LIMIT ?3",
+                )
                 .map_err(|e| e.to_string())?;
+            let rows = stmt
+                .query_map(
+                    params![match_expr, project_filter, fetch_limit as i64],
+                    |row| {
+                        Ok(Cand {
+                            path: row.get(0)?,
+                            title: row.get(1)?,
+                            project: row.get(2)?,
+                            ntype: row.get(3)?,
+                            status: row.get(4)?,
+                            updated: row.get(5)?,
+                            agent: row.get(6)?,
+                            source: row.get(7)?,
+                            score: row.get(8)?,
+                            snippet: row
+                                .get::<_, String>(9)?
+                                .split_whitespace()
+                                .collect::<Vec<_>>()
+                                .join(" "),
+                        })
+                    },
+                )
+                .map_err(|e| e.to_string())?;
+            cands.extend(rows.flatten());
+        }
 
-            for r in rows.flatten() {
-                let (path, title, proj, ntype, status, updated, agent, source, mut score, snip) = r;
-                score *= type_prior(&ntype) * status_prior(&status) * cov_boost(&path);
-                if !project.is_empty() && proj == project {
-                    score *= PROJECT_BOOST;
-                }
-                let snippet_clean = snip.split_whitespace().collect::<Vec<_>>().join(" ");
-                hits.push(Hit {
-                    path,
-                    title,
-                    project: proj,
-                    r#type: ntype,
-                    status,
-                    updated,
-                    agent,
-                    source,
-                    score: (score * 1000.0).round() / 1000.0,
-                    snippet: snippet_clean,
-                });
+        // ADR 0010: fuse the BM25 list with the cosine list by rank, then apply the same priors.
+        #[cfg(feature = "semantic")]
+        {
+            let cos = self.cosine_top(query, project_filter, fetch_limit)?;
+            let fused = rrf(&[
+                cands.iter().map(|c| c.path.clone()).collect(),
+                cos.iter().map(|c| c.path.clone()).collect(),
+            ]);
+            let have: HashSet<String> = cands.iter().map(|c| c.path.clone()).collect();
+            cands.extend(cos.into_iter().filter(|c| !have.contains(&c.path)));
+            for c in &mut cands {
+                c.score = fused[&c.path];
             }
+        }
+
+        let mut hits = Vec::new();
+        for c in cands {
+            let mut score =
+                c.score * type_prior(&c.ntype) * status_prior(&c.status) * cov_boost(&c.path);
+            if !project.is_empty() && c.project == project {
+                score *= PROJECT_BOOST;
+            }
+            hits.push(Hit {
+                path: c.path,
+                title: c.title,
+                project: c.project,
+                r#type: c.ntype,
+                status: c.status,
+                updated: c.updated,
+                agent: c.agent,
+                source: c.source,
+                score: (score * 1000.0).round() / 1000.0,
+                snippet: c.snippet,
+            });
         }
 
         // GOV-02: quarantined inbox proposals / codices never surface (before autocut, like hive.py)
@@ -736,6 +864,46 @@ mod tests {
         let (mut idx, dir) = vault_with("cover", &files);
         let hits = idx.search("kettle timer scale", "", 5, "").unwrap();
         assert_eq!(hits[0].path, "all.md");
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn test_rrf_scores_by_rank_in_each_list() {
+        let s = |v: &[&str]| v.iter().map(|x| x.to_string()).collect::<Vec<_>>();
+        let f = rrf(&[s(&["a", "b", "c"]), s(&["c", "a"])]);
+        // a: ranks 1 and 2; b: rank 2 only; c: ranks 3 and 1. Scaled by k + 1 = 61.
+        assert!((f["a"] - (1.0 + 61.0 / 62.0)).abs() < 1e-12);
+        assert!((f["b"] - 61.0 / 62.0).abs() < 1e-12);
+        assert!((f["c"] - (61.0 / 63.0 + 1.0)).abs() < 1e-12);
+        assert!(f["a"] > f["c"] && f["c"] > f["b"]);
+    }
+
+    /// Synthetic paraphrase: the query shares no word with its answer. BM25 alone finds nothing;
+    /// with `semantic`, the fused list ranks the answer first.
+    #[test]
+    fn test_paraphrase_query_found_only_by_semantic() {
+        let (mut idx, dir) = vault_with(
+            "para",
+            &[
+                (
+                    "oil.md",
+                    "# Engine upkeep\nChange the motor oil and the filter every five thousand miles; \
+                     rotate the tyres when you do.",
+                ),
+                ("bread.md", "# Sourdough\nFeed the starter, knead the dough, bake at high heat."),
+                ("tax.md", "# Taxes\nFile the yearly return before April with receipts attached."),
+                ("garden.md", "# Garden\nWater tomatoes at dawn and prune the roses in winter."),
+            ],
+        );
+        let hits = idx
+            .search("automobile servicing schedule", "", 5, "")
+            .unwrap();
+        if cfg!(feature = "semantic") {
+            assert_eq!(hits[0].path, "oil.md");
+            assert!(!hits[0].snippet.is_empty());
+        } else {
+            assert!(hits.is_empty(), "BM25 shares no word with the answer");
+        }
         let _ = fs::remove_dir_all(&dir);
     }
 
