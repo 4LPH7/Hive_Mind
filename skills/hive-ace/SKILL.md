@@ -36,7 +36,7 @@ Write only NEW lessons that the playbook does not already say. Rules:
 - Scope: `global` for lessons true across projects; the project slug for project-specific ones
   (slug = folder under the projects root, lowercased, spaces to hyphens). Split into two applies if needed.
 - Every ADD cites the failure it came from in `failure_ref`: a commit sha (`commit:448a90f`, 7-40 hex) that
-  exists in the vault repo or the scope's project repo, an error hash `err:<hash>` (at least its first 8 hex)
+  exists in the vault repo or the scope's project repo, an error hash `err:<hash>` (exactly the 12 hex hive printed)
   that hive recorded, or `session:<id>` of a session with a failing test run that hive itself ran:
   `hive pre-commit` or `hive ledger score-run -- <test command>` (what testcache uses; it runs the command and
   records its real exit code). A hand-run `hive ledger score` (only `--via manual`) does not count.
@@ -57,6 +57,9 @@ Write only NEW lessons that the playbook does not already say. Rules:
   forge provenance; the check only makes every ref kind verifiable against data hive itself recorded, so a
   typo or an invented value fails. A cited commit is only checked to exist, not to relate to the lesson, and
   an agent could still run a failing command on purpose; do not do either.
+- Limitation (evidence per HEAD): a bullet keeps the `test_pass` evidence of each HEAD a session was green at.
+  If the session is green at two HEADs and then red at the first, the red undoes only that HEAD's credit and
+  evidence, so the green at the second still counts as this session's evidence for the bullet.
 - Do not restate a lesson that is already in any section. An ADD with the same polarity (both "do" or both
   "never/avoid") that shares two or more anchors (paths, `backticked` spans, --flags, snake_case names) with
   an existing bullet is rejected: `ADD rejected (<section>: "<lesson>"): duplicates <id> (<its section>), same
