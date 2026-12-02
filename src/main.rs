@@ -235,9 +235,24 @@ pub enum LedgerCommands {
         project: Option<String>,
         #[arg(long)]
         repo: Option<PathBuf>,
-        /// who ran the tests; only hook, testcache and pre-commit rows count as outcomes (ADR 0011)
-        #[arg(long, default_value = "manual", value_parser = ai_hive::scoring::VIAS)]
+        /// always `manual`: a hand-run score never counts as an outcome for ADR 0011 decisions 6 and 7.
+        /// Trusted rows come only from `hive pre-commit` and `hive ledger score-run`, which run the tests
+        #[arg(long, default_value = "manual", value_parser = ["manual"])]
         via: String,
+    },
+    /// Run a test command and record its real exit code (and the command) as this session's trusted outcome;
+    /// exits with the command's exit code. What scripts/testcache.py calls
+    ScoreRun {
+        #[arg(long)]
+        session: Option<String>,
+        #[arg(long)]
+        project: Option<String>,
+        /// repo whose HEAD the outcome is recorded at (default: the current directory)
+        #[arg(long)]
+        repo: Option<PathBuf>,
+        /// the test command, after `--`
+        #[arg(last = true, required = true)]
+        cmd: Vec<String>,
     },
     /// List the error hashes the Stop hook recorded for a session's failing tool results: the values an
     /// `err:<hash>` failure_ref may cite
@@ -468,6 +483,34 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                                 res.session_id, res.reason
                             );
                         }
+                    }
+                    Some(LedgerCommands::ScoreRun {
+                        session,
+                        project,
+                        repo,
+                        cmd,
+                    }) => {
+                        let (code, res) = ai_hive::scoring::score_run(
+                            &cfg.ledger,
+                            &cfg.vault,
+                            session.as_deref(),
+                            &cmd,
+                            project.as_deref(),
+                            repo.as_deref(),
+                        )?;
+                        // stdout belongs to the command: the summary goes to stderr
+                        if res.scored {
+                            eprintln!(
+                                "ledger score-run: session={} exit_code={} recorded ({} cited bullets credit at Stop)",
+                                res.session_id, code, res.bullets.len()
+                            );
+                        } else {
+                            eprintln!(
+                                "ledger score-run: exit_code={code}, not scored (session={}): {}",
+                                res.session_id, res.reason
+                            );
+                        }
+                        std::process::exit(code);
                     }
                     Some(LedgerCommands::Errors { session }) => {
                         let session = ai_hive::ledger::resolve_session(session.as_deref());

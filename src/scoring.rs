@@ -294,7 +294,8 @@ fn not_scored(
 /// in (`record_cites`); when a Stop already credited an earlier outcome at that HEAD (red, Stop, green), the
 /// next Stop replaces that credit. `bullets` lists exactly what that next Stop changes for this outcome.
 /// `via` (one of VIAS) says who ran the tests; a `manual` row is recorded and credited but is not an outcome
-/// for decisions 6 and 7 (`trusted_outcome`).
+/// for decisions 6 and 7 (`trusted_outcome`). The CLI passes only `manual`: trusted rows come from code
+/// paths that ran the tests themselves (pre-commit, `score_run`).
 pub fn score_session(
     ledger_path: &Path,
     vault_path: &Path,
@@ -303,6 +304,54 @@ pub fn score_session(
     project: Option<&str>,
     repo_dir: Option<&Path>,
     via: &str,
+) -> Result<ScoredSessionResult, String> {
+    let args = (session_id, test_exit_code, project, repo_dir);
+    record_score(ledger_path, vault_path, args, via, "")
+}
+
+/// ADR 0011 decision 7 (`hive ledger score-run -- <cmd...>`): run `cmd` here, with inherited stdio, and record
+/// its real exit code as a trusted (`testcache`) outcome with the command string, so a failing outcome needs a
+/// command that actually failed. A command that cannot start records nothing (Err). Returns the exit code
+/// (1 when killed by a signal) and the score result.
+///
+/// Threat model: this keeps an honest agent from minting a failing session with a flag; it is not
+/// authentication. Residual risk: an agent can still run a failing command on purpose, or append a forged
+/// row to the plain JSONL ledger; decision 7 only makes refs checkable against what hive recorded.
+pub fn score_run(
+    ledger_path: &Path,
+    vault_path: &Path,
+    session_id: Option<&str>,
+    cmd: &[String],
+    project: Option<&str>,
+    repo_dir: Option<&Path>,
+) -> Result<(i32, ScoredSessionResult), String> {
+    let (prog, args) = cmd
+        .split_first()
+        .ok_or("ledger score-run: no command given after --")?;
+    let status = std::process::Command::new(prog)
+        .args(args)
+        .status()
+        .map_err(|e| format!("ledger score-run: cannot run {prog:?}: {e}; nothing recorded"))?;
+    let code = status.code().unwrap_or(1);
+    let res = record_score(
+        ledger_path,
+        vault_path,
+        (session_id, code, project, repo_dir),
+        "testcache",
+        &cmd.join(" "),
+    )?;
+    Ok((code, res))
+}
+
+/// (session, test exit code, project, repo dir) of one outcome to record.
+type ScoreArgs<'a> = (Option<&'a str>, i32, Option<&'a str>, Option<&'a Path>);
+
+fn record_score(
+    ledger_path: &Path,
+    vault_path: &Path,
+    (session_id, test_exit_code, project, repo_dir): ScoreArgs,
+    via: &str,
+    command: &str,
 ) -> Result<ScoredSessionResult, String> {
     if !VIAS.contains(&via) {
         return Err(format!(
@@ -333,7 +382,15 @@ pub fn score_session(
     }
     let books = load_books(vault_path, &ledger_scopes(&entries, &session, project));
     let plan = session_plan(&entries, &session, project, &books);
-    crate::ledger::record_outcome(ledger_path, &plan.scope, &query, &session, &head, via);
+    crate::ledger::record_outcome(
+        ledger_path,
+        &plan.scope,
+        &query,
+        &session,
+        &head,
+        via,
+        command,
+    );
     // what the next Stop credits for this outcome (skills are reported separately)
     let bullets = pending_credit(&entries, &session, &head, reward > 0, &eligible(&plan))
         .into_iter()
@@ -353,11 +410,15 @@ pub fn score_session(
     })
 }
 
-/// Who may record a `session_scored` row (`ledger score --via`); only the first three are trusted.
+/// Who recorded a `session_scored` row; only the first three are trusted. `hook` is reserved for hook code
+/// paths, `testcache` is `score_run` (what scripts/testcache.py calls), `pre-commit` is `hive pre-commit`;
+/// the CLI flag `ledger score --via` accepts only `manual`.
 pub const VIAS: [&str; 4] = ["hook", "testcache", "pre-commit", "manual"];
 
 /// A `session_scored` row recorded by a hook, testcache or pre-commit. A hand-run `ledger score` (`manual`)
 /// and rows from before `via` existed are not: an agent could otherwise mint the outcome it cites.
+/// (Rows written by the old `--via hook|testcache` flag before it was narrowed stay trusted; the ledger is
+/// append-only and those rows carry nothing that tells them apart.)
 pub fn trusted_outcome(e: &LedgerEntry) -> bool {
     e.event == "session_scored" && VIAS[..3].contains(&e.via.as_str())
 }

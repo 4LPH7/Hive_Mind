@@ -212,6 +212,7 @@ pub fn record_at_head(
 }
 
 /// A `session_scored` row (see `record_at_head`) recorded `via` a hook, testcache, pre-commit or by hand.
+/// `command` (the test command `score-run` ran; "" when none) goes to `hits` unless it looks like a secret.
 pub fn record_outcome(
     ledger_path: &Path,
     project: &str,
@@ -219,9 +220,15 @@ pub fn record_outcome(
     session: &str,
     repo_sha: &str,
     via: &str,
+    command: &str,
 ) -> bool {
     let entry = LedgerEntry {
         via: via.to_string(),
+        hits: if command.is_empty() || crate::secrets::is_secret(command) {
+            Vec::new()
+        } else {
+            vec![command.to_string()]
+        },
         ..at_head("session_scored", project, query, &[], session, repo_sha)
     };
     append_entry(ledger_path, &entry)

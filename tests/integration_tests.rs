@@ -1617,3 +1617,62 @@ fn test_eval_fixture_meets_pinned_baseline() {
     );
     let _ = std::fs::remove_dir_all(&tmp);
 }
+
+/// ADR 0011 decision 7: a trusted outcome row is never a plain flag. `ledger score` takes only `--via manual`;
+/// `ledger score-run` runs the command itself and records its real exit code and the command string; a
+/// command that cannot start records nothing.
+#[test]
+fn test_score_run_records_the_real_exit_code_and_via_is_manual_only() {
+    let tmp = std::env::temp_dir().join(format!("hive_score_run_{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&tmp);
+    std::fs::create_dir_all(tmp.join("vault")).unwrap();
+    let ledger = tmp.join("ledger.jsonl");
+    ai_hive::ledger::record(
+        &ledger,
+        "inject",
+        "global",
+        "hook-start",
+        &[],
+        &[],
+        0.0,
+        Some("claude"),
+        Some("sess-run"),
+    );
+    let run = |args: &[&str]| {
+        std::process::Command::new(env!("CARGO_BIN_EXE_hive"))
+            .args(args)
+            .current_dir(&tmp)
+            .env("HIVE_DB", tmp.join("hive.sqlite"))
+            .env("HIVE_LEDGER", &ledger)
+            .env("HIVE_VAULT", tmp.join("vault"))
+            .env("HIVE_SESSION_ID", "sess-run")
+            .env_remove("CLAUDE_CODE_SESSION_ID")
+            .output()
+            .unwrap()
+    };
+    let scored = || {
+        ai_hive::ledger::read_ledger(&ledger, None, None)
+            .into_iter()
+            .filter(|e| e.event == "session_scored")
+            .collect::<Vec<_>>()
+    };
+    for via in ["hook", "testcache", "pre-commit"] {
+        let out = run(&["ledger", "score", "--exit-code", "1", "--via", via]);
+        assert!(!out.status.success(), "--via {via} is not a CLI choice");
+    }
+    assert!(scored().is_empty());
+    let ok = run(&["ledger", "score-run", "--", "git", "--version"]);
+    assert_eq!(ok.status.code(), Some(0), "{ok:?}");
+    let bad = run(&["ledger", "score-run", "--", "git", "no-such-subcommand"]);
+    assert_eq!(bad.status.code(), Some(1), "the command's own exit code");
+    let none = run(&["ledger", "score-run", "--", "hive-no-such-binary-xyz"]);
+    assert!(!none.status.success());
+    let rows = scored();
+    assert_eq!(rows.len(), 2, "{rows:?}");
+    assert_eq!(rows[0].query, "exit_code=0;reward=1");
+    assert_eq!(rows[0].hits, vec!["git --version"]);
+    assert_eq!(rows[1].query, "exit_code=1;reward=-1");
+    assert!(rows.iter().all(ai_hive::scoring::trusted_outcome));
+    assert!(ai_hive::scoring::failing_sessions(&rows).contains("sess-run"));
+    let _ = std::fs::remove_dir_all(&tmp);
+}

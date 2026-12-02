@@ -1712,8 +1712,8 @@ mod tests {
         std::fs::write(&book, "## pitfalls\n- [pit-00001] seen=1 helpful=0 harmful=0 :: graph cache goes stale after a rebase\n").unwrap();
         let ledger = vault.join("ledger.jsonl");
         let red = "exit_code=1;reward=-1";
-        crate::ledger::record_outcome(&ledger, "global", red, "s-red", "abc", "hook");
-        crate::ledger::record_outcome(&ledger, "global", red, "s-self", "abc", "manual");
+        crate::ledger::record_outcome(&ledger, "global", red, "s-red", "abc", "hook", "");
+        crate::ledger::record_outcome(&ledger, "global", red, "s-self", "abc", "manual", "");
         // what the Stop hook records for a failing tool result (`hooks::record_errors`)
         let hash = crate::ledger::error_hash("error: path not found");
         crate::ledger::record(

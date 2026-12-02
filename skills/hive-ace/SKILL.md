@@ -37,9 +37,10 @@ Write only NEW lessons that the playbook does not already say. Rules:
   (slug = folder under the projects root, lowercased, spaces to hyphens). Split into two applies if needed.
 - Every ADD cites the failure it came from in `failure_ref`: a commit sha (`commit:448a90f`, 7-40 hex) that
   exists in the vault repo or the scope's project repo, an error hash `err:<hash>` (at least its first 8 hex)
-  that hive recorded, or `session:<id>` of a session whose failing test run a hook, testcache or
-  pre-commit recorded (a hand-run `hive ledger score` does not count). Error hashes are never made up: the
-  Stop hook records one per failing tool result when a turn ends; list them with
+  that hive recorded, or `session:<id>` of a session with a failing test run that hive itself ran:
+  `hive pre-commit` or `hive ledger score-run -- <test command>` (what testcache uses; it runs the command and
+  records its real exit code). A hand-run `hive ledger score` (only `--via manual`) does not count.
+  Error hashes are never made up: the Stop hook records one per failing tool result when a turn ends; list them with
   `hive ledger errors --session <id>` (default: your own session). A failure from the current turn appears
   after the next Stop (an ACE checkpoint runs after the Stop that recorded it). Anything else is rejected and
   the whole delta is refused (ADR 0011):
@@ -54,7 +55,8 @@ Write only NEW lessons that the playbook does not already say. Rules:
 - Why the check exists (threat model): it stops an honest agent from adding an unsourced lesson by mistake.
   It is not authentication. The ledger is a plain appendable file and any local agent with shell access can
   forge provenance; the check only makes every ref kind verifiable against data hive itself recorded, so a
-  typo or an invented value fails. A cited commit is only checked to exist, not to relate to the lesson.
+  typo or an invented value fails. A cited commit is only checked to exist, not to relate to the lesson, and
+  an agent could still run a failing command on purpose; do not do either.
 - Do not restate a lesson that is already in any section. An ADD with the same polarity (both "do" or both
   "never/avoid") that shares two or more anchors (paths, `backticked` spans, --flags, snake_case names) with
   an existing bullet is rejected: `ADD rejected (<section>: "<lesson>"): duplicates <id> (<its section>), same

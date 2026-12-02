@@ -12,6 +12,7 @@ nothing is ever committed.
 import datetime
 import hashlib
 import json
+import shutil
 import subprocess
 import sys
 from pathlib import Path
@@ -62,14 +63,17 @@ def run(cmd, force):
         print(f"testcache: HIT {' '.join(cmd)} passed at {hit['ts']} (sha {sha[:8]}, tree {tree}); not re-run")
         print(hit["tail"])
         return 0
-    proc = subprocess.run(cmd, cwd=Path.cwd(), capture_output=True, text=True, encoding="utf-8", errors="replace")
+    # ADR 0011 outcome signal: `hive ledger score-run` runs the command itself and records its real exit code
+    # (an outcome is never a flag), then exits with that code; without hive the command runs directly
+    hive = shutil.which("hive")
+    argv = [hive, "ledger", "score-run", "--repo", str(root), "--", *cmd] if hive else cmd
+    proc = subprocess.run(argv, cwd=Path.cwd(), capture_output=True, text=True, encoding="utf-8", errors="replace")
     out = (proc.stdout or "") + (proc.stderr or "")
     sys.stdout.write(out)
     tail = "\n".join(out.strip().splitlines()[-8:])
     data[key] = {"cmd": cmd, "sha": sha, "tree": tree, "exit": proc.returncode, "tail": tail,
                  "ts": datetime.datetime.now(datetime.timezone.utc).isoformat(timespec="seconds")}
     save(store_path, data)
-    __import__("shutil").which("hive") and subprocess.run(["hive", "ledger", "score", "--via", "testcache", "--exit-code", str(proc.returncode), "--repo", str(root)], capture_output=True)  # ADR 0011 outcome signal
     print(f"testcache: recorded exit {proc.returncode} for sha {sha[:8]} tree {tree}")
     return proc.returncode
 
