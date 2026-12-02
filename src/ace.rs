@@ -797,16 +797,11 @@ fn error_found(hashes: &std::collections::BTreeSet<String>, hex: &str) -> Result
     ))
 }
 
-/// Opening of hive's own per-ADD rejection and of the line every rejected apply ends with. Both are written by
-/// `check_adds` from these constants, and `is_own_rejection` finds them, so the Stop hook never records a
-/// hive rejection as a failure a lesson can cite (a self-sourcing loop).
+/// Opening of hive's own per-ADD rejection and of the line every rejected apply ends with. `check_adds` writes
+/// both from these constants. They are message text only: the Stop hook keeps hive's own output out of the
+/// `error` rows by the shell call that ran it (`hooks::failed_results`), not by matching these strings.
 pub const ADD_REJECTED: &str = "ADD rejected (";
 pub const NOTHING_APPLIED: &str = "ace: nothing was applied";
-
-/// Whether a tool result is hive's own ACE rejection text (see `ADD_REJECTED`).
-pub fn is_own_rejection(text: &str) -> bool {
-    text.contains(ADD_REJECTED) || text.contains(NOTHING_APPLIED)
-}
 
 /// ADR 0011 decisions 7 and 9: every new lesson must cite its failure and must not restate a bullet of any
 /// section. All problems are reported at once and nothing is applied.
@@ -1757,12 +1752,15 @@ mod tests {
         let rejected = apply_with_lock(&vault, &ledger, "global", &unsourced).unwrap_err();
         let result_text = format!("Exit code 1\n{rejected}");
         let transcript = vault.join("t.jsonl");
+        let call = serde_json::json!({"type": "tool_use", "id": "u1", "name": "Bash",
+            "input": {"command": "hive ace apply global delta.json"}});
         let result = serde_json::json!({"type": "tool_result", "tool_use_id": "u1", "is_error": true,
             "content": result_text});
         std::fs::write(
             &transcript,
             format!(
-                "{}\n",
+                "{}\n{}\n",
+                serde_json::json!({"message": {"content": [call]}}),
                 serde_json::json!({"message": {"content": [result]}})
             ),
         )

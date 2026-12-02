@@ -195,20 +195,30 @@ fn result_text(content: Option<&Value>) -> String {
     }
 }
 
-/// Text of each failing tool result (`is_error`), in transcript order; hook gate denials (`PreToolUse:`) and
-/// hive's own ACE rejections (`ace::is_own_rejection`) are not failures: a lesson citing one would be
-/// sourced from hive's own output.
+/// Text of each failing tool result (`is_error`), in transcript order. Not failures: gate denials (`PreToolUse:`),
+/// and results of a shell call that runs hive (`invokes_hive`), since a lesson citing hive's own output would be
+/// sourced from hive. A result with no call in the transcript counts: nothing says it came from hive.
 pub fn failed_results(transcript: &Path) -> Vec<String> {
-    tool_items(transcript)
+    let items = tool_items(transcript);
+    let hive_calls: std::collections::BTreeSet<String> = items
+        .iter()
+        .filter(|i| i.get("type").and_then(Value::as_str) == Some("tool_use"))
+        .filter(|i| shell_command(i).is_some_and(|c| invokes_hive(&c)))
+        .filter_map(|i| i.get("id").and_then(Value::as_str).map(str::to_string))
+        .collect();
+    items
         .into_iter()
         .filter(|i| {
             i.get("type").and_then(Value::as_str) == Some("tool_result")
                 && i.get("is_error").and_then(Value::as_bool) == Some(true)
+                && !i
+                    .get("tool_use_id")
+                    .and_then(Value::as_str)
+                    .is_some_and(|id| hive_calls.contains(id))
         })
         .map(|i| result_text(i.get("content")))
         .filter(|t| {
             !t.trim().is_empty()
-                && !crate::ace::is_own_rejection(t)
                 && !t
                     .chars()
                     .take(300)
@@ -216,6 +226,101 @@ pub fn failed_results(transcript: &Path) -> Vec<String> {
                     .contains("PreToolUse:")
         })
         .collect()
+}
+
+/// Program names that run the command text after them (`bash -lc <cmd>`, `cmd /c <cmd>`): what follows is checked
+/// as a command of its own.
+const SHELL_WRAPPERS: [&str; 8] = [
+    "bash",
+    "sh",
+    "zsh",
+    "cmd",
+    "powershell",
+    "pwsh",
+    "env",
+    "exec",
+];
+
+/// Whether a shell command line runs the hive binary. Pieces are split on `;`, `|`, `&` and newlines, so
+/// `cd x && hive ...` counts. Quoting is not parsed: a quoted `; hive` counts too, which only ever keeps a
+/// failure out of the error rows (the safe side).
+pub fn invokes_hive(command: &str) -> bool {
+    command.split([';', '|', '&', '\n']).any(|piece| {
+        let words: Vec<String> = piece
+            .split_whitespace()
+            .map(|w| {
+                w.trim_matches(|c: char| c == '"' || c == '\'')
+                    .to_ascii_lowercase()
+            })
+            .collect();
+        piece_runs_hive(&words)
+    })
+}
+
+/// Whether one piece of a command line runs hive: its program is `hive`, a python launcher is given `ace.py` or
+/// `hive.py`, or a shell wrapper runs a command that does. Leading `VAR=value` words are skipped.
+fn piece_runs_hive(mut words: &[String]) -> bool {
+    loop {
+        let Some(start) = words.iter().position(|w| !is_env_assignment(w)) else {
+            return false;
+        };
+        words = &words[start..];
+        let program = program_name(&words[0]);
+        if program == "hive" {
+            return true;
+        }
+        if program == "py" || program.starts_with("python") {
+            return words
+                .iter()
+                .any(|w| matches!(program_name(w), "ace.py" | "hive.py"));
+        }
+        if !SHELL_WRAPPERS.contains(&program) {
+            return false;
+        }
+        words = &words[1..];
+        while words
+            .first()
+            .is_some_and(|w| w.starts_with('-') || w == "/c" || w == "/k")
+        {
+            words = &words[1..];
+        }
+    }
+}
+
+/// The file name of a lowercased command word: after the last `/` or `\`, without a `.exe` suffix.
+fn program_name(word: &str) -> &str {
+    let base = word.rsplit(['/', '\\']).next().unwrap_or(word);
+    base.strip_suffix(".exe").unwrap_or(base)
+}
+
+/// `NAME=value`, a variable assignment before a command (not a flag or a path).
+fn is_env_assignment(word: &str) -> bool {
+    word.split_once('=').is_some_and(|(name, _)| {
+        !name.is_empty() && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
+    })
+}
+
+/// The command text of a shell tool call (`Bash`, `PowerShell`, or a `*shell` MCP tool such as `ctx_shell`); an
+/// argv array (Codex) is joined with spaces.
+fn shell_command(call: &Value) -> Option<String> {
+    let name = call
+        .get("name")
+        .and_then(Value::as_str)?
+        .to_ascii_lowercase();
+    if name != "bash" && !name.ends_with("shell") {
+        return None;
+    }
+    match call.get("input")?.get("command")? {
+        Value::String(text) => Some(text.clone()),
+        Value::Array(parts) => Some(
+            parts
+                .iter()
+                .filter_map(Value::as_str)
+                .collect::<Vec<_>>()
+                .join(" "),
+        ),
+        _ => None,
+    }
 }
 
 /// Longest error snippet an `error` row keeps, so `hive ledger errors` can show which failure a hash is.
@@ -513,6 +618,83 @@ mod tests {
             rows[0].hits
         );
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Hive's own output is never an `error` row: a failing shell call that runs the hive binary records
+    /// nothing, whatever its text says (bad JSON, wrong keys, a usage error, a score-run that cannot start).
+    /// A genuine failing command in the same session still records one.
+    #[test]
+    fn test_hive_invoked_failure_is_not_an_error_row() {
+        let dir = std::env::temp_dir().join(format!("hive-errors-self-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let (t, ledger) = (dir.join("t.jsonl"), dir.join("ledger.jsonl"));
+        let call = |id: &str, command: &str| {
+            line(
+                serde_json::json!({"type": "tool_use", "id": id, "name": "Bash", "input": {"command": command}}),
+            )
+        };
+        let fail = |id: &str, text: &str| {
+            line(
+                serde_json::json!({"type": "tool_result", "tool_use_id": id, "is_error": true, "content": text}),
+            )
+        };
+        let hive = "D:/PROJECTS/ai-hive-p3/target/debug/hive.exe";
+        let hive_runs = [
+            ("u1", format!("{hive} ace apply global in.json"), "invalid JSON at line 1 column 2"),
+            ("u2", format!("{hive} ace apply global in.json"), "missing field `operations`"),
+            ("u3", format!("{hive} ledger score --session x --exit-code 1 --via hook"), "error: unexpected argument '--via' found"),
+            ("u4", format!("{hive} ledger score-run -- no-such-binary-xyz-q"), "ledger score-run: cannot run \"no-such-binary-xyz-q\": program not found; no outcome was recorded and no error row is made"),
+            ("u5", "python -I D:/PROJECTS/ai-hive-p3/scripts/ace.py apply".to_string(), "ace: unknown op"),
+        ];
+        let mut lines = Vec::new();
+        for (id, command, text) in hive_runs.iter() {
+            lines.push(call(id, command.as_str()));
+            lines.push(fail(id, text));
+        }
+        let genuine = "git: 'no-such-cmd' is not a git command. See 'git --help'.";
+        lines.push(call("g1", "git no-such-cmd"));
+        lines.push(fail("g1", genuine));
+        std::fs::write(&t, lines.join("\n")).unwrap();
+        assert_eq!(
+            record_errors(&ledger, "demo", "sess-self", &t),
+            vec![crate::ledger::error_hash(genuine)],
+            "only the genuine failure is recorded"
+        );
+        let rows = crate::ledger::read_ledger(&ledger, None, None);
+        assert_eq!(rows.len(), 1);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A shell call runs hive only when hive is the program of one of its pieces, the script of a python
+    /// launcher, or the command a shell wrapper runs. Hive as an argument or inside another program's text
+    /// does not count.
+    #[test]
+    fn test_invokes_hive_matches_the_program_only() {
+        for command in [
+            "D:/PROJECTS/ai-hive-p3/target/debug/hive.exe ace apply global x.json",
+            "\"C:\\x\\hive.exe\" ace apply global x.json",
+            "& \"C:\\x\\hive.exe\" ace apply global x.json",
+            "cd D:/PROJECTS/ai-hive-p3 && hive ledger errors",
+            "HIVE_VAULT=x hive ace apply global x.json",
+            "env HIVE_VAULT=x hive ace apply global x.json",
+            "python -I scripts/ace.py apply global x.json",
+            "python3 hive.py ledger errors",
+            "bash -lc \"hive ace apply global x.json\"",
+            "cmd /c hive.exe ledger errors",
+        ] {
+            assert!(invokes_hive(command), "{command}");
+        }
+        for command in [
+            "git commit -m \"hive fix\"",
+            "cargo test hive",
+            "hivemind x",
+            "cat ace.py",
+            "cd D:/PROJECTS/ai-hive-p3 && git no-such-cmd",
+            "bash -lc \"git grep hive\"",
+        ] {
+            assert!(!invokes_hive(command), "{command}");
+        }
     }
 
     #[test]
