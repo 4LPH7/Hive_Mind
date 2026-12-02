@@ -4,7 +4,7 @@
 //! - start: inject the top playbook lessons for the cwd's project into the session.
 //! - stop: leave HOT_FILE traces for files this session keeps failing on (TRACE-05), and once 25+ tool calls
 //!   with at least one edit have run since the last checkpoint, block the stop with a request to run the
-//!   `hive-ace` skill.
+//!   `hive-ace` skill. With HIVE_SNAPSHOT=1 it first commits the vault notes this session wrote (`hive snapshot`).
 
 use crate::ace;
 use crate::common::HiveConfig;
@@ -200,6 +200,68 @@ pub fn project_of(projects: &Path, path: &Path) -> Option<(String, String)> {
     Some((crate::common::slugify(project), target.to_string()))
 }
 
+static ACE_APPLY: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
+    regex::Regex::new(r#"\bhive(?:\.exe)?["']?\s+ace\s+apply\s+([A-Za-z0-9._-]+)"#).unwrap()
+});
+
+/// Vault files this session wrote: successful Write/Edit/MultiEdit/NotebookEdit and lean-ctx ctx_patch/ctx_edit
+/// calls, plus the playbook and its `.meta.jsonl` sidecar for every `hive ace apply <scope>` shell call.
+/// A tool call whose result is an error wrote nothing, so it is skipped.
+pub fn vault_writes(transcript: &Path, vault: &Path) -> Vec<PathBuf> {
+    let items = tool_items(transcript);
+    let str_of = |v: &Value, k: &str| v.get(k).and_then(Value::as_str).map(str::to_string);
+    let failed: std::collections::HashSet<String> = items
+        .iter()
+        .filter(|i| i.get("is_error").and_then(Value::as_bool) == Some(true))
+        .filter_map(|i| str_of(i, "tool_use_id"))
+        .collect();
+    let mut out = std::collections::BTreeSet::new();
+    for item in items
+        .iter()
+        .filter(|i| i.get("type").and_then(Value::as_str) == Some("tool_use"))
+        .filter(|i| str_of(i, "id").is_none_or(|id| !failed.contains(&id)))
+    {
+        let name = str_of(item, "name").unwrap_or_default();
+        let input = item.get("input").cloned().unwrap_or(Value::Null);
+        let file = if EDIT_TOOLS.contains(&name.as_str()) {
+            str_of(&input, "file_path").or_else(|| str_of(&input, "notebook_path"))
+        } else if name.ends_with("ctx_patch") || name.ends_with("ctx_edit") {
+            str_of(&input, "path")
+        } else {
+            None
+        };
+        out.extend(file.filter(|f| !f.is_empty()).map(PathBuf::from));
+        let command = str_of(&input, "command").unwrap_or_default();
+        for cap in ACE_APPLY.captures_iter(&command) {
+            if let Ok(p) = ace::scope_path(vault, &cap[1]) {
+                out.insert(crate::quorum::meta_path(&p));
+                out.insert(p);
+            }
+        }
+    }
+    out.into_iter()
+        .filter(|p| crate::snapshot::vault_rel(vault, p).is_some())
+        .collect()
+}
+
+/// HIVE_SNAPSHOT=1: commit the vault notes this session wrote (and only those). Never fails the hook.
+fn snapshot_session(cfg: &HiveConfig, input: &HookInput) {
+    if std::env::var("HIVE_SNAPSHOT").as_deref() != Ok("1") {
+        return;
+    }
+    let Some(transcript) = &input.transcript_path else {
+        return;
+    };
+    let paths = vault_writes(Path::new(transcript), &cfg.vault);
+    if paths.is_empty() {
+        return;
+    }
+    match crate::snapshot::snapshot(&cfg.vault, &paths) {
+        Ok(msg) => eprintln!("{msg}"),
+        Err(e) => eprintln!("snapshot skipped: {e}"),
+    }
+}
+
 fn state_path(cfg: &HiveConfig) -> PathBuf {
     std::env::var("HIVE_ACE_STATE")
         .ok()
@@ -223,6 +285,8 @@ pub fn stop(cfg: &HiveConfig, input: &HookInput, scope: Option<&str>) -> Option<
         None,
         None,
     );
+    // before the early returns: the second Stop (stop_hook_active) is when ACE playbook writes land
+    snapshot_session(cfg, input);
     if input.stop_hook_active || std::env::var("HIVE_ACE_DISABLE").is_ok_and(|v| !v.is_empty()) {
         return None;
     }
@@ -293,6 +357,80 @@ mod tests {
 
     fn line(v: Value) -> String {
         serde_json::json!({"message": {"content": [v]}}).to_string()
+    }
+
+    #[test]
+    fn test_vault_writes_from_transcript() {
+        let dir = std::env::temp_dir().join(format!("hive-hooks-vw-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let vault = dir.join("vault");
+        std::fs::create_dir_all(&vault).unwrap();
+        let v = |rel: &str| vault.join(rel).to_string_lossy().to_string();
+        let use_ = |id: &str, name: &str, input: Value| {
+            line(serde_json::json!({"type": "tool_use", "id": id, "name": name, "input": input}))
+        };
+        let lines = [
+            use_(
+                "1",
+                "Write",
+                serde_json::json!({"file_path": v("inbox/a.md")}),
+            ),
+            use_(
+                "2",
+                "Edit",
+                serde_json::json!({"file_path": v("inbox/failed.md")}),
+            ),
+            line(
+                serde_json::json!({"type": "tool_result", "tool_use_id": "2", "is_error": true, "content": "x"}),
+            ),
+            use_(
+                "3",
+                "mcp__lean-ctx__ctx_patch",
+                serde_json::json!({"path": v("projects/p/_memory.md")}),
+            ),
+            use_(
+                "4",
+                "Write",
+                serde_json::json!({"file_path": dir.join("elsewhere.md")}),
+            ),
+            use_(
+                "5",
+                "Edit",
+                serde_json::json!({"file_path": v(".obsidian/graph.json")}),
+            ),
+            use_(
+                "6",
+                "Bash",
+                serde_json::json!({"command": "hive ace apply demo ops.json"}),
+            ),
+            use_(
+                "7",
+                "Bash",
+                serde_json::json!({"command": "echo ace apply other"}),
+            ),
+            use_(
+                "8",
+                "Read",
+                serde_json::json!({"file_path": v("journal/x.md")}),
+            ),
+        ];
+        let t = dir.join("t.jsonl");
+        std::fs::write(&t, lines.join("\n")).unwrap();
+        let mut got: Vec<String> = vault_writes(&t, &vault)
+            .iter()
+            .filter_map(|p| crate::snapshot::vault_rel(&vault, p))
+            .collect();
+        got.sort();
+        assert_eq!(
+            got,
+            vec![
+                "inbox/a.md",
+                "projects/demo/playbook.md",
+                "projects/demo/playbook.meta.jsonl",
+                "projects/p/_memory.md",
+            ]
+        );
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
