@@ -791,7 +791,7 @@ fn is_err_ref(r: &str) -> bool {
 /// Opening of hive's own per-ADD rejection and of the line every rejected apply ends with, written by `check_adds`.
 const ADD_REJECTED: &str = "ADD rejected (";
 const NOTHING_APPLIED: &str = "ace: nothing was applied";
-/// The refusal of every `err:` ref: a failing tool result's text is never a source.
+/// The refusal of every `err:` ref. No error hash is a source: hive records none.
 const ERR_REF_REFUSED: &str = "err: refs are not accepted; cite a commit sha, or record a failing run with hive ledger score-run and cite session:<id>";
 
 /// ADR 0011 decisions 7 and 9: every new lesson must cite its failure and must not restate a bullet of any
