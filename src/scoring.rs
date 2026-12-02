@@ -200,9 +200,10 @@ fn ledger_scopes(entries: &[LedgerEntry], session: &str, project: Option<&str>) 
 }
 
 /// Tag each (scope, id) target once in its own playbook with `outcome` (a `session_scored` row); skills in
-/// `skill_scope`. Each `replaced` target first has the other polarity's earlier credit undone (never below 0).
-/// Evidence is stamped with the outcome row's ts, so the same ledger gives the same sidecar bytes. Returns
-/// the change count.
+/// `skill_scope`. Each `replaced` (scope, id, ts) target first has the other polarity's earlier credit undone
+/// (never below 0); a ts names the replaced green outcome whose `test_pass` evidence (this session, that ts)
+/// leaves the sidecar too. Evidence is stamped with the outcome row's ts, so the same ledger gives the same
+/// sidecar bytes. Returns the change count.
 pub fn apply_credit(
     vault: &Path,
     ledger: &Path,
@@ -210,7 +211,7 @@ pub fn apply_credit(
     targets: &[(String, String)],
     skills: &[String],
     skill_scope: &str,
-    replaced: &[(String, String)],
+    replaced: &[(String, String, Option<i64>)],
 ) -> usize {
     let (session, success) = (outcome.session_id.as_str(), is_pass(&outcome.query));
     let ts = crate::ledger::row_unix_ts(outcome);
@@ -224,7 +225,7 @@ pub fn apply_credit(
         ts,
     };
     let mut by_scope: BTreeMap<String, Vec<crate::ace::TagOp>> = BTreeMap::new();
-    for (s, id) in replaced {
+    for (s, id, evidence_ts) in replaced {
         by_scope
             .entry(s.clone())
             .or_default()
@@ -232,10 +233,10 @@ pub fn apply_credit(
                 id: id.clone(),
                 helpful: (!success).then_some(1),
                 harmful: success.then_some(1),
-                session: None,
-                evidence: None,
+                session: evidence_ts.map(|_| session.to_string()),
+                evidence: evidence_ts.map(|_| "test_pass".to_string()),
                 undo: true,
-                ts: None,
+                ts: *evidence_ts,
             });
     }
     for (s, id) in targets {
@@ -501,6 +502,25 @@ pub fn pending_credit(
         .collect()
 }
 
+/// The ts (unix seconds) of the outcome behind `r`'s effective credit at `head`: the latest `credit` row
+/// naming it was written for the outcome `outcomes` chose from the rows before it. Its evidence carries
+/// that ts (`apply_credit`), so the pair (session, ts) finds it again.
+// ponytail: two outcomes of one session in the same second at different HEADs share a ts; the dedup in
+// `quorum::add_evidence` keeps only the first, so an undo can then drop that one. Store the outcome's full
+// ts on the credit row if that ever matters.
+fn credited_outcome_ts(entries: &[LedgerEntry], session: &str, head: &str, r: &str) -> Option<i64> {
+    let i = entries.iter().rposition(|e| {
+        e.event == "credit"
+            && e.session_id == session
+            && e.repo_sha == head
+            && e.injected_bullets.iter().any(|b| b == r)
+    })?;
+    outcomes(&entries[..i], session)
+        .into_iter()
+        .find(|o| o.repo_sha == head)
+        .and_then(crate::ledger::row_unix_ts)
+}
+
 /// Credit the latest outcome of `session` per HEAD: refs it may credit and that have no credit at that HEAD
 /// are tagged; refs credited by an earlier outcome of the other polarity (red, Stop, then green) have that
 /// tag undone and the new one applied, so counters reflect only the latest outcome. `credit` rows are written
@@ -523,10 +543,16 @@ pub fn credit_session(
             continue;
         }
         let new: Vec<String> = todo.iter().map(|(r, _)| r.clone()).collect();
-        let replaced: Vec<(String, String)> = todo
+        let replaced: Vec<(String, String, Option<i64>)> = todo
             .iter()
-            .filter(|(_, prev)| prev.is_some())
-            .filter_map(|(r, _)| split_ref(r).map(|(s, id)| (s.to_string(), id.to_string())))
+            .filter_map(|(r, prev)| {
+                let (s, id) = split_ref(r).filter(|_| prev.is_some())?;
+                // only a replaced green credit wrote evidence
+                let ts = (*prev == Some(true))
+                    .then(|| credited_outcome_ts(&entries, session, &o.repo_sha, r))
+                    .flatten();
+                Some((s.to_string(), id.to_string(), ts))
+            })
             .collect();
         crate::ledger::record_at_head(
             ledger_path,
@@ -825,6 +851,64 @@ mod tests {
         let rows = read_ledger(&ledger, None, None);
         let pending = pending_credit(&rows, "sess-tdd2", &repo_head_of(&rows), true, &refs);
         assert!(pending.is_empty(), "one effective credit, green");
+        let _ = std::fs::remove_dir_all(&tmp);
+    }
+
+    /// green, Stop, red, Stop at one HEAD: the red outcome replaces the green credit, and the `test_pass`
+    /// evidence that credit wrote leaves the sidecar with it (stale_since falls back to what remains); a
+    /// later green, Stop writes it again.
+    #[test]
+    fn test_replaced_green_credit_takes_its_evidence_with_it() {
+        let tmp = std::env::temp_dir().join(format!("hive-score-undo-ev-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&tmp);
+        let vault = tmp.join("vault");
+        std::fs::create_dir_all(vault.join("projects").join("demo")).unwrap();
+        std::fs::write(
+            vault.join("projects/demo/playbook.md"),
+            "## strategies\n- [str-00001] seen=0 helpful=0 harmful=0 :: lesson\n",
+        )
+        .unwrap();
+        let ledger = tmp.join("ledger.jsonl");
+        let refs = ["demo:str-00001".to_string()];
+        record(
+            &ledger,
+            "inject",
+            "demo",
+            "",
+            &[],
+            &refs,
+            0.0,
+            None,
+            Some("sess-undo"),
+        );
+        let cited = BTreeSet::from(["str-00001".to_string()]);
+        let score_stop = |code| {
+            let s = score_session(
+                &ledger,
+                &vault,
+                Some("sess-undo"),
+                code,
+                None,
+                Some(&tmp),
+                "hook",
+            );
+            assert!(s.unwrap().scored);
+            record_cites(&ledger, &vault, "sess-undo", &cited);
+        };
+        let state = || {
+            let b = &crate::ace::load(&vault, "demo").unwrap()["strategies"][0];
+            let meta = crate::quorum::load(&vault.join("projects/demo/playbook.meta.jsonl"));
+            let passes = meta.get("str-00001").map_or(0, |m| {
+                m.evidence.iter().filter(|e| e.kind == "test_pass").count()
+            });
+            (b.helpful, b.harmful, passes)
+        };
+        score_stop(0);
+        assert_eq!(state(), (1, 0, 1), "green credit with its evidence");
+        score_stop(1);
+        assert_eq!(state(), (0, 1, 0), "no test_pass evidence left");
+        score_stop(0);
+        assert_eq!(state(), (1, 0, 1), "green again: evidence again");
         let _ = std::fs::remove_dir_all(&tmp);
     }
 

@@ -943,7 +943,18 @@ pub fn apply_with_lock(
     };
     let before = ids(&sections);
     let meta_file = crate::quorum::meta_path(&path);
-    let meta = crate::quorum::load(&meta_file);
+    let loaded = crate::quorum::load(&meta_file);
+    // an undone (replaced) green credit takes its `test_pass` evidence with it; trusted-only fields, so a
+    // delta from an agent never drops evidence
+    let drops: Vec<crate::quorum::EvidenceDrop> = ops
+        .tag
+        .iter()
+        .flatten()
+        .filter(|t| t.undo)
+        .filter_map(|t| Some((t.id.clone(), t.session.clone()?, t.evidence.clone()?, t.ts)))
+        .collect();
+    let meta = crate::quorum::drop_evidence(&loaded, &drops);
+    let dropped = meta != loaded;
     let mut reinforced = Vec::new();
     let mut refs = std::collections::BTreeMap::new();
     let changed = apply_reserving(&mut sections, ops, &meta, &mut reinforced, &mut refs)?;
@@ -1016,7 +1027,7 @@ pub fn apply_with_lock(
             crate::quorum::STALE_EXPOSURES
         );
     }
-    if touched || !demoted.is_empty() {
+    if touched || dropped || !demoted.is_empty() {
         crate::quorum::save(&meta_file, &meta)?;
     }
     crate::quorum::write_report(

@@ -266,6 +266,22 @@ pub fn add_evidence(meta: &MetaMap, tags: &[Tag], gates: &BTreeMap<String, f64>)
     out
 }
 
+/// Evidence to drop: (bullet id, session, kind, ts).
+pub type EvidenceDrop = (String, String, String, Option<i64>);
+
+/// Remove each matching evidence entry (an undone credit's): `stale_since` then falls back to what is left.
+/// A promotion that evidence caused stays (`promote` never demotes).
+pub fn drop_evidence(meta: &MetaMap, drops: &[EvidenceDrop]) -> MetaMap {
+    let mut out = meta.clone();
+    for (id, session, kind, ts) in drops {
+        if let Some(rec) = out.get_mut(id) {
+            rec.evidence
+                .retain(|e| !(&e.session == session && &e.kind == kind && &e.ts == ts));
+        }
+    }
+    out
+}
+
 pub fn sessions(rec: &Meta) -> std::collections::BTreeSet<String> {
     rec.evidence.iter().map(|e| e.session.clone()).collect()
 }
