@@ -1150,17 +1150,23 @@ pub fn select_at(
             })
             .cloned(),
     );
-    let explored = crate::exposure::explore(&rest, shown, n_explore);
-    let is_explored = |c: &Candidate| {
-        explored
-            .iter()
-            .any(|e| (&e.scope, &e.bullet.id) == (&c.scope, &c.bullet.id))
-    };
-    let backfill = limit - ranked.len() - explored.len();
+    // the whole UCB order once: the explore slots are its head, and slots canonical bullets cannot fill
+    // continue down it, so both picks agree
+    let order = crate::exposure::explore(&rest, shown, rest.len());
+    let same = |a: &Candidate, b: &Candidate| (&a.scope, &a.bullet.id) == (&b.scope, &b.bullet.id);
+    let head = &order[..n_explore.min(order.len())];
+    // backfill: canonical bullets first, then explorables further down the UCB order
     let refill: Vec<Candidate> = unpicked
         .into_iter()
-        .filter(|c| !is_explored(c))
-        .take(backfill)
+        .filter(|c| !head.iter().any(|e| same(e, c)))
+        .take(limit - ranked.len() - head.len())
+        .collect();
+    let room = limit - ranked.len() - refill.len();
+    let explored: Vec<Candidate> = order
+        .iter()
+        .filter(|c| !refill.iter().any(|r| same(r, c)))
+        .take(room)
+        .cloned()
         .collect();
     ranked
         .into_iter()
@@ -1318,6 +1324,63 @@ mod tests {
             ["pit-00001", "pit-00003", "cmd-00010"],
             "never-shown sourced scout first; the unsourced one never"
         );
+        let _ = std::fs::remove_dir_all(&vault);
+    }
+
+    /// Few canonical bullets (after demotions): the slots they leave are filled by explorable quorum bullets
+    /// and sourced scouts in UCB order, so a selection still reaches INJECT_LIMIT when enough exist.
+    #[test]
+    fn test_select_backfills_from_explorables_when_canonical_runs_short() {
+        let vault = std::env::temp_dir().join(format!("hive_ace_backfill_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&vault);
+        std::fs::create_dir_all(vault.join("_meta")).unwrap();
+        let mut md = String::from("## commands\n");
+        let mut meta = Vec::new();
+        for i in 1..=20 {
+            md += &format!("- [cmd-{i:05}] seen=1 helpful=1 harmful=0 :: command lesson {i}\n");
+            if i > 4 {
+                let state = if i % 2 == 0 { "quorum" } else { "scout" };
+                meta.push(format!(
+                    r#"{{"id":"cmd-{i:05}","state":"{state}","origin_session":"s","origin_agent":"a","origin_ts":1,"failure_ref":"commit:abc1234","evidence":[]}}"#
+                ));
+            }
+        }
+        std::fs::write(vault.join("_meta").join("playbook.md"), md).unwrap();
+        std::fs::write(
+            vault.join("_meta").join("playbook.meta.jsonl"),
+            meta.join("\n") + "\n",
+        )
+        .unwrap();
+        let today = chrono::NaiveDate::from_ymd_opt(2026, 12, 1).unwrap();
+        let key = |id: &str| ("global".to_string(), id.to_string());
+        let shown = crate::exposure::Counts::from([(key("cmd-00005"), 9), (key("cmd-00006"), 1)]);
+        let pick = || {
+            super::select_at(
+                &vault,
+                &["global".to_string()],
+                "",
+                INJECT_LIMIT,
+                today,
+                &shown,
+            )
+            .into_iter()
+            .map(|(_, _, b)| b.id)
+            .collect::<Vec<_>>()
+        };
+        let got = pick();
+        assert_eq!(got.len(), INJECT_LIMIT, "{got:?}");
+        assert_eq!(
+            &got[..4],
+            (1..=4).map(|i| format!("cmd-{i:05}")).collect::<Vec<_>>(),
+            "canonical first"
+        );
+        let unique: HashSet<&String> = got.iter().collect();
+        assert_eq!(unique.len(), got.len(), "no bullet twice");
+        assert!(
+            !got.contains(&"cmd-00005".to_string()),
+            "most shown: last in UCB order"
+        );
+        assert_eq!(got, pick(), "deterministic");
         let _ = std::fs::remove_dir_all(&vault);
     }
 
