@@ -3,7 +3,7 @@
 //! copies anyway. Deterministic: `today` defaults to the last ledger day, never the wall clock.
 
 use crate::ledger::{read_ledger, LedgerEntry};
-use crate::scoring::{load_books, resolve_refs, session_plan, targets, Books};
+use crate::scoring::{is_ambiguous, load_books, resolve_refs, session_plan, targets, Books};
 use chrono::NaiveDate;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
@@ -158,11 +158,10 @@ pub fn run(
         inject_sessions.insert(e.session_id.clone());
         for r in &e.injected_bullets {
             raw.insert(r.clone());
-            let refs = resolve_refs(r, &e.project, &books);
-            if refs.len() > 1 {
+            if is_ambiguous(r, &e.project, &books) {
                 ambiguous.insert(r.clone());
             }
-            shown.extend(refs);
+            shown.extend(resolve_refs(r, &e.project, &books));
         }
     }
     let scored_sessions: BTreeSet<&String> = window
@@ -255,9 +254,9 @@ fn simulate_credit(
         if !e.query.starts_with("exit_code=0;") {
             continue;
         }
-        let plan = session_plan(entries, &e.session_id, None);
+        let plan = session_plan(entries, &e.session_id, None, books);
         let mut by_scope: BTreeMap<String, Vec<crate::quorum::Tag>> = BTreeMap::new();
-        for (s, id) in targets(&plan, books) {
+        for (s, id) in targets(&plan) {
             by_scope.entry(s).or_default().push(crate::quorum::Tag {
                 id,
                 session: e.session_id.clone(),

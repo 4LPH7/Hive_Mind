@@ -141,6 +141,26 @@ pub fn detect_agent() -> String {
     "unknown".to_string()
 }
 
+/// ADR 0011: bullet ids are scope-local, so inject/context/cite rows store `scope:id`.
+pub fn scoped_ref(scope: &str, id: &str) -> String {
+    format!("{scope}:{id}")
+}
+
+/// True for a playbook bullet id (`str-00004`).
+pub fn is_bullet_id(s: &str) -> bool {
+    let b = s.as_bytes();
+    b.len() == 9
+        && b[..3].iter().all(u8::is_ascii_lowercase)
+        && b[3] == b'-'
+        && b[4..].iter().all(u8::is_ascii_digit)
+}
+
+/// (scope, id) of a `scope:id` ref; None for a legacy bare id or any other `x:y` (`skill:name`).
+pub fn split_ref(raw: &str) -> Option<(&str, &str)> {
+    raw.rsplit_once(':')
+        .filter(|(s, id)| !s.is_empty() && is_bullet_id(id))
+}
+
 #[allow(clippy::too_many_arguments)]
 pub fn record(
     ledger_path: &Path,

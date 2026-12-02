@@ -417,7 +417,8 @@ fn test_score_session_rust_success_and_failure() {
             .unwrap();
     assert!(res.scored);
     assert_eq!(res.reward, 1);
-    assert_eq!(res.bullets, vec!["str-00001".to_string()]);
+    // ADR 0011: the legacy bare id resolves to the one playbook that holds it and is reported scope-qualified
+    assert_eq!(res.bullets, vec!["ai-hive:str-00001".to_string()]);
 
     let sections = ai_hive::ace::load(&vault, "ai-hive").unwrap();
     let b = sections["strategies"]
@@ -1155,6 +1156,12 @@ fn test_ace_hooks_read_stdin_and_checkpoint_once() {
     assert!(
         ctx.contains("- [cmd-00001] (global/commands, +3/-0) write JSON to a file"),
         "{ctx}"
+    );
+    // ADR 0011: the inject row names the bullet with its scope
+    let ledger = std::fs::read_to_string(tmp.join("ledger.jsonl")).unwrap();
+    assert!(
+        ledger.contains(r#""injected_bullets":["global:cmd-00001"]"#),
+        "{ledger}"
     );
     let transcript = tmp.join("t.jsonl");
     let tool = |name: &str| {

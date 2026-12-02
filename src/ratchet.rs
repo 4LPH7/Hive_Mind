@@ -226,14 +226,18 @@ pub fn injection_sessions(
     let mut out: std::collections::BTreeMap<String, std::collections::BTreeSet<String>> =
         Default::default();
     for e in entries {
-        if e.event != "context" || (scope != "global" && e.project != scope) {
-            continue;
-        }
-        if e.session_id.is_empty() || e.session_id.starts_with("proc-") {
+        if e.event != "context" || e.session_id.is_empty() || e.session_id.starts_with("proc-") {
             continue;
         }
         for b in &e.injected_bullets {
-            out.entry(b.clone())
+            // ADR 0011: `scope:id` counts only for its own scope; a legacy bare id by the row's project
+            let id = match crate::ledger::split_ref(b) {
+                Some((s, id)) if s == scope => id,
+                Some(_) => continue,
+                None if scope == "global" || e.project == scope => b.as_str(),
+                None => continue,
+            };
+            out.entry(id.to_string())
                 .or_default()
                 .insert(e.session_id.clone());
         }
@@ -384,6 +388,33 @@ mod tests {
         );
         assert!(injection_sessions(&entries, "other-project").is_empty());
         let _ = std::fs::remove_dir_all(&vault);
+    }
+
+    /// ADR 0011: a `scope:id` ref counts only for its own scope, whatever project the row names.
+    #[test]
+    fn test_injection_sessions_route_scoped_refs() {
+        let mut e = crate::ledger::LedgerEntry {
+            ts: String::new(),
+            session_id: "s1".into(),
+            agent: "claude".into(),
+            project: "demo".into(),
+            event: "context".into(),
+            query: String::new(),
+            hits: Vec::new(),
+            injected_bullets: vec!["global:str-00001".into(), "demo:str-00001".into()],
+            duration_ms: 0.0,
+            repo_sha: String::new(),
+            content_sha256: String::new(),
+        };
+        let keys = |scope: &str, e: &crate::ledger::LedgerEntry| {
+            injection_sessions(std::slice::from_ref(e), scope)
+                .into_keys()
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(keys("global", &e), vec!["str-00001"]);
+        assert_eq!(keys("demo", &e), vec!["str-00001"]);
+        e.injected_bullets = vec!["global:str-00002".into()];
+        assert!(keys("demo", &e).is_empty());
     }
 
     #[test]

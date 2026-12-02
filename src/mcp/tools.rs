@@ -276,6 +276,21 @@ pub fn tool_context(
     }
     let rows = crate::ace::select(&idx.vault, &scopes, task, crate::ace::INJECT_LIMIT);
     if !rows.is_empty() {
+        let refs: Vec<String> = rows
+            .iter()
+            .map(|(s, _, b)| crate::ledger::scoped_ref(s, &b.id))
+            .collect();
+        let _ = crate::ledger::record(
+            &crate::ledger::default_ledger_path(),
+            "context",
+            &slug,
+            task,
+            &[],
+            &refs,
+            0.0,
+            None,
+            None,
+        );
         playbook_section = format!(
             "## Playbook (ACE; note ids you use, run skill hive-ace after substantial work)\n{}",
             crate::ace::format_rows(&rows)

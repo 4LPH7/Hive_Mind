@@ -92,7 +92,10 @@ pub fn start(cfg: &HiveConfig, input: &HookInput, scope: Option<&str>) -> Option
     if rows.is_empty() {
         return None;
     }
-    let ids: Vec<String> = rows.iter().map(|(_, _, b)| b.id.clone()).collect();
+    let ids: Vec<String> = rows
+        .iter()
+        .map(|(s, _, b)| crate::ledger::scoped_ref(s, &b.id))
+        .collect();
     crate::ledger::record(
         &cfg.ledger,
         "inject",

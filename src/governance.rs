@@ -229,7 +229,12 @@ fn audit_bullet(
         }
         let events: Vec<_> = crate::ledger::read_ledger(ledger_path, None, None)
             .into_iter()
-            .filter(|e| e.injected_bullets.iter().any(|x| x == id))
+            .filter(|e| {
+                // a legacy bare id, or this scope's `scope:id` (ADR 0011)
+                e.injected_bullets
+                    .iter()
+                    .any(|x| x == id || crate::ledger::split_ref(x) == Some((scope.as_str(), id)))
+            })
             .collect();
         for e in events
             .iter()
