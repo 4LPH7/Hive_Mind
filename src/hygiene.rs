@@ -47,6 +47,122 @@ pub fn check_inbox_stale(
     })
 }
 
+/// Journal files dated on or after this need ` | kind` on every entry header.
+pub const JOURNAL_KIND_FROM: &str = "2026-12-02";
+pub const JOURNAL_KINDS: &[&str] = &["build", "fix", "decision", "research", "setup", "review"];
+pub const ACTIVE_WORK: &str = "_meta/active-work.md";
+static JOURNAL_ENTRY: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^## \d{2}:\d{2} ").unwrap());
+
+/// WARN journal-kind-missing / bad-kind on entry headers of journals dated >= JOURNAL_KIND_FROM.
+pub fn check_journal_kind(rel: &str, body: &str) -> Vec<Finding> {
+    let Some(stem) = rel
+        .strip_prefix("journal/")
+        .and_then(|s| s.strip_suffix(".md"))
+    else {
+        return Vec::new();
+    };
+    if NaiveDate::parse_from_str(stem, "%Y-%m-%d").is_err() || stem < JOURNAL_KIND_FROM {
+        return Vec::new();
+    }
+    let mut out = Vec::new();
+    for (idx, line) in body.lines().enumerate() {
+        if !JOURNAL_ENTRY.is_match(line) {
+            continue;
+        }
+        let kind = line.rsplit_once(" | ").map(|(_, k)| k.trim());
+        let problem = match kind {
+            None => Some(("journal-kind-missing", "no ` | kind`".to_string())),
+            Some(k) if !JOURNAL_KINDS.contains(&k) => {
+                Some(("bad-kind", format!("kind {k:?} not in {JOURNAL_KINDS:?}")))
+            }
+            Some(_) => None,
+        };
+        if let Some((code, why)) = problem {
+            out.push(finding(
+                "WARN",
+                code,
+                rel,
+                format!("line {}: {line:?}: {why}", idx + 1),
+            ));
+        }
+    }
+    out
+}
+
+/// Cells of a markdown table row; an escaped `\|` (wikilink alias) stays inside its cell.
+pub fn table_cells(line: &str) -> Option<Vec<String>> {
+    let t = line.trim();
+    if !t.starts_with('|') {
+        return None;
+    }
+    let cells = t
+        .replace(r"\|", "\u{0}")
+        .trim_matches('|')
+        .split('|')
+        .map(|c| c.replace('\u{0}', "|").trim().to_string())
+        .collect();
+    Some(cells)
+}
+
+/// Project slug of an active-work Project cell: `[[projects/<slug>/_memory|alias]]` or plain text.
+fn row_slug(cell: &str) -> String {
+    let inner = cell.trim().trim_start_matches("[[").trim_end_matches("]]");
+    let (target, alias) = inner.split_once('|').unwrap_or((inner, inner));
+    match target.strip_prefix("projects/") {
+        Some(rest) => crate::common::slugify(rest.split('/').next().unwrap_or(rest)),
+        None => crate::common::slugify(alias),
+    }
+}
+
+/// WARN memory-drift when an active-work row's Updated date is newer than that project's `_memory.md`
+/// `updated:`, and memory-sha-missing when a row cites a commit sha absent from the `_memory.md` body.
+/// `memories` maps slug to (updated, body). Reads text only; never spawns git.
+pub fn check_memory_drift(
+    active_work: &str,
+    memories: &HashMap<String, (String, String)>,
+) -> Vec<Finding> {
+    let mut rows = active_work.lines().filter_map(table_cells);
+    let Some(header) = rows.next() else {
+        return Vec::new();
+    };
+    let col = header
+        .iter()
+        .position(|c| c.eq_ignore_ascii_case("updated"));
+    let mut out = Vec::new();
+    for cells in rows {
+        if cells.iter().all(|c| c.chars().all(|ch| "-: ".contains(ch))) {
+            continue;
+        }
+        let slug = row_slug(&cells[0]);
+        let Some((mem_updated, body)) = memories.get(&slug) else {
+            continue;
+        };
+        let row_updated = col.and_then(|c| cells.get(c)).map(|s| s.trim());
+        if let Some(d) = row_updated.filter(|d| NaiveDate::parse_from_str(d, "%Y-%m-%d").is_ok()) {
+            if d > mem_updated.trim() {
+                out.push(finding(
+                    "WARN",
+                    "memory-drift",
+                    ACTIVE_WORK,
+                    format!("{slug}: row updated {d} but _memory.md updated {mem_updated}; refresh _memory.md"),
+                ));
+            }
+        }
+        let body = body.to_lowercase();
+        for sha in shas_in(&cells[1..].join(" ")) {
+            if !body.contains(&sha) {
+                out.push(finding(
+                    "WARN",
+                    "memory-sha-missing",
+                    ACTIVE_WORK,
+                    format!("{slug}: row cites {sha}, which _memory.md never mentions"),
+                ));
+            }
+        }
+    }
+    out
+}
+
 /// Local date of a file's mtime.
 pub fn file_date(path: &Path) -> Option<NaiveDate> {
     let t = fs::metadata(path).and_then(|m| m.modified()).ok()?;
@@ -287,6 +403,52 @@ mod tests {
         let got: Vec<String> = check_runtime(&v).into_iter().map(|f| f.path).collect();
         assert_eq!(got, vec!["Python/", "bin/", "tools/"]);
         let _ = fs::remove_dir_all(&v);
+    }
+
+    #[test]
+    fn test_journal_kind_only_on_new_files() {
+        let body = "# day\n\n## 10:00 claude - demo | fix\nx\n## 11:00 codex - demo\ny\n## 12:00 claude - demo | chore\n## Notes\n";
+        let got: Vec<String> = check_journal_kind("journal/2026-12-02.md", body)
+            .into_iter()
+            .map(|f| format!("{} {}", f.code, f.message.split(':').next().unwrap()))
+            .collect();
+        assert_eq!(got, vec!["journal-kind-missing line 5", "bad-kind line 7"]);
+        assert!(check_journal_kind("journal/2026-12-01.md", body).is_empty());
+        assert!(check_journal_kind("journal/notes.md", body).is_empty());
+    }
+
+    #[test]
+    fn test_memory_drift_dates_and_shas() {
+        let aw = "# Active work\n\n| Project | Status | Updated |\n|---|---|---|\n\
+            | [[projects/alpha/_memory\\|Alpha]] | shipped at abc1234 | 2026-11-30 |\n\
+            | [[projects/beta/_memory\\|beta]] | merged at def5678 | 2026-11-20 |\n\
+            | gamma | build 1234567 | 2026-11-30 |\n\
+            | [[projects/nomem/_memory\\|nomem]] | x | 2026-12-01 |\n";
+        let mut mem = HashMap::new();
+        mem.insert(
+            "alpha".to_string(),
+            ("2026-11-25".to_string(), "released ABC1234".to_string()),
+        );
+        mem.insert(
+            "beta".to_string(),
+            ("2026-11-20".to_string(), "no sha".to_string()),
+        );
+        mem.insert(
+            "gamma".to_string(),
+            ("2026-11-30".to_string(), String::new()),
+        );
+        let got: Vec<(String, String)> = check_memory_drift(aw, &mem)
+            .into_iter()
+            .map(|f| (f.code, f.message.split(':').next().unwrap().to_string()))
+            .collect();
+        assert_eq!(
+            got,
+            vec![
+                ("memory-drift".to_string(), "alpha".to_string()),
+                ("memory-sha-missing".to_string(), "beta".to_string()),
+            ]
+        );
+        assert!(check_memory_drift("", &mem).is_empty());
     }
 
     #[test]

@@ -263,6 +263,7 @@ pub fn lint(vault: &Path, files_filter: Option<&HashSet<String>>) -> Vec<Finding
     let mut active_project_notes: HashMap<String, String> = HashMap::new();
     let mut adr_statuses: HashMap<String, (String, String, Vec<String>)> = HashMap::new();
     let mut stem_counts: HashMap<String, Vec<String>> = HashMap::new();
+    let mut memories: HashMap<String, (String, String)> = HashMap::new();
     let ratchet_rules: Vec<crate::ratchet::Rule> = crate::ratchet::load_rules(vault)
         .into_iter()
         .filter(|r| r.target == "vault")
@@ -430,8 +431,18 @@ pub fn lint(vault: &Path, files_filter: Option<&HashSet<String>>) -> Vec<Finding
             }
         }
 
+        if let Some(slug) = rel
+            .strip_prefix("projects/")
+            .and_then(|r| r.strip_suffix("/_memory.md"))
+            .filter(|s| !s.contains('/'))
+        {
+            let up = meta.get("updated").cloned().unwrap_or_default();
+            memories.insert(slug.to_string(), (up, body.clone()));
+        }
+
         // Journal headers
         if rel.starts_with("journal/") {
+            findings.extend(hygiene::check_journal_kind(rel, &body));
             for (idx, line) in body.lines().enumerate() {
                 if line.starts_with("## ") && !re_journal_header.is_match(line) {
                     findings.push(Finding {
@@ -499,6 +510,9 @@ pub fn lint(vault: &Path, files_filter: Option<&HashSet<String>>) -> Vec<Finding
     }
 
     findings.extend(hygiene::check_runtime(vault));
+    if let Ok(aw) = fs::read_to_string(vault.join(hygiene::ACTIVE_WORK)) {
+        findings.extend(hygiene::check_memory_drift(&aw, &memories));
+    }
 
     // Stale active memory
     for (rel, updated) in active_project_notes {
