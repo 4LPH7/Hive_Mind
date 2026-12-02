@@ -195,8 +195,9 @@ fn result_text(content: Option<&Value>) -> String {
     }
 }
 
-/// Text of each failing tool result (`is_error`), in transcript order; hook gate denials (`PreToolUse:`) are
-/// not failures.
+/// Text of each failing tool result (`is_error`), in transcript order; hook gate denials (`PreToolUse:`) and
+/// hive's own ACE rejections (`ace::is_own_rejection`) are not failures: a lesson citing one would be
+/// sourced from hive's own output.
 pub fn failed_results(transcript: &Path) -> Vec<String> {
     tool_items(transcript)
         .into_iter()
@@ -207,6 +208,7 @@ pub fn failed_results(transcript: &Path) -> Vec<String> {
         .map(|i| result_text(i.get("content")))
         .filter(|t| {
             !t.trim().is_empty()
+                && !crate::ace::is_own_rejection(t)
                 && !t
                     .chars()
                     .take(300)

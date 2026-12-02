@@ -794,6 +794,17 @@ fn error_found(hashes: &std::collections::BTreeSet<String>, hex: &str) -> Result
     ))
 }
 
+/// Opening of hive's own per-ADD rejection and of the line every rejected apply ends with. Both are written by
+/// `check_adds` from these constants, and `is_own_rejection` finds them, so the Stop hook never records a
+/// hive rejection as a failure a lesson can cite (a self-sourcing loop).
+pub const ADD_REJECTED: &str = "ADD rejected (";
+pub const NOTHING_APPLIED: &str = "ace: nothing was applied";
+
+/// Whether a tool result is hive's own ACE rejection text (see `ADD_REJECTED`).
+pub fn is_own_rejection(text: &str) -> bool {
+    text.contains(ADD_REJECTED) || text.contains(NOTHING_APPLIED)
+}
+
 /// ADR 0011 decisions 7 and 9: every new lesson must cite its failure and must not restate a bullet of any
 /// section. All problems are reported at once and nothing is applied.
 ///
@@ -831,7 +842,7 @@ fn check_adds(
                 .collect::<Vec<_>>()
                 .join(", ");
             errors.push(format!(
-                "ADD rejected ({sec}: \"{}\"): duplicates {id} ({dsec}), same polarity, shares {shared}; \
+                "{ADD_REJECTED}{sec}: \"{}\"): duplicates {id} ({dsec}), same polarity, shares {shared}; \
                  TAG {id} helpful instead of adding a second lesson",
                 snippet(&a.content)
             ));
@@ -845,7 +856,7 @@ fn check_adds(
                 crate::ledger::error_hashes(&rows),
             )
         });
-        let what = format!("ADD rejected ({sec}: \"{}\")", snippet(&a.content));
+        let what = format!("{ADD_REJECTED}{sec}: \"{}\")", snippet(&a.content));
         if crate::quorum::strict_source(r, failing) {
             let found = match r.strip_prefix("err:") {
                 Some(h) => error_found(hashes, h),
@@ -874,7 +885,7 @@ fn check_adds(
         Ok(())
     } else {
         Err(format!(
-            "{}\nace: nothing was applied; fix the rejected ADDs (or drop them) and apply again",
+            "{}\n{NOTHING_APPLIED}; fix the rejected ADDs (or drop them) and apply again",
             errors.join("\n")
         ))
     }
@@ -1709,6 +1720,50 @@ mod tests {
         let s = super::load(&vault, "global").unwrap();
         assert!(s["strategies"].is_empty());
         assert_eq!(s["commands"][0].id, "cmd-00001");
+        let _ = std::fs::remove_dir_all(&vault);
+    }
+
+    /// Hive's own rejection, as Claude Code reports a failing Bash run, is not a failure the Stop hook may
+    /// cite: it records no `error` row, so its hash cannot satisfy a later `err:` ref.
+    #[test]
+    fn test_ace_rejection_is_not_a_citable_error() {
+        let vault = std::env::temp_dir().join(format!("hive-ace-selfsrc-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&vault);
+        std::fs::create_dir_all(vault.join("_meta")).unwrap();
+        std::fs::write(
+            vault.join("_meta").join("playbook.md"),
+            "## pitfalls\n- [pit-00001] seen=1 helpful=0 harmful=0 :: graph cache goes stale after a rebase\n",
+        )
+        .unwrap();
+        let ledger = vault.join("ledger.jsonl");
+        let unsourced = parse_delta(
+            r#"{"add":[{"section":"pitfalls","content":"self sourced lesson about pumps","failure_ref":""}]}"#,
+        )
+        .unwrap();
+        let rejected = apply_with_lock(&vault, &ledger, "global", &unsourced).unwrap_err();
+        let result_text = format!("Exit code 1\n{rejected}");
+        let transcript = vault.join("t.jsonl");
+        let result = serde_json::json!({"type": "tool_result", "tool_use_id": "u1", "is_error": true,
+            "content": result_text});
+        std::fs::write(
+            &transcript,
+            format!(
+                "{}\n",
+                serde_json::json!({"message": {"content": [result]}})
+            ),
+        )
+        .unwrap();
+        assert!(
+            crate::hooks::record_errors(&ledger, "global", "s-self", &transcript).is_empty(),
+            "a rejection of hive's own ADD is not recorded as an error row"
+        );
+        let hash = crate::ledger::error_hash(&result_text);
+        let citing = parse_delta(&format!(
+            r#"{{"add":[{{"section":"pitfalls","content":"self sourced lesson about pumps","failure_ref":"err:{hash}"}}]}}"#
+        ))
+        .unwrap();
+        let err = apply_with_lock(&vault, &ledger, "global", &citing).unwrap_err();
+        assert!(err.contains("no `error` row"), "{err}");
         let _ = std::fs::remove_dir_all(&vault);
     }
 
