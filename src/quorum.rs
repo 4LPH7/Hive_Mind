@@ -531,7 +531,8 @@ pub fn valid_failure_ref(raw: &str) -> String {
 
 /// ADR 0011 decision 7: whether `raw` may source a NEW lesson: a commit sha (`commit:<hex>` or bare hex, 7-40
 /// digits) or `session:<id>` of a session in `failing` (the ledger shows it failing from a testcache run). An
-/// `err:` ref is never a source. Weaker refs (`PR#8`) still upgrade an existing unsourced bullet through `cite`.
+/// `err:` ref is never a source, and a weaker ref (`PR#8`) is none either: `check_adds` refuses an ADD with one,
+/// near-duplicates included, so `cite` only ever upgrades an unsourced bullet from a strict source.
 /// All-zero and date-like (`YYYYMMDD`) hex is rejected: no real sha looks like that. A commit sha must also
 /// exist in a repo (`commit_sha`, checked by the caller); this is the format check.
 pub fn strict_source(raw: &str, failing: &std::collections::BTreeSet<String>) -> bool {

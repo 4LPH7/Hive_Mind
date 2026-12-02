@@ -549,8 +549,10 @@ fn enforce_cap(
 
 /// `apply`, but new ids also skip every id in `meta` (retired ids from the quorum sidecar are never
 /// reissued), and ids an ADD reinforced as a near-duplicate are pushed to `reinforced` (QUOR-03
-/// confirmations). `refs` gets each added id's validated failure_ref ("" when none) and each reinforced id's
-/// ref when one was given (RATCHET-01). `meta` also ranks bullets for the cap (`enforce_cap`).
+/// confirmations). `refs` gets each added id's format-checked failure_ref ("" when none) and each reinforced id's
+/// ref when one was given (RATCHET-01). The source check is not here: `apply_with_lock` runs `check_adds` first,
+/// which refuses every ADD, near-duplicates included, whose ref is not a strict source. `meta` also ranks
+/// bullets for the cap (`enforce_cap`).
 pub fn apply_reserving(
     sections: &mut HashMap<String, Vec<Bullet>>,
     ops: &DeltaOps,
@@ -693,12 +695,13 @@ pub fn apply_reserving(
     Ok(changed)
 }
 
-/// The ADDs of `ops` that `apply_reserving` would turn into new bullets, as (section, content): a valid
-/// section, non-empty secret-free content, and no near-duplicate (Jaccard) in its section to reinforce.
-fn new_adds<'a>(
+/// The ADDs of `ops` that `apply_reserving` acts on, as (section, add, near_duplicate): a valid section,
+/// non-empty secret-free content, within MAX_ADDS_PER_APPLY. `near_duplicate` is true when the content is a
+/// Jaccard near-duplicate of a bullet in its section, which reinforces that bullet instead of minting one.
+fn eligible_adds<'a>(
     sections: &HashMap<String, Vec<Bullet>>,
     ops: &'a DeltaOps,
-) -> Vec<(String, &'a AddOp)> {
+) -> Vec<(String, &'a AddOp, bool)> {
     let adds = ops.add.as_deref().unwrap_or_default();
     adds.iter()
         .take(MAX_ADDS_PER_APPLY)
@@ -708,11 +711,12 @@ fn new_adds<'a>(
             let ok = SECTIONS.iter().any(|&(s, _)| s == sec)
                 && !content.is_empty()
                 && content.len() <= MAX_BULLET_CHARS
-                && !is_secret(content)
-                && !sections[&sec]
+                && !is_secret(content);
+            let near_duplicate = ok
+                && sections[&sec]
                     .iter()
                     .any(|b| jaccard_similarity(&b.content, content) >= DUP_JACCARD);
-            ok.then_some((sec, a))
+            ok.then_some((sec, a, near_duplicate))
         })
         .collect()
 }
@@ -794,8 +798,9 @@ const NOTHING_APPLIED: &str = "ace: nothing was applied";
 /// The refusal of every `err:` ref. No error hash is a source: hive records none.
 const ERR_REF_REFUSED: &str = "err: refs are not accepted; cite a commit sha, or record a failing run with hive ledger score-run and cite session:<id>";
 
-/// ADR 0011 decisions 7 and 9: every new lesson must cite its failure and must not restate a bullet of any
-/// section; no ADD may cite an `err:` ref. All problems are reported at once and nothing is applied.
+/// ADR 0011 decisions 7 and 9: every ADD must cite its failure, a new lesson and a near-duplicate that would
+/// reinforce a bullet alike; a new lesson must not restate a bullet of any section; no ADD may cite an `err:`
+/// ref. All problems are reported at once and nothing is applied.
 ///
 /// Threat model: this stops an honest agent from adding an unsourced lesson by mistake. It authenticates
 /// nothing: the ledger is a plain appendable JSONL file and a local agent with shell access can forge any row.
@@ -817,7 +822,7 @@ fn check_adds(
     }
     let sections = &view;
     let mut errors = Vec::new();
-    // near-duplicates reinforce instead of adding (`new_adds` skips them), so the err: refusal covers every ADD
+    // every ADD is checked, near-duplicates included (they reinforce, but must cite a strict source too)
     for a in ops
         .add
         .as_deref()
@@ -834,14 +839,17 @@ fn check_adds(
             ));
         }
     }
-    // the failing sessions, read from the ledger once, on the first new ADD that needs it
+    // the failing sessions, read from the ledger once, on the first ADD that needs it
     let mut failing: Option<std::collections::BTreeSet<String>> = None;
-    for (sec, a) in new_adds(sections, ops) {
+    for (sec, a, near_duplicate) in eligible_adds(sections, ops) {
         let r = a.failure_ref.as_deref().unwrap_or("").trim();
         if is_err_ref(r) {
             continue; // refused above
         }
-        if let Some((dsec, id, shared)) = duplicate_of(sections, &a.content) {
+        // a near-duplicate is not a restated lesson (it reinforces): only a new ADD gets the duplicate check
+        if let Some((dsec, id, shared)) =
+            duplicate_of(sections, &a.content).filter(|_| !near_duplicate)
+        {
             let shared = shared
                 .iter()
                 .map(|s| format!("`{s}`"))
@@ -1731,8 +1739,66 @@ mod tests {
         let _ = std::fs::remove_dir_all(&vault);
     }
 
+    /// A near-duplicate ADD is checked like a new one: an unsourced, weak or invented ref is refused and
+    /// reinforces nothing; a commit sha or a failing testcache session reinforces the bullet.
+    #[test]
+    fn test_near_duplicate_add_needs_a_strict_source() {
+        let vault = std::env::temp_dir().join(format!("hive-ace-neardup-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&vault);
+        std::fs::create_dir_all(vault.join("_meta")).unwrap();
+        let book = vault.join("_meta").join("playbook.md");
+        std::fs::write(
+            &book,
+            "## pitfalls\n- [pit-00001] seen=1 helpful=0 harmful=0 :: graph cache goes stale after a rebase\n",
+        )
+        .unwrap();
+        let ledger = vault.join("ledger.jsonl");
+        crate::ledger::record_outcome(
+            &ledger,
+            "global",
+            "exit_code=1;reward=-1",
+            "s-red",
+            "abc",
+            "testcache",
+            "",
+        );
+        let near_dup = |r: &str| {
+            parse_delta(&format!(
+                r#"{{"add":[{{"section":"pitfalls","content":"graph cache goes stale after a git rebase","failure_ref":"{r}"}}]}}"#
+            ))
+            .unwrap()
+        };
+        let before = std::fs::read(&book).unwrap();
+        for r in ["", "PR#8", "ENOENT", "session:s-green"] {
+            let err = apply_with_lock(&vault, &ledger, "global", &near_dup(r)).unwrap_err();
+            assert!(
+                err.contains(
+                    "ADD rejected (pitfalls: \"graph cache goes stale after a git rebase\")"
+                ),
+                "{r}: {err}"
+            );
+            assert_eq!(
+                std::fs::read(&book).unwrap(),
+                before,
+                "{r}: nothing was reinforced"
+            );
+        }
+        let sha = commit_ref_in(&vault);
+        apply_with_lock(&vault, &ledger, "global", &near_dup(&sha)).unwrap();
+        assert_eq!(
+            super::load(&vault, "global").unwrap()["pitfalls"][0].seen,
+            2
+        );
+        apply_with_lock(&vault, &ledger, "global", &near_dup("session:s-red")).unwrap();
+        assert_eq!(
+            super::load(&vault, "global").unwrap()["pitfalls"][0].seen,
+            3
+        );
+        let _ = std::fs::remove_dir_all(&vault);
+    }
+
     /// ADR 0011 decision 7: an ADD with no (or a weak) failure_ref fails the whole delta with a message naming
-    /// the accepted forms; a failing session from the ledger is accepted; a near-duplicate still reinforces.
+    /// the accepted forms; a failing session from the ledger is accepted; a near-duplicate reinforces only with one.
     #[test]
     fn test_unsourced_add_is_rejected_and_nothing_is_applied() {
         let vault = std::env::temp_dir().join(format!("hive-ace-unsourced-{}", std::process::id()));
@@ -1826,9 +1892,9 @@ mod tests {
             &delta(&sha, "commit lesson about vault paths"),
         )
         .unwrap();
-        // a near-duplicate of an existing bullet reinforces it: no ref needed
+        // a near-duplicate of an existing bullet reinforces it when it cites a strict source (a failing session)
         apply_with_lock(&vault, &ledger, "global", &parse_delta(
-            r#"{"add":[{"section":"pitfalls","content":"graph cache goes stale after a git rebase"}]}"#).unwrap()).unwrap();
+            r#"{"add":[{"section":"pitfalls","content":"graph cache goes stale after a git rebase","failure_ref":"session:s-red"}]}"#).unwrap()).unwrap();
         apply_with_lock(
             &vault,
             &ledger,
