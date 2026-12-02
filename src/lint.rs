@@ -254,6 +254,7 @@ pub fn lint(vault: &Path, files_filter: Option<&HashSet<String>>) -> Vec<Finding
     let resolver = Resolver::new(&all_files);
 
     let mut findings = Vec::new();
+    let today = chrono::Local::now().date_naive();
     let quarantined =
         crate::governance::quarantined_paths(vault, &crate::governance::load_rules(vault));
     let re_journal_header = Regex::new(r"^## \d{2}:\d{2} [a-z]+ - \S.*?( \| [a-z-]+)?$").unwrap();
@@ -387,6 +388,11 @@ pub fn lint(vault: &Path, files_filter: Option<&HashSet<String>>) -> Vec<Finding
 
         // Sourced claim checks: every agent note; legacy ones WARN, recent ones ERROR
         findings.extend(hygiene::check_source(rel, &meta));
+        if rel.starts_with("inbox/") {
+            let mtime = hygiene::file_date(&full_path);
+            findings.extend(hygiene::check_inbox_stale(rel, &meta, mtime, today));
+        }
+        findings.extend(hygiene::check_note_length(rel, &content));
 
         // Line caps
         if rel == "_meta/active-work.md" {
@@ -492,8 +498,9 @@ pub fn lint(vault: &Path, files_filter: Option<&HashSet<String>>) -> Vec<Finding
         }
     }
 
+    findings.extend(hygiene::check_runtime(vault));
+
     // Stale active memory
-    let today = chrono::Local::now().date_naive();
     for (rel, updated) in active_project_notes {
         if let Ok(d) = NaiveDate::parse_from_str(&updated, "%Y-%m-%d") {
             let days = (today - d).num_days();

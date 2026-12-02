@@ -2,13 +2,116 @@
 //! text it needs, so tests run on a synthetic vault. New checks start as WARN; they move to ERROR after triage.
 
 use crate::lint::Finding;
+use chrono::NaiveDate;
 use regex::Regex;
 use std::collections::HashMap;
+use std::fs;
+use std::path::Path;
 use std::sync::LazyLock;
 
 /// Agent notes updated on or after this date without `source:` are ERROR; older ones are WARN (legacy).
 pub const SOURCE_ERROR_FROM: &str = "2026-11-23";
 pub const SOURCED_PREFIXES: &[&str] = &["projects/", "inbox/"];
+pub const INBOX_STALE_DAYS: i64 = 14;
+/// hive's own inbox proposals; the user triages them on their own schedule.
+pub const INBOX_OWN_PREFIXES: &[&str] = &["inbox/ratchet-", "inbox/retire-"];
+pub const NOTE_CAP: usize = 150;
+/// Paths with their own length rules (or none): journals, templates, codices, playbooks, capped files.
+const NOTE_CAP_EXEMPT_DIRS: &[&str] = &["journal/", "templates/", "codices/"];
+const NOTE_CAP_EXEMPT_FILES: &[&str] = &["playbook.md", "_memory.md", "active-work.md"];
+/// A top-level vault dir holding one of these is a runtime install, not notes.
+const RUNTIME_MARKERS: &[&str] = &["python.exe", "pythonw.exe", "node_modules"];
+
+/// WARN inbox-stale: an inbox note older than INBOX_STALE_DAYS by `updated:`, else by file mtime.
+pub fn check_inbox_stale(
+    rel: &str,
+    meta: &HashMap<String, String>,
+    mtime: Option<NaiveDate>,
+    today: NaiveDate,
+) -> Option<Finding> {
+    if !rel.starts_with("inbox/") || INBOX_OWN_PREFIXES.iter().any(|p| rel.starts_with(p)) {
+        return None;
+    }
+    let date = meta
+        .get("updated")
+        .and_then(|u| NaiveDate::parse_from_str(u.trim(), "%Y-%m-%d").ok())
+        .or(mtime)?;
+    let days = (today - date).num_days();
+    (days > INBOX_STALE_DAYS).then(|| {
+        finding(
+            "WARN",
+            "inbox-stale",
+            rel,
+            format!("{days} days untriaged (since {date}); file it or archive it"),
+        )
+    })
+}
+
+/// Local date of a file's mtime.
+pub fn file_date(path: &Path) -> Option<NaiveDate> {
+    let t = fs::metadata(path).and_then(|m| m.modified()).ok()?;
+    Some(chrono::DateTime::<chrono::Local>::from(t).date_naive())
+}
+
+/// WARN note-too-long: more than NOTE_CAP lines in an ordinary note (one idea per note).
+pub fn check_note_length(rel: &str, content: &str) -> Option<Finding> {
+    let name = rel.rsplit('/').next().unwrap_or(rel);
+    if NOTE_CAP_EXEMPT_DIRS.iter().any(|d| rel.starts_with(d))
+        || NOTE_CAP_EXEMPT_FILES.contains(&name)
+    {
+        return None;
+    }
+    let n = content.lines().count();
+    (n > NOTE_CAP).then(|| {
+        finding(
+            "WARN",
+            "note-too-long",
+            rel,
+            format!("{n} lines > {NOTE_CAP}; split it into smaller notes"),
+        )
+    })
+}
+
+/// WARN runtime-in-vault: a top-level dir with python.exe, pythonw.exe, node_modules or a pythoncore-* dir.
+/// Reads only the direct children of each top-level dir (a runtime can be 100+ MB).
+pub fn check_runtime(vault: &Path) -> Vec<Finding> {
+    let Ok(top) = fs::read_dir(vault) else {
+        return Vec::new();
+    };
+    let mut out = Vec::new();
+    for dir in top.flatten().filter(|e| e.path().is_dir()) {
+        let name = dir.file_name().to_string_lossy().to_string();
+        if name == ".git" {
+            continue;
+        }
+        let own = name
+            .eq_ignore_ascii_case("node_modules")
+            .then(|| name.clone());
+        let hit = own.or_else(|| first_marker(&dir.path()));
+        if let Some(marker) = hit {
+            out.push(finding(
+                "WARN",
+                "runtime-in-vault",
+                &format!("{name}/"),
+                format!(
+                    "holds {marker}: a runtime does not belong in the vault; delete or move it"
+                ),
+            ));
+        }
+    }
+    out.sort_by(|a, b| a.path.cmp(&b.path));
+    out
+}
+
+fn first_marker(dir: &Path) -> Option<String> {
+    fs::read_dir(dir).ok()?.flatten().find_map(|k| {
+        let name = k.file_name().to_string_lossy().to_string();
+        let low = name.to_lowercase();
+        let hit = RUNTIME_MARKERS.contains(&low.as_str())
+            || (low.starts_with("pythoncore-") && k.path().is_dir());
+        hit.then_some(name)
+    })
+}
 
 static SHA: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)\b[0-9a-f]{7,40}\b").unwrap());
 static TRACEABLE: LazyLock<Regex> = LazyLock::new(|| {
@@ -103,6 +206,87 @@ mod tests {
         f.iter()
             .map(|f| (f.severity.clone(), f.code.clone()))
             .collect()
+    }
+
+    /// A fresh, empty temp dir unique to one test (tests in one binary share the pid).
+    pub(crate) fn temp_vault(test: &str) -> std::path::PathBuf {
+        let dir = std::env::temp_dir().join(format!("hive-hygiene-{}-{test}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    fn day(s: &str) -> NaiveDate {
+        NaiveDate::parse_from_str(s, "%Y-%m-%d").unwrap()
+    }
+
+    #[test]
+    fn test_inbox_stale_uses_updated_then_mtime_and_skips_own_proposals() {
+        let today = day("2026-12-02");
+        let old = meta(&[("updated", "2026-11-01")]);
+        let fresh = meta(&[("updated", "2026-11-25")]);
+        let none = meta(&[]);
+        let hit = check_inbox_stale("inbox/idea.md", &old, None, today).unwrap();
+        assert_eq!(
+            (hit.severity.as_str(), hit.code.as_str()),
+            ("WARN", "inbox-stale")
+        );
+        assert!(check_inbox_stale("inbox/idea.md", &fresh, None, today).is_none());
+        assert!(check_inbox_stale("inbox/ratchet-01.md", &old, None, today).is_none());
+        assert!(check_inbox_stale("inbox/retire-02.md", &old, None, today).is_none());
+        assert!(check_inbox_stale("projects/x/a.md", &old, None, today).is_none());
+        // mtime fallback, from a real file whose mtime is set back 30 days
+        let dir = temp_vault("inbox");
+        let f = dir.join("n.md");
+        fs::write(&f, "x").unwrap();
+        let back = std::time::SystemTime::now() - std::time::Duration::from_secs(30 * 86400);
+        fs::File::options()
+            .write(true)
+            .open(&f)
+            .unwrap()
+            .set_modified(back)
+            .unwrap();
+        let mtime = file_date(&f);
+        let now = chrono::Local::now().date_naive();
+        assert!(check_inbox_stale("inbox/n.md", &none, mtime, now).is_some());
+        assert!(check_inbox_stale("inbox/n.md", &none, None, now).is_none());
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn test_note_too_long_exemptions() {
+        let long = "x\n".repeat(NOTE_CAP + 1);
+        let ok = "x\n".repeat(NOTE_CAP);
+        assert_eq!(
+            check_note_length("projects/a/notes.md", &long).map(|f| f.code),
+            Some("note-too-long".to_string())
+        );
+        assert!(check_note_length("projects/a/notes.md", &ok).is_none());
+        for exempt in [
+            "journal/2026-12-01.md",
+            "templates/t.md",
+            "codices/c.md",
+            "_meta/playbook.md",
+            "projects/a/playbook.md",
+            "projects/a/_memory.md",
+            "_meta/active-work.md",
+        ] {
+            assert!(check_note_length(exempt, &long).is_none(), "{exempt}");
+        }
+    }
+
+    #[test]
+    fn test_runtime_in_vault_top_level_only() {
+        let v = temp_vault("runtime");
+        fs::create_dir_all(v.join("Python/pythoncore-3.15-64")).unwrap();
+        fs::create_dir_all(v.join("tools/node_modules")).unwrap();
+        fs::create_dir_all(v.join("bin")).unwrap();
+        fs::write(v.join("bin/python.exe"), "").unwrap();
+        fs::create_dir_all(v.join("projects/a/deep/node_modules")).unwrap();
+        fs::write(v.join("pythoncore-x"), "").unwrap();
+        let got: Vec<String> = check_runtime(&v).into_iter().map(|f| f.path).collect();
+        assert_eq!(got, vec!["Python/", "bin/", "tools/"]);
+        let _ = fs::remove_dir_all(&v);
     }
 
     #[test]
