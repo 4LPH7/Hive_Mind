@@ -420,11 +420,16 @@ fn test_score_session_rust_success_and_failure() {
         )
     };
     cite("str-00001", "session-rust-1");
+    // credit lands at the session's Stop, after the outcome is recorded
+    let stop = |session: &str| {
+        ai_hive::scoring::record_cites(&ledger, &vault, session, &Default::default())
+    };
 
     // Score success
     let res =
         ai_hive::scoring::score_session(&ledger, &vault, Some("session-rust-1"), 0, None, None)
             .unwrap();
+    stop("session-rust-1");
     assert!(res.scored);
     assert_eq!(res.reward, 1);
     // ADR 0011: the legacy bare id resolves to the one playbook that holds it and is reported scope-qualified
@@ -455,6 +460,7 @@ fn test_score_session_rust_success_and_failure() {
     let res_fail =
         ai_hive::scoring::score_session(&ledger, &vault, Some("session-rust-2"), 1, None, None)
             .unwrap();
+    stop("session-rust-2");
     assert!(res_fail.scored);
     assert_eq!(res_fail.reward, -1);
 

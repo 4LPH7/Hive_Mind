@@ -99,16 +99,16 @@ pub fn targets(plan: &SessionPlan) -> Vec<(String, String)> {
 }
 
 /// ADR 0011 decision 4 (Stop hook): bare ids the agent wrote that name a bullet this session was shown and
-/// has not cited yet are recorded as one `cite` row, then the session's recorded outcomes are credited again
-/// (tests usually run before the agent's final text). An id shown in two scopes is skipped as ambiguous.
-/// Returns the refs newly cited.
+/// has not cited yet are recorded as one `cite` row; then the latest outcome per HEAD is credited (tests run
+/// before the agent's final text, so this is where credit lands). An id shown in two scopes is skipped as
+/// ambiguous. Returns the refs newly cited.
 pub fn record_cites(
     ledger_path: &Path,
     vault_path: &Path,
     session: &str,
     ids: &BTreeSet<String>,
 ) -> Vec<String> {
-    if ids.is_empty() || crate::ledger::is_anonymous(session) {
+    if crate::ledger::is_anonymous(session) {
         return Vec::new();
     }
     let entries = read_ledger(ledger_path, None, None);
@@ -139,8 +139,8 @@ pub fn record_cites(
             None,
             Some(session),
         );
-        credit_session(ledger_path, vault_path, session, None);
     }
+    credit_session(ledger_path, vault_path, session, None);
     new
 }
 
@@ -264,9 +264,11 @@ fn not_scored(
     }
 }
 
-/// ADR 0011 decision 3: record a test outcome for (session, HEAD) once, then credit the session.
-/// The session is the explicit one, else this process's agent session; an anonymous per-process id is
-/// never scored. A second outcome for the same (session, HEAD) is ignored.
+/// ADR 0011 decision 3: record a test outcome for (session, HEAD). The session is the explicit one, else this
+/// process's agent session; an anonymous per-process id is never scored. A repeat of the latest outcome at
+/// the same (session, HEAD) is ignored; a changed one (red, then green) is recorded and the latest wins.
+/// Nothing is credited here: the Stop hook credits the latest outcome per HEAD once the agent's cites are
+/// in (`record_cites`), so a red run before the fix never charges the lessons that fixed it.
 pub fn score_session(
     ledger_path: &Path,
     vault_path: &Path,
@@ -287,53 +289,51 @@ pub fn score_session(
     }
     let cwd = std::env::current_dir().unwrap_or_default();
     let head = crate::ledger::repo_head(repo_dir.unwrap_or(&cwd));
+    let reward: i64 = if test_exit_code == 0 { 1 } else { -1 };
+    let query = format!("exit_code={test_exit_code};reward={reward}");
     if outcomes(&entries, &session)
         .iter()
-        .any(|o| o.repo_sha == head)
+        .any(|o| o.repo_sha == head && o.query == query)
     {
         let why = format!("already scored at HEAD {head:?}");
         return Ok(not_scored(&session, test_exit_code, project, why));
     }
     let books = load_books(vault_path, &ledger_scopes(&entries, &session, project));
-    let scope = session_plan(&entries, &session, project, &books).scope;
-    let reward: i64 = if test_exit_code == 0 { 1 } else { -1 };
-    // the marker goes first: a crash before the credit loses it, but nothing is ever counted twice
+    let plan = session_plan(&entries, &session, project, &books);
     crate::ledger::record_at_head(
         ledger_path,
         "session_scored",
-        &scope,
-        &format!("exit_code={test_exit_code};reward={reward}"),
+        &plan.scope,
+        &query,
         &[],
         &session,
         &head,
     );
-    let (credited, changes) = credit_session(ledger_path, vault_path, &session, project);
-    let (skills, bullets): (Vec<String>, Vec<String>) =
-        credited.into_iter().partition(|r| r.starts_with("skill:"));
     Ok(ScoredSessionResult {
         session_id: session,
         scored: true,
         reward,
         test_exit_code,
-        bullets,
-        skills: skills
+        // what the next Stop would credit for this outcome
+        bullets: targets(&plan)
             .iter()
-            .map(|s| s.trim_start_matches("skill:").to_string())
+            .map(|(s, id)| scoped_ref(s, id))
             .collect(),
-        scope,
-        changes,
+        skills: plan.skills,
+        scope: plan.scope,
+        changes: 0,
         reason: String::new(),
     })
 }
 
-/// A session's `session_scored` rows, the first per HEAD.
+/// A session's latest `session_scored` row per HEAD (ordered by HEAD).
 fn outcomes<'a>(entries: &'a [LedgerEntry], session: &str) -> Vec<&'a LedgerEntry> {
-    let mut seen = BTreeSet::new();
-    entries
+    let latest: BTreeMap<&str, &LedgerEntry> = entries
         .iter()
         .filter(|e| e.event == "session_scored" && e.session_id == session)
-        .filter(|e| seen.insert(e.repo_sha.clone()))
-        .collect()
+        .map(|e| (e.repo_sha.as_str(), e))
+        .collect();
+    latest.into_values().collect()
 }
 
 /// Credit each recorded outcome of `session` with what it may credit and has not yet credited at that HEAD
@@ -472,10 +472,12 @@ mod tests {
             Some("claude"),
             Some("sess-route-1"),
         );
+        score_session(&ledger, &vault, Some("sess-route-1"), 0, None, None).unwrap();
         let cited = BTreeSet::from(["str-00001".to_string()]);
-        record_cites(&ledger, &vault, "sess-route-1", &cited);
-        let res = score_session(&ledger, &vault, Some("sess-route-1"), 0, None, None).unwrap();
-        assert_eq!(res.bullets, vec!["demo:str-00001".to_string()]);
+        assert_eq!(
+            record_cites(&ledger, &vault, "sess-route-1", &cited),
+            vec!["demo:str-00001".to_string()]
+        );
         let helpful =
             |scope: &str| crate::ace::load(&vault, scope).unwrap()["strategies"][0].helpful;
         assert_eq!((helpful("demo"), helpful("global")), (1, 0));
@@ -539,6 +541,44 @@ mod tests {
         let _ = std::fs::remove_dir_all(&tmp);
     }
 
+    /// TDD order: red then green at the same HEAD, cite at Stop. The latest outcome wins: helpful, not harmful.
+    #[test]
+    fn test_red_then_green_at_same_head_credits_green() {
+        let tmp = std::env::temp_dir().join(format!("hive-score-tdd-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&tmp);
+        let vault = tmp.join("vault");
+        std::fs::create_dir_all(vault.join("projects").join("demo")).unwrap();
+        std::fs::write(
+            vault.join("projects/demo/playbook.md"),
+            "## strategies\n- [str-00001] seen=0 helpful=0 harmful=0 :: lesson\n",
+        )
+        .unwrap();
+        let ledger = tmp.join("ledger.jsonl");
+        let refs = ["demo:str-00001".to_string()];
+        record(
+            &ledger,
+            "inject",
+            "demo",
+            "",
+            &[],
+            &refs,
+            0.0,
+            None,
+            Some("sess-tdd"),
+        );
+        let score = |code| score_session(&ledger, &vault, Some("sess-tdd"), code, None, Some(&tmp));
+        assert!(score(1).unwrap().scored);
+        assert!(
+            score(0).unwrap().scored,
+            "a changed outcome at the same HEAD is recorded"
+        );
+        let cited = BTreeSet::from(["str-00001".to_string()]);
+        record_cites(&ledger, &vault, "sess-tdd", &cited);
+        let b = &crate::ace::load(&vault, "demo").unwrap()["strategies"][0];
+        assert_eq!((b.helpful, b.harmful), (1, 0));
+        let _ = std::fs::remove_dir_all(&tmp);
+    }
+
     /// ADR 0011 decision 3: one outcome per (session, HEAD) never adds counters twice; an anonymous
     /// per-process session is never scored (it would credit whatever session ran last).
     #[test]
@@ -591,6 +631,9 @@ mod tests {
             "{}",
             anon.reason
         );
+        for _ in 0..2 {
+            record_cites(&ledger, &vault, "sess-idem-1", &BTreeSet::new()); // two Stops
+        }
         let helpful = crate::ace::load(&vault, "demo").unwrap()["strategies"][0].helpful;
         assert_eq!(helpful, 1);
         let rows = read_ledger(&ledger, None, None);

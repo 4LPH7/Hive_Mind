@@ -517,7 +517,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                         None,
                     ) {
                         Ok(r) if r.scored => println!(
-                            "pre-commit: scored session {} (exit {}, {} bullets credited)",
+                            "pre-commit: outcome recorded for session {} (exit {}; {} cited bullets credit at Stop)",
                             r.session_id,
                             r.test_exit_code,
                             r.bullets.len()
