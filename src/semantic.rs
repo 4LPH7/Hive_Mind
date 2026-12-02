@@ -1,7 +1,7 @@
 //! Static (model2vec) embeddings compiled into the binary (ADR 0010). Pure Rust, no network, no files.
 
 use model2vec_rs::model::StaticModel;
-use std::sync::LazyLock;
+use std::sync::OnceLock;
 
 /// Model name and pinned revision; stored with every cached vector so a different build re-embeds.
 pub const MODEL_ID: &str = env!("HIVE_SEMANTIC_MODEL_ID");
@@ -10,15 +10,17 @@ static TOKENIZER: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/tokenizer.js
 static WEIGHTS: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/model.safetensors"));
 static CONFIG: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/config.json"));
 
-/// Loaded on first use, so commands that never search do not pay for it.
-static MODEL: LazyLock<StaticModel> = LazyLock::new(|| {
-    StaticModel::from_bytes(TOKENIZER, WEIGHTS, CONFIG, Some(true))
-        .expect("embedded model is verified at build time")
-});
+/// Loaded on first use (ADR 0012: only rescue-mode searches and new notes pay the ~85 ms).
+static MODEL: OnceLock<StaticModel> = OnceLock::new();
 
 /// Unit-length vectors, one per text.
 pub fn embed(texts: &[String]) -> Vec<Vec<f32>> {
-    MODEL.encode(texts)
+    MODEL
+        .get_or_init(|| {
+            StaticModel::from_bytes(TOKENIZER, WEIGHTS, CONFIG, Some(true))
+                .expect("embedded model is verified at build time")
+        })
+        .encode(texts)
 }
 
 pub fn to_blob(v: &[f32]) -> Vec<u8> {

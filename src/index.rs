@@ -95,16 +95,30 @@ const SCHEMA: &str =
         path UNINDEXED, title, meta, body, tokenize='porter unicode61');
      CREATE TABLE IF NOT EXISTS note_vecs(path TEXT PRIMARY KEY, sha TEXT, model TEXT, vec BLOB, head TEXT);";
 
-/// Reciprocal rank fusion constant (ADR 0010).
-pub const RRF_K: f64 = 60.0;
+/// Rescue mode (ADR 0012) runs when BM25 finds nothing or its best hit matches less than this fraction of the
+/// query's content words. Frozen after a grid on eval_golden.json and the synthetic fixture only: every cut from
+/// 0.3 to 0.75 scored the BM25 baseline exactly (dev R@5 29/30, nDCG@5 0.867; fixture MRR 1.0, nDCG@5 0.971);
+/// 0.9 and 1.0 cost dev nDCG@5 0.010. 0.5 is the ADR's starting value, mid-plateau.
+#[cfg(feature = "semantic")]
+const COVERAGE_RESCUE: f64 = 0.5;
+/// Cosine hits below this are dropped in rescue mode. The gibberish query `zzqxv plorbnak` reaches 0.347 on the
+/// real vault (0.179 on the fixture); 0.35..0.50 scored identically on dev and fixture, so 0.40 keeps a 0.05
+/// margin over gibberish while staying as low as the grid allows.
+#[cfg(feature = "semantic")]
+const SIM_FLOOR: f64 = 0.40;
 
-/// Reciprocal rank fusion of ranked path lists, scaled by (k + 1) so rank 1 in a single list scores 1.0.
-pub fn rrf(lists: &[Vec<String>]) -> HashMap<String, f64> {
-    let mut out: HashMap<String, f64> = HashMap::new();
-    for list in lists {
-        for (i, p) in list.iter().enumerate() {
-            *out.entry(p.clone()).or_default() += (RRF_K + 1.0) / (RRF_K + 1.0 + i as f64);
-        }
+/// ADR 0012 ordering in rescue mode: BM25 hits that cover the query, then cosine hits (already above the
+/// similarity floor, best first), then the remaining BM25 hits. Scores are capped so the list stays sorted.
+#[cfg_attr(not(feature = "semantic"), allow(dead_code))]
+fn rescue_merge(bm25: Vec<Hit>, cos: Vec<Hit>, covers: impl Fn(&str) -> bool) -> Vec<Hit> {
+    let (strong, weak): (Vec<Hit>, Vec<Hit>) = bm25.into_iter().partition(|h| covers(&h.path));
+    let mut out = strong;
+    out.extend(cos);
+    out.extend(weak);
+    let mut cap = f64::INFINITY;
+    for h in &mut out {
+        h.score = h.score.min(cap);
+        cap = h.score;
     }
     out
 }
@@ -121,6 +135,23 @@ struct Cand {
     source: String,
     score: f64,
     snippet: String,
+}
+
+impl Cand {
+    fn into_hit(self, score: f64) -> Hit {
+        Hit {
+            path: self.path,
+            title: self.title,
+            project: self.project,
+            r#type: self.ntype,
+            status: self.status,
+            updated: self.updated,
+            agent: self.agent,
+            source: self.source,
+            score: (score * 1000.0).round() / 1000.0,
+            snippet: self.snippet,
+        }
+    }
 }
 
 /// True when the SQLite file is absent (it will be created) or passes PRAGMA quick_check.
@@ -627,21 +658,6 @@ impl Index {
             cands.extend(rows.flatten());
         }
 
-        // ADR 0010: fuse the BM25 list with the cosine list by rank, then apply the same priors.
-        #[cfg(feature = "semantic")]
-        {
-            let cos = self.cosine_top(query, project_filter, fetch_limit)?;
-            let fused = rrf(&[
-                cands.iter().map(|c| c.path.clone()).collect(),
-                cos.iter().map(|c| c.path.clone()).collect(),
-            ]);
-            let have: HashSet<String> = cands.iter().map(|c| c.path.clone()).collect();
-            cands.extend(cos.into_iter().filter(|c| !have.contains(&c.path)));
-            for c in &mut cands {
-                c.score = fused[&c.path];
-            }
-        }
-
         let mut hits = Vec::new();
         for c in cands {
             let mut score =
@@ -649,27 +665,16 @@ impl Index {
             if !project.is_empty() && c.project == project {
                 score *= PROJECT_BOOST;
             }
-            hits.push(Hit {
-                path: c.path,
-                title: c.title,
-                project: c.project,
-                r#type: c.ntype,
-                status: c.status,
-                updated: c.updated,
-                agent: c.agent,
-                source: c.source,
-                score: (score * 1000.0).round() / 1000.0,
-                snippet: c.snippet,
-            });
+            hits.push(c.into_hit(score));
         }
 
         // GOV-02: quarantined inbox proposals / codices never surface (before autocut, like hive.py)
         let rules = crate::policy::load_rules(&self.vault);
-        if !rules.is_empty() {
-            hits.retain(|h| {
-                !crate::policy::note_hidden(&rules, &h.path, &h.source, &h.agent, &h.updated)
-            });
-        }
+        let visible = |h: &Hit| {
+            rules.is_empty()
+                || !crate::policy::note_hidden(&rules, &h.path, &h.source, &h.agent, &h.updated)
+        };
+        hits.retain(&visible);
 
         hits.sort_by(|a, b| {
             b.score
@@ -680,6 +685,27 @@ impl Index {
         if !hits.is_empty() {
             let floor = AUTOCUT_RATIO * hits[0].score;
             hits.retain(|h| h.score >= floor);
+        }
+
+        // ADR 0012: the model is consulted only when BM25 is weak (no hit, or the best hit covers too little of
+        // the query); confident keyword queries never load it.
+        #[cfg(feature = "semantic")]
+        {
+            let covers = |p: &str| coverage.get(p).copied().unwrap_or(0.0) >= COVERAGE_RESCUE;
+            if hits.first().is_none_or(|h| !covers(&h.path)) {
+                let have: HashSet<String> = hits.iter().map(|h| h.path.clone()).collect();
+                let cos: Vec<Hit> = self
+                    .cosine_top(query, project_filter, fetch_limit)?
+                    .into_iter()
+                    .filter(|c| c.score >= SIM_FLOOR && !have.contains(&c.path))
+                    .map(|c| {
+                        let s = c.score;
+                        c.into_hit(s)
+                    })
+                    .filter(&visible)
+                    .collect();
+                hits = rescue_merge(hits, cos, covers);
+            }
         }
 
         hits.truncate(limit);
@@ -867,23 +893,36 @@ mod tests {
         let _ = fs::remove_dir_all(&dir);
     }
 
-    #[test]
-    fn test_rrf_scores_by_rank_in_each_list() {
-        let s = |v: &[&str]| v.iter().map(|x| x.to_string()).collect::<Vec<_>>();
-        let f = rrf(&[s(&["a", "b", "c"]), s(&["c", "a"])]);
-        // a: ranks 1 and 2; b: rank 2 only; c: ranks 3 and 1. Scaled by k + 1 = 61.
-        assert!((f["a"] - (1.0 + 61.0 / 62.0)).abs() < 1e-12);
-        assert!((f["b"] - 61.0 / 62.0).abs() < 1e-12);
-        assert!((f["c"] - (61.0 / 63.0 + 1.0)).abs() < 1e-12);
-        assert!(f["a"] > f["c"] && f["c"] > f["b"]);
+    fn hit(path: &str, score: f64) -> Hit {
+        Hit {
+            path: path.into(),
+            title: String::new(),
+            project: String::new(),
+            r#type: String::new(),
+            status: String::new(),
+            updated: String::new(),
+            agent: String::new(),
+            source: String::new(),
+            score,
+            snippet: String::new(),
+        }
     }
 
-    /// Synthetic paraphrase: the query shares no word with its answer. BM25 alone finds nothing;
-    /// with `semantic`, the fused list ranks the answer first.
+    /// ADR 0012: rescue hits never go above a BM25 hit that covers the query, and scores stay sorted.
     #[test]
-    fn test_paraphrase_query_found_only_by_semantic() {
-        let (mut idx, dir) = vault_with(
-            "para",
+    fn test_rescue_merge_keeps_covering_hits_first() {
+        let bm25 = vec![hit("weak.md", 9.0), hit("covers.md", 5.0)];
+        let cos = vec![hit("near.md", 0.8)];
+        let out = rescue_merge(bm25, cos, |p| p == "covers.md");
+        let paths: Vec<&str> = out.iter().map(|h| h.path.as_str()).collect();
+        assert_eq!(paths[0], "covers.md");
+        assert_eq!(paths.len(), 3);
+        assert!(out.windows(2).all(|w| w[0].score >= w[1].score));
+    }
+
+    fn para_vault(tag: &str) -> (Index, PathBuf) {
+        vault_with(
+            tag,
             &[
                 (
                     "oil.md",
@@ -894,7 +933,14 @@ mod tests {
                 ("tax.md", "# Taxes\nFile the yearly return before April with receipts attached."),
                 ("garden.md", "# Garden\nWater tomatoes at dawn and prune the roses in winter."),
             ],
-        );
+        )
+    }
+
+    /// Synthetic paraphrase: the query shares no word with its answer. BM25 alone finds nothing;
+    /// with `semantic`, the rescue path finds the answer.
+    #[test]
+    fn test_paraphrase_query_found_only_by_semantic() {
+        let (mut idx, dir) = para_vault("para");
         let hits = idx
             .search("automobile servicing schedule", "", 5, "")
             .unwrap();
@@ -904,6 +950,17 @@ mod tests {
         } else {
             assert!(hits.is_empty(), "BM25 shares no word with the answer");
         }
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    /// The similarity floor keeps gibberish empty, and a query BM25 covers is answered by BM25 alone.
+    #[test]
+    fn test_gibberish_is_empty_and_confident_query_is_not_rescued() {
+        let (mut idx, dir) = para_vault("gib");
+        assert!(idx.search("zzqxv plorbnak", "", 5, "").unwrap().is_empty());
+        let hits = idx.search("knead dough starter", "", 5, "").unwrap();
+        let paths: Vec<&str> = hits.iter().map(|h| h.path.as_str()).collect();
+        assert_eq!(paths, ["bread.md"]);
         let _ = fs::remove_dir_all(&dir);
     }
 
