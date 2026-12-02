@@ -239,11 +239,12 @@ pub fn record_errors(ledger: &Path, scope: &str, session: &str, transcript: &Pat
         if !seen.insert(hash.clone()) {
             continue;
         }
-        let snippet: String = text.split_whitespace().collect::<Vec<_>>().join(" ");
-        let snippet: String = snippet.chars().take(ERROR_SNIPPET_CHARS).collect();
-        let hits = if crate::secrets::is_secret(&snippet) {
+        // the secret check runs on the whole text, before the cut: a secret straddling the cut is not kept
+        let normalized = text.split_whitespace().collect::<Vec<_>>().join(" ");
+        let hits = if crate::secrets::is_secret(&normalized) {
             Vec::new()
         } else {
+            let snippet: String = normalized.chars().take(ERROR_SNIPPET_CHARS).collect();
             vec![snippet]
         };
         crate::ledger::record(
@@ -487,6 +488,30 @@ mod tests {
             ("error", hash.as_str())
         );
         assert_eq!(rows[0].hits, vec!["error: no such file src/a.rs"]);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A secret that straddles the snippet cut is not stored: the secret check runs on the whole text.
+    #[test]
+    fn test_secret_straddling_the_snippet_cut_is_not_stored() {
+        let dir = std::env::temp_dir().join(format!("hive-errors-secret-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let (t, ledger) = (dir.join("t.jsonl"), dir.join("ledger.jsonl"));
+        // `ghp_` starts at char 60: the first 80 chars hold 16 of its 20+ token characters, the whole text 30
+        let text = format!("{} ghp_{}", "e".repeat(59), "A".repeat(30));
+        let result = line(
+            serde_json::json!({"type": "tool_result", "tool_use_id": "u", "is_error": true, "content": text}),
+        );
+        std::fs::write(&t, result).unwrap();
+        assert_eq!(record_errors(&ledger, "demo", "sess-secret", &t).len(), 1);
+        let rows = crate::ledger::read_ledger(&ledger, None, None);
+        assert_eq!(rows.len(), 1);
+        assert!(
+            rows[0].hits.is_empty(),
+            "no snippet for a secret: {:?}",
+            rows[0].hits
+        );
         let _ = std::fs::remove_dir_all(&dir);
     }
 
