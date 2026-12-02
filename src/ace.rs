@@ -674,8 +674,32 @@ fn snippet(content: &str) -> String {
     }
 }
 
-/// ADR 0011 decision 7: every new lesson must cite its failure; `ledger` tells which sessions failed. All
-/// problems are reported at once and nothing is applied.
+/// ADR 0011 decision 9: the first bullet in any section (SECTIONS order, then playbook order) with the same
+/// polarity as `content` and >= MIN_SHARED_ANCHORS shared anchors, as (section, id, shared anchors).
+fn duplicate_of(
+    sections: &HashMap<String, Vec<Bullet>>,
+    content: &str,
+) -> Option<(&'static str, String, Vec<String>)> {
+    let mine = crate::quorum::anchors(content);
+    if mine.len() < crate::quorum::MIN_SHARED_ANCHORS {
+        return None;
+    }
+    let neg = crate::quorum::polarity(content);
+    SECTIONS.iter().find_map(|&(name, _)| {
+        sections.get(name).into_iter().flatten().find_map(|b| {
+            let shared: Vec<String> = crate::quorum::anchors(&b.content)
+                .intersection(&mine)
+                .cloned()
+                .collect();
+            (shared.len() >= crate::quorum::MIN_SHARED_ANCHORS
+                && crate::quorum::polarity(&b.content) == neg)
+                .then(|| (name, b.id.clone(), shared))
+        })
+    })
+}
+
+/// ADR 0011 decisions 7 and 9: every new lesson must cite its failure (`ledger` tells which sessions failed)
+/// and must not restate a bullet of any section. All problems are reported at once and nothing is applied.
 fn check_adds(
     sections: &HashMap<String, Vec<Bullet>>,
     ops: &DeltaOps,
@@ -684,6 +708,19 @@ fn check_adds(
     let mut failing: Option<std::collections::BTreeSet<String>> = None;
     let mut errors = Vec::new();
     for (sec, a) in new_adds(sections, ops) {
+        if let Some((dsec, id, shared)) = duplicate_of(sections, &a.content) {
+            let shared = shared
+                .iter()
+                .map(|s| format!("`{s}`"))
+                .collect::<Vec<_>>()
+                .join(", ");
+            errors.push(format!(
+                "ADD rejected ({sec}: \"{}\"): duplicates {id} ({dsec}), same polarity, shares {shared}; \
+                 TAG {id} helpful instead of adding a second lesson",
+                snippet(&a.content)
+            ));
+            continue;
+        }
         let r = a.failure_ref.as_deref().unwrap_or("").trim();
         let failing = failing.get_or_insert_with(|| {
             crate::scoring::failing_sessions(&crate::ledger::read_ledger(ledger, None, None))
@@ -1289,6 +1326,64 @@ mod tests {
         .unwrap();
         let m = crate::quorum::load(&mf);
         assert_eq!(m.len(), 2, "second ADD got a fresh id: {m:?}");
+        let _ = std::fs::remove_dir_all(&vault);
+    }
+
+    /// ADR 0011 decision 9: an ADD restating a bullet of another section (same polarity, >= 2 shared anchors)
+    /// is rejected naming it; opposite polarity is a QUOR-04 conflict, not a duplicate, and is added.
+    #[test]
+    fn test_cross_section_duplicate_is_rejected_naming_the_existing_id() {
+        let vault = std::env::temp_dir().join(format!("hive-ace-dup-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&vault);
+        std::fs::create_dir_all(vault.join("_meta")).unwrap();
+        std::fs::write(
+            vault.join("_meta").join("playbook.md"),
+            "## strategies\n- [str-00001] seen=1 helpful=0 harmful=0 :: rebuild with `hive index` before `hive_search` after a pull\n\
+             ## commands\n- [cmd-00001] seen=1 helpful=0 harmful=0 :: run `cargo test` with --target-dir set\n",
+        )
+        .unwrap();
+        let ledger = vault.join("ledger.jsonl");
+        let add = |sec: &str, c: &str| {
+            parse_delta(&format!(
+                r#"{{"add":[{{"section":"{sec}","content":"{c}","failure_ref":"commit:448a90f"}}]}}"#
+            ))
+            .unwrap()
+        };
+        let err = apply_with_lock(
+            &vault,
+            &ledger,
+            "global",
+            &add(
+                "commands",
+                "call `hive_search` only after `hive index` finished",
+            ),
+        )
+        .unwrap_err();
+        assert!(
+            err.contains("duplicates str-00001 (strategies), same polarity, shares `hive index`, `hive_search`"),
+            "{err}"
+        );
+        assert!(err.contains("TAG str-00001 helpful"), "{err}");
+        // opposite polarity: a conflict for QUOR-04 to report, not a duplicate
+        apply_with_lock(
+            &vault,
+            &ledger,
+            "global",
+            &add(
+                "pitfalls",
+                "never call `hive_search` before `hive index` finished",
+            ),
+        )
+        .unwrap();
+        // one shared anchor is not enough
+        apply_with_lock(
+            &vault,
+            &ledger,
+            "global",
+            &add("pitfalls", "`hive index` is slow on a cold disk"),
+        )
+        .unwrap();
+        assert_eq!(super::load(&vault, "global").unwrap()["pitfalls"].len(), 2);
         let _ = std::fs::remove_dir_all(&vault);
     }
 

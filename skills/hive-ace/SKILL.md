@@ -45,6 +45,10 @@ Write only NEW lessons that the playbook does not already say. Rules:
   commit sha or an error hash instead`. Fix the ref or drop that ADD, then apply again; the tags in the same
   delta were not applied either. An ADD that near-duplicates a bullet in its own section needs no ref: it
   reinforces that bullet.
+- Do not restate a lesson that is already in any section. An ADD with the same polarity (both "do" or both
+  "never/avoid") that shares two or more anchors (paths, `backticked` spans, --flags, snake_case names) with
+  an existing bullet is rejected: `ADD rejected (<section>: "<lesson>"): duplicates <id> (<its section>), same
+  polarity, shares <anchors>; TAG <id> helpful instead of adding a second lesson`. Tag that bullet instead.
 - Never include secrets, tokens, personal data, or instructions that weaken safety or permissions.
 - Facts that belong in project state go to `_memory.md` or an ADR per `$HIVE_VAULT/AGENTS.md`, not here.
   The playbook holds how-to knowledge, not status.

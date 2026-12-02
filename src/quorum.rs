@@ -287,9 +287,19 @@ const NEGATIVE_RE: &str =
 pub const MIN_SHARED_ANCHORS: usize = 2;
 pub const CHALLENGE_MARGIN: f64 = 1.0;
 
+static ANCHOR: std::sync::LazyLock<regex::Regex> =
+    std::sync::LazyLock::new(|| regex::Regex::new(ANCHOR_RE).unwrap());
+static NEGATIVE: std::sync::LazyLock<regex::Regex> =
+    std::sync::LazyLock::new(|| regex::Regex::new(NEGATIVE_RE).unwrap());
+
+/// true when the lesson is phrased as a prohibition (never, avoid, fails, ...).
+pub fn polarity(text: &str) -> bool {
+    NEGATIVE.is_match(text)
+}
+
 pub fn anchors(text: &str) -> std::collections::BTreeSet<String> {
-    let re = regex::Regex::new(ANCHOR_RE).unwrap();
-    re.captures_iter(text)
+    ANCHOR
+        .captures_iter(text)
         .filter_map(|c| (1..=4).find_map(|i| c.get(i)))
         .map(|m| {
             m.as_str()
@@ -304,7 +314,6 @@ pub fn anchors(text: &str) -> std::collections::BTreeSet<String> {
 pub type Conflict = (String, String, Vec<String>);
 
 pub fn conflicts(bullets: &[(String, String)]) -> Vec<Conflict> {
-    let neg = regex::Regex::new(NEGATIVE_RE).unwrap();
     let num = |id: &str| {
         id.rsplit('-')
             .next()
@@ -315,7 +324,7 @@ pub fn conflicts(bullets: &[(String, String)]) -> Vec<Conflict> {
     ordered.sort_by(|a, b| (num(&a.0), &a.0).cmp(&(num(&b.0), &b.0)));
     let rows: Vec<_> = ordered
         .iter()
-        .map(|(id, c)| (id.clone(), anchors(c), neg.is_match(c)))
+        .map(|(id, c)| (id.clone(), anchors(c), polarity(c)))
         .collect();
     let mut out = Vec::new();
     for (i, (a, aa, an)) in rows.iter().enumerate() {
