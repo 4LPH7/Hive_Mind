@@ -438,13 +438,15 @@ pub fn trusted_outcome(e: &LedgerEntry) -> bool {
     e.event == "session_scored" && VIAS[..3].contains(&e.via.as_str())
 }
 
-/// Sessions with at least one failing (`exit_code` != 0) trusted `session_scored` row: the ones a lesson may
-/// cite as `session:<id>` (ADR 0011 decision 7).
+/// Sessions with at least one failing (`exit_code` != 0) `testcache` row, i.e. a command `hive ledger score-run`
+/// ran and recorded with its real exit code: the only ones a lesson may cite as `session:<id>` (ADR 0011
+/// decision 7). Hook and pre-commit failures are not citable.
 pub fn failing_sessions(entries: &[LedgerEntry]) -> BTreeSet<String> {
     entries
         .iter()
         .filter(|e| {
             trusted_outcome(e)
+                && e.via == "testcache"
                 && e.query.starts_with("exit_code=")
                 && !e.query.starts_with("exit_code=0;")
         })
