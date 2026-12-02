@@ -398,6 +398,10 @@ pub struct TagOp {
     /// QUOR-02: evidence hint, `test_pass` from a passing scored session. Trusted-only, like `session`.
     #[serde(skip_deserializing)]
     pub evidence: Option<String>,
+    /// Compensating tag: subtract helpful/harmful (never below 0) to undo an earlier credit that a later
+    /// outcome at the same (session, HEAD) replaced. Trusted-only: a delta can never decrement.
+    #[serde(skip_deserializing)]
+    pub undo: bool,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -423,6 +427,11 @@ pub fn parse_delta(json_str: &str) -> Result<DeltaOps, String> {
     .map_err(|e| format!("bad native delta: {e}"))?;
     let mut adds = ops.add.take().unwrap_or_default();
     let mut tags = ops.tag.take().unwrap_or_default();
+    // a delta only ever adds evidence: zero or negative counts are dropped, never applied as decrements
+    for t in tags.iter_mut() {
+        t.helpful = t.helpful.filter(|n| *n > 0);
+        t.harmful = t.harmful.filter(|n| *n > 0);
+    }
     let list = |k: &str| {
         v.get(k)
             .and_then(|x| x.as_array())
@@ -457,6 +466,7 @@ pub fn parse_delta(json_str: &str) -> Result<DeltaOps, String> {
                         harmful,
                         session: None, // trusted-only fields are dropped at this boundary
                         evidence: None,
+                        undo: false,
                     });
                 }
             }
@@ -549,19 +559,20 @@ pub fn apply_reserving(
             for bullets in sections.values_mut() {
                 if let Some(b) = bullets.iter_mut().find(|b| b.id == t.id) {
                     found = true;
+                    let sign = if t.undo { -1 } else { 1 };
                     if let Some(h) = t.helpful {
-                        b.helpful += h;
+                        b.helpful = (b.helpful + sign * h).max(0);
                         b.seen = b.seen.max(b.helpful + b.harmful);
                         changed += 1;
                     }
                     if let Some(h) = t.harmful {
-                        b.harmful += h;
+                        b.harmful = (b.harmful + sign * h).max(0);
                         b.seen = b.seen.max(b.helpful + b.harmful);
                         changed += 1;
                     }
                 }
             }
-            if !found && t.id.starts_with("skill:") {
+            if !found && !t.undo && t.id.starts_with("skill:") {
                 let tag_str = if t.helpful.unwrap_or(0) > 0 {
                     "helpful"
                 } else {
@@ -865,7 +876,7 @@ pub fn apply_with_lock(
         .tag
         .iter()
         .flatten()
-        .filter(|t| t.helpful.unwrap_or(0) > 0 && after.contains(&t.id))
+        .filter(|t| !t.undo && t.helpful.unwrap_or(0) > 0 && after.contains(&t.id))
         .map(|t| crate::quorum::Tag {
             id: t.id.clone(),
             session: t.session.clone().unwrap_or_else(|| session.clone()),
@@ -1603,6 +1614,13 @@ mod tests {
         let ops = parse_delta(native).unwrap();
         assert_eq!(ops.add.unwrap()[0].section, "commands");
         assert_eq!(ops.tag.unwrap()[0].harmful, Some(1));
+        let neg = r#"{"tag":[{"id":"a","helpful":-3,"harmful":0,"undo":true}]}"#;
+        let t = &parse_delta(neg).unwrap().tag.unwrap()[0];
+        assert_eq!(
+            (t.helpful, t.harmful, t.undo),
+            (None, None, false),
+            "no decrement"
+        );
 
         assert!(parse_delta(r#"{"adds":[]}"#).is_err());
         assert!(parse_delta(r#"{"operations":[{"type":"DELETE"}]}"#).is_err());

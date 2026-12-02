@@ -99,8 +99,9 @@ pub fn targets(plan: &SessionPlan) -> Vec<(String, String)> {
 }
 
 /// ADR 0011 decision 4 (Stop hook): bare ids the agent wrote that name a bullet this session was shown and
-/// has not cited yet are recorded as one `cite` row; then the latest outcome per HEAD is credited (tests run
-/// before the agent's final text, so this is where credit lands). An id shown in two scopes is skipped as
+/// has not cited yet are recorded as one `cite` row; then the latest outcome per HEAD is credited, replacing
+/// an earlier outcome's credit at that HEAD (tests run before the agent's final text, so this is where
+/// credit lands; `credit_session`). An id shown in two scopes is skipped as
 /// ambiguous. Returns the refs newly cited.
 pub fn record_cites(
     ledger_path: &Path,
@@ -198,7 +199,9 @@ fn ledger_scopes(entries: &[LedgerEntry], session: &str, project: Option<&str>) 
     scopes.into_iter().collect()
 }
 
-/// Tag each (scope, id) target once in its own playbook; skills in `skill_scope`. Returns the change count.
+/// Tag each (scope, id) target once in its own playbook; skills in `skill_scope`. Each `replaced` target first
+/// has the other polarity's earlier credit undone (never below 0). Returns the change count.
+#[allow(clippy::too_many_arguments)]
 pub fn apply_credit(
     vault: &Path,
     ledger: &Path,
@@ -207,6 +210,7 @@ pub fn apply_credit(
     targets: &[(String, String)],
     skills: &[String],
     skill_scope: &str,
+    replaced: &[(String, String)],
 ) -> usize {
     let tag = |id: String, session: Option<String>, evidence| crate::ace::TagOp {
         id,
@@ -214,8 +218,22 @@ pub fn apply_credit(
         harmful: (!success).then_some(1),
         session,
         evidence,
+        undo: false,
     };
     let mut by_scope: BTreeMap<String, Vec<crate::ace::TagOp>> = BTreeMap::new();
+    for (s, id) in replaced {
+        by_scope
+            .entry(s.clone())
+            .or_default()
+            .push(crate::ace::TagOp {
+                id: id.clone(),
+                helpful: (!success).then_some(1),
+                harmful: success.then_some(1),
+                session: None,
+                evidence: None,
+                undo: true,
+            });
+    }
     for (s, id) in targets {
         // QUOR-02: a passing test run in the bullet's session is the strongest evidence
         let evidence = success.then(|| "test_pass".to_string());
@@ -269,7 +287,8 @@ fn not_scored(
 /// process's agent session; an anonymous per-process id is never scored. A repeat of the latest outcome at
 /// the same (session, HEAD) is ignored; a changed one (red, then green) is recorded and the latest wins.
 /// Nothing is credited here: the Stop hook credits the latest outcome per HEAD once the agent's cites are
-/// in (`record_cites`), so a red run before the fix never charges the lessons that fixed it.
+/// in (`record_cites`); when a Stop already credited an earlier outcome at that HEAD (red, Stop, green), the
+/// next Stop replaces that credit. `bullets` lists exactly what that next Stop changes for this outcome.
 pub fn score_session(
     ledger_path: &Path,
     vault_path: &Path,
@@ -310,16 +329,18 @@ pub fn score_session(
         &session,
         &head,
     );
+    // what the next Stop credits for this outcome (skills are reported separately)
+    let bullets = pending_credit(&entries, &session, &head, reward > 0, &eligible(&plan))
+        .into_iter()
+        .map(|(r, _)| r)
+        .filter(|r| !r.starts_with("skill:"))
+        .collect();
     Ok(ScoredSessionResult {
         session_id: session,
         scored: true,
         reward,
         test_exit_code,
-        // what the next Stop would credit for this outcome
-        bullets: targets(&plan)
-            .iter()
-            .map(|(s, id)| scoped_ref(s, id))
-            .collect(),
+        bullets,
         skills: plan.skills,
         scope: plan.scope,
         changes: 0,
@@ -351,8 +372,52 @@ fn outcomes<'a>(entries: &'a [LedgerEntry], session: &str) -> Vec<&'a LedgerEntr
     latest.into_values().collect()
 }
 
-/// Credit each recorded outcome of `session` with what it may credit and has not yet credited at that HEAD
-/// (`credit` rows, written before the playbook changes). Returns (refs credited now, playbook changes).
+fn is_pass(query: &str) -> bool {
+    query.starts_with("exit_code=0;")
+}
+
+/// Bullet refs (`scope:id`) a plan may credit, then its skills (`skill:<name>`).
+fn eligible(plan: &SessionPlan) -> Vec<String> {
+    targets(plan)
+        .iter()
+        .map(|(s, id)| scoped_ref(s, id))
+        .chain(plan.skills.iter().map(|s| format!("skill:{s}")))
+        .collect()
+}
+
+/// What crediting an outcome (`success`) at `head` would change: each eligible ref whose effective credit at
+/// that HEAD (the latest `credit` row naming it) is missing or has the other polarity, with that replaced
+/// polarity. Skill feedback rows cannot be undone, so a skill keeps its first credit.
+pub fn pending_credit(
+    entries: &[LedgerEntry],
+    session: &str,
+    head: &str,
+    success: bool,
+    eligible: &[String],
+) -> Vec<(String, Option<bool>)> {
+    let mut effective: BTreeMap<&str, bool> = BTreeMap::new();
+    for e in entries
+        .iter()
+        .filter(|e| e.event == "credit" && e.session_id == session && e.repo_sha == head)
+    {
+        for r in &e.injected_bullets {
+            effective.insert(r, is_pass(&e.query));
+        }
+    }
+    eligible
+        .iter()
+        .filter_map(|r| {
+            let prev = effective.get(r.as_str()).copied();
+            let skill_done = prev.is_some() && r.starts_with("skill:");
+            (prev != Some(success) && !skill_done).then(|| (r.clone(), prev))
+        })
+        .collect()
+}
+
+/// Credit the latest outcome of `session` per HEAD: refs it may credit and that have no credit at that HEAD
+/// are tagged; refs credited by an earlier outcome of the other polarity (red, Stop, then green) have that
+/// tag undone and the new one applied, so counters reflect only the latest outcome. `credit` rows are written
+/// before the playbook changes. Returns (refs credited now, playbook changes).
 pub fn credit_session(
     ledger_path: &Path,
     vault_path: &Path,
@@ -362,27 +427,20 @@ pub fn credit_session(
     let entries = read_ledger(ledger_path, None, None);
     let books = load_books(vault_path, &ledger_scopes(&entries, session, project));
     let plan = session_plan(&entries, session, project, &books);
-    let eligible: Vec<String> = targets(&plan)
-        .iter()
-        .map(|(s, id)| scoped_ref(s, id))
-        .chain(plan.skills.iter().map(|s| format!("skill:{s}")))
-        .collect();
+    let eligible = eligible(&plan);
     let (mut credited, mut changes) = (Vec::new(), 0);
     for o in outcomes(&entries, session) {
-        let done: BTreeSet<&String> = entries
-            .iter()
-            .filter(|e| e.event == "credit" && e.session_id == session && e.repo_sha == o.repo_sha)
-            .flat_map(|e| &e.injected_bullets)
-            .collect();
-        let new: Vec<String> = eligible
-            .iter()
-            .filter(|r| !done.contains(r))
-            .cloned()
-            .collect();
-        if new.is_empty() {
+        let success = is_pass(&o.query);
+        let todo = pending_credit(&entries, session, &o.repo_sha, success, &eligible);
+        if todo.is_empty() {
             continue;
         }
-        let success = o.query.starts_with("exit_code=0;");
+        let new: Vec<String> = todo.iter().map(|(r, _)| r.clone()).collect();
+        let replaced: Vec<(String, String)> = todo
+            .iter()
+            .filter(|(_, prev)| prev.is_some())
+            .filter_map(|(r, _)| split_ref(r).map(|(s, id)| (s.to_string(), id.to_string())))
+            .collect();
         crate::ledger::record_at_head(
             ledger_path,
             "credit",
@@ -408,6 +466,7 @@ pub fn credit_session(
             &bullets,
             &skills,
             &plan.scope,
+            &replaced,
         );
         for r in new {
             if !credited.contains(&r) {
@@ -600,6 +659,66 @@ mod tests {
         let b = &crate::ace::load(&vault, "demo").unwrap()["strategies"][0];
         assert_eq!((b.helpful, b.harmful), (1, 0));
         let _ = std::fs::remove_dir_all(&tmp);
+    }
+
+    /// TDD across turns: red, Stop (credits red), green, Stop at the same HEAD. The later outcome replaces
+    /// the earlier credit: helpful=1 harmful=0, one effective credit, and `ledger score` reports what the next
+    /// Stop credits.
+    #[test]
+    fn test_stop_between_red_and_green_replaces_the_red_credit() {
+        let tmp = std::env::temp_dir().join(format!("hive-score-tdd2-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&tmp);
+        let vault = tmp.join("vault");
+        std::fs::create_dir_all(vault.join("projects").join("demo")).unwrap();
+        std::fs::write(
+            vault.join("projects/demo/playbook.md"),
+            "## strategies\n- [str-00001] seen=0 helpful=0 harmful=0 :: lesson\n",
+        )
+        .unwrap();
+        let ledger = tmp.join("ledger.jsonl");
+        let refs = ["demo:str-00001".to_string()];
+        record(
+            &ledger,
+            "inject",
+            "demo",
+            "",
+            &[],
+            &refs,
+            0.0,
+            None,
+            Some("sess-tdd2"),
+        );
+        let score =
+            |code| score_session(&ledger, &vault, Some("sess-tdd2"), code, None, Some(&tmp));
+        let cited = BTreeSet::from(["str-00001".to_string()]);
+        let counters = || {
+            let b = &crate::ace::load(&vault, "demo").unwrap()["strategies"][0];
+            (b.helpful, b.harmful)
+        };
+        assert!(score(1).unwrap().bullets.is_empty(), "not cited yet");
+        record_cites(&ledger, &vault, "sess-tdd2", &cited);
+        assert_eq!(counters(), (0, 1), "stop 1 credits the red run");
+        let green = score(0).unwrap();
+        assert_eq!(green.bullets, refs.to_vec(), "the next Stop replaces it");
+        record_cites(&ledger, &vault, "sess-tdd2", &cited);
+        assert_eq!(
+            counters(),
+            (1, 0),
+            "the latest outcome replaced the red credit"
+        );
+        record_cites(&ledger, &vault, "sess-tdd2", &cited);
+        assert_eq!(counters(), (1, 0), "a third Stop changes nothing");
+        let rows = read_ledger(&ledger, None, None);
+        let pending = pending_credit(&rows, "sess-tdd2", &repo_head_of(&rows), true, &refs);
+        assert!(pending.is_empty(), "one effective credit, green");
+        let _ = std::fs::remove_dir_all(&tmp);
+    }
+
+    fn repo_head_of(rows: &[LedgerEntry]) -> String {
+        rows.iter()
+            .find(|e| e.event == "session_scored")
+            .map(|e| e.repo_sha.clone())
+            .unwrap_or_default()
     }
 
     /// ADR 0011 decision 3: one outcome per (session, HEAD) never adds counters twice; an anonymous
