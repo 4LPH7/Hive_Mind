@@ -102,6 +102,21 @@ pub fn snapshot(vault: &Path, paths: &[PathBuf]) -> Result<String, String> {
     if rels.is_empty() {
         return Ok("snapshot: no vault paths to commit".into());
     }
+    // An unattended commit gets no human look: refuse before staging anything when a note holds what the
+    // shared secret pattern (the one lint's secret-detected uses) calls a credential.
+    let leaked: Vec<&str> = rels
+        .iter()
+        .filter(|r| {
+            std::fs::read_to_string(vault.join(r)).is_ok_and(|t| crate::secrets::is_secret(&t))
+        })
+        .map(String::as_str)
+        .collect();
+    if !leaked.is_empty() {
+        return Err(format!(
+            "snapshot refused: suspected secret in {}; remove it, then commit by hand",
+            leaked.join(", ")
+        ));
+    }
     let with = |head: &[&'static str], tail: &[String]| -> Vec<String> {
         head.iter()
             .map(|s| s.to_string())

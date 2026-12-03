@@ -281,6 +281,13 @@ mod tests {
         let resp = handle_rpc(&mut idx, &init_req).unwrap();
         assert_eq!(resp["result"]["protocolVersion"], "2026-07-28");
         assert_eq!(resp["result"]["serverInfo"]["name"], "hive");
+        let version = resp["result"]["serverInfo"]["version"].as_str().unwrap();
+        assert_eq!(
+            version,
+            crate::VERSION,
+            "MCP and --version report one version"
+        );
+        assert!(version.starts_with(concat!(env!("CARGO_PKG_VERSION"), "+")));
 
         let list_req = json!({
             "jsonrpc": "2.0",

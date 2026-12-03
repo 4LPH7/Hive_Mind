@@ -14,8 +14,7 @@ use std::path::PathBuf;
 mod subcommands;
 use subcommands::*;
 
-/// `2.8.1+<short HEAD>[-dirty]`: the package version plus the commit it was built from (build.rs).
-const VERSION: &str = concat!(env!("CARGO_PKG_VERSION"), "+", env!("HIVE_GIT_SHA"));
+use ai_hive::VERSION;
 
 #[derive(Parser)]
 #[command(
@@ -196,40 +195,41 @@ enum Commands {
     },
 }
 
-/// The hook JSON a client pipes to a hook; nothing when stdin is a terminal (a manual run).
-fn hook_input() -> ai_hive::hooks::HookInput {
-    use std::io::{IsTerminal, Read};
-    let mut buf = String::new();
-    if !std::io::stdin().is_terminal() {
-        let _ = std::io::stdin().read_to_string(&mut buf);
-    }
-    ai_hive::hooks::HookInput::parse(&buf)
-}
-
-/// Read a user-supplied input file (delta, codex or handoff record) and name it on failure,
-/// so a missing file is not reported as a bare `Os { code: 2, kind: NotFound }`.
-fn read_input(path: &std::path::Path, command: &str) -> Result<String, String> {
-    fs::read_to_string(path).map_err(|e| {
-        format!(
-            "{command}: cannot read {}: {e} (create the file first, in an earlier step)",
-            path.display()
-        )
-    })
-}
-
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let args: Vec<String> = std::env::args().collect();
     if args.len() <= 1 {
         // Default to serve when invoked with no arguments
+        ai_hive::common::preflight(&ai_hive::common::active_config(), None)?;
         return serve(None, None).map_err(|e| e.into());
     } else {
         let cli = Cli::parse();
         let cfg = load_config(cli.vault, cli.projects, cli.db, cli.config.as_deref());
         ai_hive::common::set_config(cfg.clone());
-        match cli.command.unwrap_or(Commands::Serve {
+        let command = cli.command.unwrap_or(Commands::Serve {
             vault: None,
             db: None,
-        }) {
+        });
+        let vault_override = match &command {
+            Commands::Serve { vault, .. } | Commands::Lint { vault, .. } => vault.as_deref(),
+            _ => None,
+        };
+        if let Err(e) = ai_hive::common::preflight(&cfg, vault_override) {
+            // a hook never fails the session; hook-start tells the agent instead, so lost memory is not silent
+            match &command {
+                Commands::Ace {
+                    cmd: AceCommands::HookStart { .. },
+                } => {
+                    let text = format!("Hive memory is OFF for this session: {e}");
+                    println!("{}", ai_hive::hooks::session_context(&hook_input(), text));
+                }
+                Commands::Ace {
+                    cmd: AceCommands::HookStop { .. },
+                } => eprintln!("{e}"),
+                _ => return Err(e.into()),
+            }
+            return Ok(());
+        }
+        match command {
             Commands::Serve { vault, db } => {
                 serve(vault.or(Some(cfg.vault)), db.or(Some(cfg.db)))?;
             }

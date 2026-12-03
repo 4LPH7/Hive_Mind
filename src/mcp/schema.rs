@@ -8,7 +8,8 @@ use crate::index::MAX_SEARCH_LIMIT;
 use serde_json::{json, Value};
 
 pub const SERVER_NAME: &str = "hive";
-pub const SERVER_VERSION: &str = "1.2.0";
+/// The binary's own version (was a hardcoded "1.2.0" until 2.9.1).
+pub const SERVER_VERSION: &str = crate::VERSION;
 pub const MODERN_VERSIONS: &[&str] = &["2026-07-28"];
 pub const LEGACY_VERSIONS: &[&str] = &["2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05"];
 pub const META_VERSION: &str = "io.modelcontextprotocol/protocolVersion";

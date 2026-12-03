@@ -318,39 +318,13 @@ pub fn load_config(
     let db = cli_db
         .or_else(|| std::env::var("HIVE_DB").ok().map(PathBuf::from))
         .or_else(|| toml_data.get("db").map(PathBuf::from))
-        .unwrap_or_else(|| {
-            if cfg!(windows) {
-                let base = std::env::var("LOCALAPPDATA")
-                    .or_else(|_| std::env::var("TEMP"))
-                    .map(PathBuf::from)
-                    .unwrap_or_else(|_| PathBuf::from("."));
-                base.join("hive").join("hive.sqlite")
-            } else {
-                let cache = std::env::var("XDG_CACHE_HOME")
-                    .map(PathBuf::from)
-                    .unwrap_or_else(|_| PathBuf::from(&home).join(".cache"));
-                cache.join("hive").join("hive.sqlite")
-            }
-        });
+        .unwrap_or_else(|| state_dir().join("hive.sqlite"));
 
     let ledger = std::env::var("HIVE_LEDGER")
         .ok()
         .map(PathBuf::from)
         .or_else(|| toml_data.get("ledger").map(PathBuf::from))
-        .unwrap_or_else(|| {
-            if cfg!(windows) {
-                let base = std::env::var("LOCALAPPDATA")
-                    .or_else(|_| std::env::var("TEMP"))
-                    .map(PathBuf::from)
-                    .unwrap_or_else(|_| PathBuf::from("."));
-                base.join("hive").join("ledger.jsonl")
-            } else {
-                let cache = std::env::var("XDG_CACHE_HOME")
-                    .map(PathBuf::from)
-                    .unwrap_or_else(|_| PathBuf::from(&home).join(".cache"));
-                cache.join("hive").join("ledger.jsonl")
-            }
-        });
+        .unwrap_or_else(|| state_dir().join("ledger.jsonl"));
 
     HiveConfig {
         vault,
@@ -358,6 +332,65 @@ pub fn load_config(
         db,
         ledger,
     }
+}
+
+/// Where the index, ledger, hook state and artifact cache live unless config.toml or env say otherwise.
+/// Windows: `%USERPROFILE%\.local\state\hive`, not `%LOCALAPPDATA%`: the Claude desktop app (MSIX) redirects
+/// files it creates under AppData to its private package store, so a SQLite WAL or hook state written there
+/// is invisible to every other client. Elsewhere: `$XDG_CACHE_HOME/hive` (`~/.cache/hive`).
+pub fn state_dir() -> PathBuf {
+    let env = |k: &str| {
+        std::env::var(k)
+            .ok()
+            .filter(|v| !v.is_empty())
+            .map(PathBuf::from)
+    };
+    let home = env("USERPROFILE").or_else(|| env("HOME"));
+    let base = if cfg!(windows) {
+        home.map(|h| h.join(".local").join("state"))
+    } else {
+        env("XDG_CACHE_HOME").or_else(|| home.map(|h| h.join(".cache")))
+    };
+    base.unwrap_or_else(std::env::temp_dir).join("hive")
+}
+
+/// Fail closed: the vault must be an existing folder. Before 2.9.1 a missing `vault` line silently gave every
+/// client an empty `~/Documents/Vault`, i.e. agents with no memory and no error.
+pub fn require_vault(vault: &Path) -> Result<(), String> {
+    if vault.is_dir() {
+        return Ok(());
+    }
+    Err(format!(
+        "hive: vault {} is not a folder. Set vault = \"<path>\" in ~/.config/hive/config.toml, or HIVE_VAULT, \
+         or --vault.",
+        vault.display()
+    ))
+}
+
+/// One-time upgrade hint: the ledger now defaults to `state_dir()`, but a pre-2.9.1 ledger still sits in
+/// `<legacy_base>/hive/ledger.jsonl`. Some(text) only when `ledger` is that default, absent, and the old one exists.
+pub fn legacy_ledger_notice(ledger: &Path, legacy_base: Option<&Path>) -> Option<String> {
+    let old = legacy_base?.join("hive").join("ledger.jsonl");
+    let moved = ledger == state_dir().join("ledger.jsonl") && !ledger.exists() && old.is_file();
+    moved.then(|| {
+        format!(
+            "hive: the ledger moved out of AppData in 2.9.1. Move {} to {} (or set ledger = \"<path>\" in \
+             config.toml) to keep its history.",
+            old.display(),
+            ledger.display()
+        )
+    })
+}
+
+/// Run by `main` before any command: refuse a missing vault (`vault_override` = a command's own `--vault`
+/// argument) and print the legacy-ledger hint on stderr.
+pub fn preflight(cfg: &HiveConfig, vault_override: Option<&Path>) -> Result<(), String> {
+    require_vault(vault_override.unwrap_or(&cfg.vault))?;
+    let legacy_base = std::env::var_os("LOCALAPPDATA").map(PathBuf::from);
+    if let Some(note) = legacy_ledger_notice(&cfg.ledger, legacy_base.as_deref()) {
+        eprintln!("{note}");
+    }
+    Ok(())
 }
 
 static ACTIVE: std::sync::OnceLock<HiveConfig> = std::sync::OnceLock::new();
@@ -450,6 +483,49 @@ mod tests {
         assert_eq!(cfg2.projects, PathBuf::from("/toml/projects"));
 
         let _ = fs::remove_file(tmp);
+    }
+
+    #[test]
+    fn test_state_dir_vault_check_and_legacy_notice() {
+        let state = state_dir();
+        assert!(state.ends_with("hive"));
+        if cfg!(windows) {
+            assert!(
+                state.to_string_lossy().contains(".local"),
+                "{}",
+                state.display()
+            );
+        }
+        let tmp = std::env::temp_dir().join(format!("hive-preflight-unit-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&tmp);
+        fs::create_dir_all(tmp.join("old").join("hive")).unwrap();
+        assert!(require_vault(&tmp).is_ok());
+        let err = require_vault(&tmp.join("missing")).unwrap_err();
+        assert!(
+            err.contains("is not a folder") && err.contains("config.toml"),
+            "{err}"
+        );
+
+        let old_base = tmp.join("old");
+        assert_eq!(
+            legacy_ledger_notice(&state.join("ledger.jsonl"), None),
+            None
+        );
+        // no old ledger: nothing to say
+        assert_eq!(
+            legacy_ledger_notice(&state.join("ledger.jsonl"), Some(&old_base)),
+            None
+        );
+        fs::write(old_base.join("hive").join("ledger.jsonl"), "{}\n").unwrap();
+        // an explicit (non-default) ledger path never gets the hint
+        assert_eq!(
+            legacy_ledger_notice(&tmp.join("mine.jsonl"), Some(&old_base)),
+            None
+        );
+        let default = state.join("ledger.jsonl");
+        let notice = legacy_ledger_notice(&default, Some(&old_base));
+        assert_eq!(notice.is_some(), !default.exists(), "{notice:?}");
+        let _ = fs::remove_dir_all(&tmp);
     }
 
     #[test]

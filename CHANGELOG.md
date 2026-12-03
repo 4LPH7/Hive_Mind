@@ -7,6 +7,24 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [2.9.1] - 2026-12-03
+
+### Fixed
+- State no longer defaults to `%LOCALAPPDATA%\hive` on Windows: the Claude desktop app (MSIX) redirected the
+  files it created there (`hive.sqlite-wal`, `-shm`, `ace-state.json`) to its private package store, so its
+  SQLite WAL was invisible to Codex and the terminal. Index, ledger, hook state and artifact cache now default
+  to `%USERPROFILE%\.local\state\hive`. An existing ledger at the old path is not moved: hive prints a one-line
+  hint until you move it or set `ledger = "..."` in `config.toml`.
+- Fail closed on a missing vault: every command stops with an error naming the path, instead of silently
+  serving (and creating) an empty `~/Documents/Vault`. The hooks still exit 0; `ace hook-start` tells the
+  agent that hive memory is off for the session.
+- MCP `serverInfo.version` reports the binary's version (`2.9.1+<sha>`), the same string as `--version`; it
+  was a hardcoded `1.2.0`.
+
+### Security
+- `hive snapshot` (and the `HIVE_SNAPSHOT=1` Stop hook) refuses to commit, before staging anything, when a
+  note matches the secret pattern that lint's `secret-detected` uses.
+
 ## [2.9.0] - 2026-12-03
 
 ### Security

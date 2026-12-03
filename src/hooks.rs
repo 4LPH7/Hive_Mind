@@ -89,8 +89,13 @@ pub fn start(cfg: &HiveConfig, input: &HookInput, scope: Option<&str>) -> Option
         scopes.push(scope.clone());
     }
     let rows = ace::select(&cfg.vault, &cfg.ledger, &scopes, "", ace::INJECT_LIMIT);
+    // the stderr hint from `preflight` never reaches a hook user, so the agent relays it
+    let legacy_base = std::env::var_os("LOCALAPPDATA").map(std::path::PathBuf::from);
+    let hint = crate::common::legacy_ledger_notice(&cfg.ledger, legacy_base.as_deref())
+        .map(|h| h + "\n")
+        .unwrap_or_default();
     if rows.is_empty() {
-        return None;
+        return (!hint.is_empty()).then(|| session_context(input, hint));
     }
     let ids: Vec<String> = rows
         .iter()
@@ -108,15 +113,20 @@ pub fn start(cfg: &HiveConfig, input: &HookInput, scope: Option<&str>) -> Option
         None,
     );
     let text = format!(
-        "Hive playbook (ACE). Apply what fits; note the ids you relied on. After substantial work run the `hive-ace` skill to tag them and add new lessons.\n{}",
+        "{hint}Hive playbook (ACE). Apply what fits; note the ids you relied on. After substantial work run the `hive-ace` skill to tag them and add new lessons.\n{}",
         ace::format_rows(&rows)
     );
-    Some(if input.present {
+    Some(session_context(input, text))
+}
+
+/// `text` as SessionStart context: hook JSON when a client piped hook input, else plain text (a manual run).
+pub fn session_context(input: &HookInput, text: String) -> String {
+    if input.present {
         serde_json::json!({"hookSpecificOutput": {"hookEventName": "SessionStart", "additionalContext": text}})
             .to_string()
     } else {
         text
-    })
+    }
 }
 
 /// Tool items (`message.content` entries) from the transcript lines that hold any.

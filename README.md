@@ -228,8 +228,8 @@ See [`examples/antigravity-mcp_config.json`](examples/antigravity-mcp_config.jso
    projects = "/path/to/Projects"
    ```
 
-4. **Defaults:** vault `~/Documents/Vault`, projects `~/Projects`; index and ledger in `%LOCALAPPDATA%\hive\`
-   on Windows or `~/.cache/hive/` elsewhere
+4. **Defaults:** vault `~/Documents/Vault`, projects `~/Projects`; index and ledger in `~\.local\state\hive\`
+   on Windows or `~/.cache/hive/` elsewhere. hive stops with an error when the vault folder does not exist.
 
 </details>
 

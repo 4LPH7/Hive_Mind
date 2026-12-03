@@ -136,6 +136,15 @@ fn test_snapshot_commits_only_given_paths() {
     assert!(String::from_utf8_lossy(&again.stdout).contains("nothing changed"));
     assert_eq!(git(&vault, &["rev-parse", "HEAD"]), head);
 
+    // a note that looks like it holds a credential is refused before anything is staged
+    write("a.md", "api_key = abcdefgh12345678");
+    let leaked = run(&paths);
+    let err = String::from_utf8_lossy(&leaked.stderr).to_string();
+    assert!(!leaked.status.success(), "{err}");
+    assert!(err.contains("suspected secret in a.md"), "{err}");
+    assert_eq!(git(&vault, &["rev-parse", "HEAD"]), head);
+    assert!(git(&vault, &["status", "--porcelain"]).contains(" M a.md"));
+
     // a merge in progress refuses
     let git_dir = vault.join(".git");
     std::fs::write(git_dir.join("MERGE_HEAD"), head.trim()).unwrap();

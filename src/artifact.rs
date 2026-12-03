@@ -8,24 +8,12 @@ pub const OFFLOAD_TOKENS: usize = 2000;
 pub const HEAD_TOKENS: usize = 400;
 pub const PURGE_AGE_S: u64 = 7 * 86400;
 
-/// HIVE_ARTIFACTS, else LOCALAPPDATA (TEMP) on Windows, else XDG_CACHE_HOME (~/.cache); then hive/artifacts.
+/// HIVE_ARTIFACTS, else `artifacts` under the shared state dir (`common::state_dir`).
 pub fn artifacts_dir() -> PathBuf {
-    let env = |k: &str| std::env::var(k).ok().filter(|v| !v.is_empty());
-    if let Some(dir) = env("HIVE_ARTIFACTS") {
-        return PathBuf::from(dir);
+    match std::env::var("HIVE_ARTIFACTS") {
+        Ok(dir) if !dir.is_empty() => PathBuf::from(dir),
+        _ => crate::common::state_dir().join("artifacts"),
     }
-    let base = if cfg!(windows) {
-        env("LOCALAPPDATA")
-            .or_else(|| env("TEMP"))
-            .map(PathBuf::from)
-            .unwrap_or_else(std::env::temp_dir)
-    } else {
-        env("XDG_CACHE_HOME")
-            .map(PathBuf::from)
-            .or_else(|| env("HOME").map(|h| PathBuf::from(h).join(".cache")))
-            .unwrap_or_else(std::env::temp_dir)
-    };
-    base.join("hive").join("artifacts")
 }
 
 /// `child` (which may not exist yet) lies under `parent`: canonicalize the nearest existing ancestor and

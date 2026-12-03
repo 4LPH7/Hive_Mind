@@ -1339,7 +1339,7 @@ fn test_stop_hook_writes_no_error_row_and_ledger_errors_is_gone() {
     use std::io::Write;
     let tmp = std::env::temp_dir().join(format!("hive_no_error_rows_{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&tmp);
-    std::fs::create_dir_all(&tmp).unwrap();
+    std::fs::create_dir_all(tmp.join("vault")).unwrap();
     let with_env = |cmd: &mut std::process::Command| {
         cmd.env("HIVE_DB", tmp.join("hive.sqlite"))
             .env("HIVE_LEDGER", tmp.join("ledger.jsonl"))

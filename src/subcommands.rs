@@ -3,6 +3,27 @@
 use clap::Subcommand;
 use std::path::PathBuf;
 
+/// The hook JSON a client pipes to a hook; nothing when stdin is a terminal (a manual run).
+pub fn hook_input() -> ai_hive::hooks::HookInput {
+    use std::io::{IsTerminal, Read};
+    let mut buf = String::new();
+    if !std::io::stdin().is_terminal() {
+        let _ = std::io::stdin().read_to_string(&mut buf);
+    }
+    ai_hive::hooks::HookInput::parse(&buf)
+}
+
+/// Read a user-supplied input file (delta, codex or handoff record) and name it on failure,
+/// so a missing file is not reported as a bare `Os { code: 2, kind: NotFound }`.
+pub fn read_input(path: &std::path::Path, command: &str) -> Result<String, String> {
+    std::fs::read_to_string(path).map_err(|e| {
+        format!(
+            "{command}: cannot read {}: {e} (create the file first, in an earlier step)",
+            path.display()
+        )
+    })
+}
+
 #[derive(Subcommand, Debug)]
 pub enum RatchetCommands {
     /// Ship a proposed rule (human step): appends it to _meta/ratchet_rules.jsonl

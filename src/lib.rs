@@ -1,3 +1,7 @@
+/// `2.9.1+<short HEAD>[-dirty]`: the package version plus the commit it was built from (build.rs). The one
+/// version string for `hive --version` and the MCP `serverInfo.version`.
+pub const VERSION: &str = concat!(env!("CARGO_PKG_VERSION"), "+", env!("HIVE_GIT_SHA"));
+
 pub mod ace;
 pub mod artifact;
 pub mod bench;
