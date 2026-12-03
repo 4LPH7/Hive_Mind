@@ -1728,3 +1728,142 @@ fn test_score_run_records_the_real_exit_code_and_via_is_manual_only() {
     assert!(ai_hive::scoring::failing_sessions(&rows).contains("sess-run"));
     let _ = std::fs::remove_dir_all(&tmp);
 }
+
+/// The repo-selecting variables a caller (a git hook, a wrapper) may export. Test git setup clears them; the
+/// hive child gets only the ones a case sets.
+const REPO_SELECTING_ENV: [&str; 6] = [
+    "GIT_DIR",
+    "GIT_WORK_TREE",
+    "GIT_COMMON_DIR",
+    "GIT_OBJECT_DIRECTORY",
+    "GIT_ALTERNATE_OBJECT_DIRECTORIES",
+    "GIT_INDEX_FILE",
+];
+
+/// `dir` made a git repo with one empty commit, run without any inherited repo variable; returns the full sha.
+/// The message names the folder, so an enclosing repo and the repo inside it never commit the same sha.
+fn init_commit_clean(dir: &std::path::Path) -> String {
+    std::fs::create_dir_all(dir).unwrap();
+    let message = format!("init {}", dir.display());
+    let git = |args: &[&str]| {
+        let mut cmd = std::process::Command::new("git");
+        cmd.arg("-C").arg(dir);
+        for var in REPO_SELECTING_ENV {
+            cmd.env_remove(var);
+        }
+        let out = cmd.args(args).output().unwrap();
+        assert!(out.status.success(), "git {args:?}: {out:?}");
+        String::from_utf8_lossy(&out.stdout).trim().to_string()
+    };
+    git(&["init", "-q"]);
+    git(&[
+        "-c",
+        "user.name=hive",
+        "-c",
+        "user.email=hive@test",
+        "-c",
+        "commit.gpgsign=false",
+        "commit",
+        "-q",
+        "--allow-empty",
+        "-m",
+        message.as_str(),
+    ]);
+    git(&["rev-parse", "HEAD"])
+}
+
+/// `hive ace apply global` of one ADD with `content` that cites `failure_ref`, the hive child running with
+/// `inherited` set and every other repo variable removed.
+fn ace_apply_citing(
+    case: &std::path::Path,
+    inherited: &[(&str, String)],
+    failure_ref: &str,
+    content: &str,
+) -> std::process::Output {
+    let delta = case.join("delta.json");
+    let ops = serde_json::json!({"add": [{
+        "section": "pitfalls",
+        "content": content,
+        "failure_ref": failure_ref,
+    }]});
+    std::fs::write(&delta, ops.to_string()).unwrap();
+    let mut cmd = std::process::Command::new(env!("CARGO_BIN_EXE_hive"));
+    cmd.args(["ace", "apply", "global"])
+        .arg(&delta)
+        .env("HIVE_VAULT", case.join("outer").join("vault"))
+        .env("HIVE_PROJECTS", case.join("projects"))
+        .env("HIVE_LEDGER", case.join("ledger.jsonl"))
+        .env("HIVE_DB", case.join("hive.sqlite"))
+        .env("HIVE_ARTIFACTS", case.join("artifacts"));
+    for var in REPO_SELECTING_ENV {
+        cmd.env_remove(var);
+    }
+    for (name, value) in inherited {
+        cmd.env(name, value);
+    }
+    cmd.output().unwrap()
+}
+
+/// ADR 0011 decision 7 under inherited repo variables: `GIT_DIR` exported by a caller must not make a commit of
+/// the enclosing repo count as the vault's, nor hide the vault's own commit. Each case runs without the variables,
+/// with `GIT_DIR`, and with `GIT_DIR` plus `GIT_WORK_TREE`.
+#[test]
+fn test_inherited_git_env_does_not_change_which_commits_count() {
+    let base = std::env::temp_dir().join(format!("hive_ace_inherited_env_{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&base);
+    for (n, set_git_dir, set_work_tree) in [(0, false, false), (1, true, false), (2, true, true)] {
+        let case = base.join(format!("case-{n}"));
+        let outer = case.join("outer");
+        let enclosing = init_commit_clean(&outer);
+        let vault = outer.join("vault");
+        let vault_sha = init_commit_clean(&vault);
+        std::fs::create_dir_all(vault.join("_meta")).unwrap();
+        let mut inherited = Vec::new();
+        if set_git_dir {
+            inherited.push(("GIT_DIR", outer.join(".git").display().to_string()));
+        }
+        if set_work_tree {
+            inherited.push(("GIT_WORK_TREE", outer.display().to_string()));
+        }
+
+        let refused = ace_apply_citing(
+            &case,
+            &inherited,
+            &format!("commit:{enclosing}"),
+            "lesson about ferrets",
+        );
+        let text = format!(
+            "{}{}",
+            String::from_utf8_lossy(&refused.stdout),
+            String::from_utf8_lossy(&refused.stderr)
+        );
+        assert!(
+            !refused.status.success(),
+            "case {n}: enclosing commit accepted:\n{text}"
+        );
+        assert!(text.contains("could not be verified"), "case {n}: {text}");
+
+        let accepted = ace_apply_citing(
+            &case,
+            &inherited,
+            &format!("commit:{vault_sha}"),
+            "lesson about badgers",
+        );
+        let text = format!(
+            "{}{}",
+            String::from_utf8_lossy(&accepted.stdout),
+            String::from_utf8_lossy(&accepted.stderr)
+        );
+        assert!(
+            accepted.status.success(),
+            "case {n}: vault's own commit refused:\n{text}"
+        );
+        let playbook = std::fs::read_to_string(vault.join("_meta").join("playbook.md")).unwrap();
+        assert!(
+            playbook.contains("lesson about badgers"),
+            "case {n}: {playbook}"
+        );
+        assert!(!playbook.contains("ferrets"), "case {n}: {playbook}");
+    }
+    let _ = std::fs::remove_dir_all(&base);
+}

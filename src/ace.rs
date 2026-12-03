@@ -821,23 +821,30 @@ fn citable_repos(
 }
 
 /// `dir` when git reports `dir` itself as the top of its repo. A folder with no repo, or one inside another
-/// repo, is not the root of a repo of its own.
+/// repo, is not the root of a repo of its own. Git ignores inherited repo variables and is bounded by
+/// `COMMIT_LOOKUP_TIMEOUT`.
 fn repo_root(dir: &Path) -> Result<PathBuf, String> {
-    let top = std::process::Command::new("git")
-        .arg("-C")
-        .arg(dir)
+    use std::io::Read;
+    let not_root = || format!("{} is not the root of a git repo of its own", dir.display());
+    let Ok(mut child) = crate::ledger::git_command(dir)
         .args(["rev-parse", "--show-toplevel"])
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::piped())
         .stderr(std::process::Stdio::null())
-        .output()
-        .ok()
-        .filter(|o| o.status.success())
-        .map(|o| PathBuf::from(String::from_utf8_lossy(&o.stdout).trim()));
-    match top {
-        Some(top) if same_folder(&top, dir) => Ok(dir.to_path_buf()),
-        _ => Err(format!(
-            "{} is not the root of a git repo of its own",
-            dir.display()
-        )),
+        .spawn()
+    else {
+        return Err(not_root());
+    };
+    let status = crate::ledger::wait_bounded(&mut child, COMMIT_LOOKUP_TIMEOUT, dir)?;
+    let mut stdout = String::new();
+    if let Some(mut s) = child.stdout.take() {
+        let _ = s.read_to_string(&mut stdout);
+    }
+    let top = PathBuf::from(stdout.trim());
+    if status.success() && same_folder(&top, dir) {
+        Ok(dir.to_path_buf())
+    } else {
+        Err(not_root())
     }
 }
 

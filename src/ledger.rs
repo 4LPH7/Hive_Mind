@@ -303,34 +303,36 @@ pub fn row_unix_ts(e: &LedgerEntry) -> Option<i64> {
         .map(|d| d.timestamp())
 }
 
-/// Whether commit `sha` exists in the git repo containing `dir` (`git cat-file -e <sha>^{commit}`), bounded
-/// by `timeout`. Err when git cannot answer: not a repository, git missing, or the timeout.
-pub fn git_has_commit(dir: &Path, sha: &str, timeout: std::time::Duration) -> Result<bool, String> {
-    use std::io::Read;
-    let mut child = std::process::Command::new("git")
-        .arg("-C")
-        .arg(dir)
-        .args(["cat-file", "-e", &format!("{sha}^{{commit}}")])
-        .stdin(std::process::Stdio::null())
-        .stdout(std::process::Stdio::null())
-        .stderr(std::process::Stdio::piped())
-        .spawn()
-        .map_err(|e| format!("cannot run git: {e}"))?;
+/// The variables that make git use another repo, object store or index than the one its `-C` folder holds.
+const REPO_SELECTING_ENV: [&str; 6] = [
+    "GIT_DIR",
+    "GIT_WORK_TREE",
+    "GIT_COMMON_DIR",
+    "GIT_OBJECT_DIRECTORY",
+    "GIT_ALTERNATE_OBJECT_DIRECTORIES",
+    "GIT_INDEX_FILE",
+];
+
+/// `git -C <dir>` with the repo-selecting variables removed, so the repo that answers is the one at `dir`.
+pub(crate) fn git_command(dir: &Path) -> std::process::Command {
+    let mut cmd = std::process::Command::new("git");
+    cmd.arg("-C").arg(dir);
+    for var in REPO_SELECTING_ENV {
+        cmd.env_remove(var);
+    }
+    cmd
+}
+
+/// Waits for `child` to exit within `timeout`. Past it the child is killed and Err names `dir`.
+pub(crate) fn wait_bounded(
+    child: &mut std::process::Child,
+    timeout: std::time::Duration,
+    dir: &Path,
+) -> Result<std::process::ExitStatus, String> {
     let deadline = std::time::Instant::now() + timeout;
     loop {
         if let Some(status) = child.try_wait().map_err(|e| format!("git: {e}"))? {
-            if status.success() {
-                return Ok(true);
-            }
-            let mut err = String::new();
-            if let Some(mut s) = child.stderr.take() {
-                let _ = s.read_to_string(&mut err);
-            }
-            return if err.contains("not a git repository") {
-                Err(format!("{} is not in a git repository", dir.display()))
-            } else {
-                Ok(false)
-            };
+            return Ok(status);
         }
         if std::time::Instant::now() >= deadline {
             let _ = child.kill();
@@ -341,6 +343,32 @@ pub fn git_has_commit(dir: &Path, sha: &str, timeout: std::time::Duration) -> Re
             ));
         }
         std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+}
+
+/// Whether commit `sha` exists in the git repo containing `dir` (`git cat-file -e <sha>^{commit}`), bounded
+/// by `timeout`. Err when git cannot answer: not a repository, git missing, or the timeout.
+pub fn git_has_commit(dir: &Path, sha: &str, timeout: std::time::Duration) -> Result<bool, String> {
+    use std::io::Read;
+    let mut child = git_command(dir)
+        .args(["cat-file", "-e", &format!("{sha}^{{commit}}")])
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::piped())
+        .spawn()
+        .map_err(|e| format!("cannot run git: {e}"))?;
+    let status = wait_bounded(&mut child, timeout, dir)?;
+    if status.success() {
+        return Ok(true);
+    }
+    let mut err = String::new();
+    if let Some(mut s) = child.stderr.take() {
+        let _ = s.read_to_string(&mut err);
+    }
+    if err.contains("not a git repository") {
+        Err(format!("{} is not in a git repository", dir.display()))
+    } else {
+        Ok(false)
     }
 }
 
@@ -564,5 +592,29 @@ mod tests {
         assert_eq!(c.with_session, 1);
         assert_eq!(Coverage::percent(c.with_session, c.total), 50.0);
         let _ = fs::remove_file(tmp);
+    }
+
+    #[test]
+    fn test_wait_bounded_kills_a_child_that_outlives_the_timeout() {
+        let (program, args): (&str, &[&str]) = if cfg!(windows) {
+            ("ping", &["-n", "30", "127.0.0.1"])
+        } else {
+            ("sleep", &["30"])
+        };
+        let mut child = std::process::Command::new(program)
+            .args(args)
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .spawn()
+            .unwrap();
+        let started = std::time::Instant::now();
+        let err = wait_bounded(
+            &mut child,
+            std::time::Duration::from_millis(200),
+            Path::new("vault"),
+        )
+        .unwrap_err();
+        assert!(err.contains("timed out"), "{err}");
+        assert!(started.elapsed() < std::time::Duration::from_secs(15));
     }
 }
