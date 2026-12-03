@@ -739,7 +739,7 @@ mod tests {
         for prog in [
             "hive",
             "HIVE.EXE",
-            r"D:\PROJECTS\ai-hive-p3\target\debug\hive.exe",
+            "D:/PROJECTS/ai-hive-p3/target/debug/hive.exe",
             "/usr/local/bin/hive",
             "hive.py",
             "ace.py",
