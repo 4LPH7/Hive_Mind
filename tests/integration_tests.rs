@@ -776,10 +776,30 @@ fn test_codex_review_fixes_rust() {
     let canary = existing_dir.join("canary.txt");
     std::fs::write(&canary, "safe data").unwrap();
 
-    // Call install with non-existent package
-    let res =
-        ai_hive::skill::install_skill("non-existent-xyz-pkg-12345", Some(&existing_dir), false);
-    assert!(res.is_err());
+    // Call install with a fake npx that fails (no network): the install errors and the folder survives
+    let fake = tmp.join("fake-npx-bin");
+    std::fs::create_dir_all(&fake).unwrap();
+    let npx = if cfg!(windows) {
+        let p = fake.join("npx.cmd");
+        std::fs::write(&p, "@echo off\r\necho not found 1>&2\r\nexit /b 1\r\n").unwrap();
+        p
+    } else {
+        let p = fake.join("npx");
+        std::fs::write(&p, "#!/bin/sh\necho 'not found' >&2\nexit 1\n").unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(&p, std::fs::Permissions::from_mode(0o755)).unwrap();
+        }
+        p
+    };
+    let res = ai_hive::skill::install_skill_with_npx(
+        "non-existent-xyz-pkg-12345",
+        Some(&existing_dir),
+        false,
+        Some(npx),
+    );
+    assert!(res.is_err(), "{res:?}");
     assert!(existing_dir.is_dir());
     assert!(canary.is_file());
     assert_eq!(std::fs::read_to_string(&canary).unwrap(), "safe data");

@@ -36,6 +36,17 @@ pub fn install_skill(
     target_dir: Option<&Path>,
     dry_run: bool,
 ) -> Result<PathBuf, String> {
+    install_skill_with_npx(package_name, target_dir, dry_run, find_npx())
+}
+
+/// `install_skill` with the npx to run given explicitly (None: npx not found). Lets tests use a fake npx
+/// instead of reaching the network.
+pub fn install_skill_with_npx(
+    package_name: &str,
+    target_dir: Option<&Path>,
+    dry_run: bool,
+    npx: Option<PathBuf>,
+) -> Result<PathBuf, String> {
     if !is_valid_package_name(package_name) {
         return Err(format!("invalid package name {package_name:?}"));
     }
@@ -62,7 +73,7 @@ pub fn install_skill(
         return Ok(dest_dir);
     }
 
-    let npx_bin = match find_npx() {
+    let npx_bin = match npx {
         Some(b) => b,
         None => return Err("npx not found on PATH; cannot install skill".to_string()),
     };
