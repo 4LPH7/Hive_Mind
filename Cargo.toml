@@ -1,6 +1,6 @@
 [package]
 name = "ai-hive"
-version = "2.9.1"
+version = "2.9.2"
 edition = "2021"
 # Our code needs 1.80 (std::sync::LazyLock) and >= 1.77.2, which escapes Command args for .bat/.cmd
 # (CVE-2024-24576). The locked clap 4.6 needs 1.85, so 1.85 is the floor of the default build.
@@ -18,7 +18,7 @@ name = "hive"
 path = "src/main.rs"
 
 [dependencies]
-rusqlite = { version = "0.31", features = ["bundled"] }
+rusqlite = { version = "0.43", features = ["bundled"] }
 serde = { version = "1.0", features = ["derive"] }
 serde_json = "1.0"
 regex = "1.10"

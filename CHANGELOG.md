@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [2.9.2] - 2026-12-03
+
+### Security
+- Bundled SQLite updated: `rusqlite` 0.31 -> 0.43, `libsqlite3-sys` 0.28 -> 0.40, fixing RUSTSEC-2026-0459
+  (C SQLite CVE-2026-119375, medium 6.8), which `cargo audit` flags in every earlier release binary. No code
+  or on-disk format change; retrieval eval is identical before and after.
+
 ## [2.9.1] - 2026-12-03
 
 ### Fixed
