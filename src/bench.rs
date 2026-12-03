@@ -23,6 +23,25 @@ pub fn run_bench(idx: &mut Index) -> Result<String, String> {
         t0.elapsed().as_secs_f64() * 1000.0
     ));
 
+    // SessionStart selection (the 5 ms budget of exposure's release-only test), on the real vault and ledger;
+    // the first call may rebuild the exposure aggregate, so the best of 3 later calls is reported
+    let ledger = crate::ledger::default_ledger_path();
+    let scopes = ["global".to_string()];
+    let limit = crate::ace::INJECT_LIMIT;
+    let cold = Instant::now();
+    let _ = crate::ace::select(&idx.vault, &ledger, &scopes, "", limit);
+    let cold_ms = cold.elapsed().as_secs_f64() * 1000.0;
+    let warm_ms = (0..3)
+        .map(|_| {
+            let t0 = Instant::now();
+            let _ = crate::ace::select(&idx.vault, &ledger, &scopes, "", limit);
+            t0.elapsed().as_secs_f64() * 1000.0
+        })
+        .fold(f64::MAX, f64::min);
+    lines.push(format!(
+        "ace select (SessionStart, global): {warm_ms:.1} ms (first call {cold_ms:.1} ms; budget 5 ms in a release build)"
+    ));
+
     // 3. Graph benchmarks
     let projects = default_projects();
     if projects.is_dir() {

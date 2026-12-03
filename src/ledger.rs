@@ -25,6 +25,10 @@ pub struct LedgerEntry {
     /// PROV-02: sha256 of the playbook file after an ACE delta was applied.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub content_sha256: String,
+    /// ADR 0011: who recorded a `session_scored` row: `hook`, `testcache`, `pre-commit` or `manual` (a
+    /// hand-run `hive ledger score`). Only the first three count as outcomes (`scoring::trusted_outcome`).
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub via: String,
 }
 
 // ---------------------------------------------------------------- provenance (PROV-01)
@@ -141,6 +145,26 @@ pub fn detect_agent() -> String {
     "unknown".to_string()
 }
 
+/// ADR 0011: bullet ids are scope-local, so inject/context/cite rows store `scope:id`.
+pub fn scoped_ref(scope: &str, id: &str) -> String {
+    format!("{scope}:{id}")
+}
+
+/// True for a playbook bullet id (`str-00004`).
+pub fn is_bullet_id(s: &str) -> bool {
+    let b = s.as_bytes();
+    b.len() == 9
+        && b[..3].iter().all(u8::is_ascii_lowercase)
+        && b[3] == b'-'
+        && b[4..].iter().all(u8::is_ascii_digit)
+}
+
+/// (scope, id) of a `scope:id` ref; None for a legacy bare id or any other `x:y` (`skill:name`).
+pub fn split_ref(raw: &str) -> Option<(&str, &str)> {
+    raw.rsplit_once(':')
+        .filter(|(s, id)| !s.is_empty() && is_bullet_id(id))
+}
+
 #[allow(clippy::too_many_arguments)]
 pub fn record(
     ledger_path: &Path,
@@ -165,8 +189,73 @@ pub fn record(
         duration_ms: (duration_ms * 100.0).round() / 100.0,
         repo_sha: String::new(),
         content_sha256: String::new(),
+        via: String::new(),
     };
     append_entry(ledger_path, &entry)
+}
+
+/// An outcome-loop row (`session_scored`, `credit`) for `session` at repo commit `repo_sha`: the pair is the
+/// idempotency key, so a row is written before the playbook changes it stands for.
+pub fn record_at_head(
+    ledger_path: &Path,
+    event: &str,
+    project: &str,
+    query: &str,
+    refs: &[String],
+    session: &str,
+    repo_sha: &str,
+) -> bool {
+    append_entry(
+        ledger_path,
+        &at_head(event, project, query, refs, session, repo_sha),
+    )
+}
+
+/// A `session_scored` row (see `record_at_head`) recorded `via` a hook, testcache, pre-commit or by hand.
+/// `command` (the test command `score-run` ran; "" when none) goes to `hits` unless it looks like a secret.
+pub fn record_outcome(
+    ledger_path: &Path,
+    project: &str,
+    query: &str,
+    session: &str,
+    repo_sha: &str,
+    via: &str,
+    command: &str,
+) -> bool {
+    let entry = LedgerEntry {
+        via: via.to_string(),
+        hits: if command.is_empty() || crate::secrets::is_secret(command) {
+            Vec::new()
+        } else {
+            vec![command.to_string()]
+        },
+        ..at_head("session_scored", project, query, &[], session, repo_sha)
+    };
+    append_entry(ledger_path, &entry)
+}
+
+fn at_head(
+    event: &str,
+    project: &str,
+    query: &str,
+    refs: &[String],
+    session: &str,
+    repo_sha: &str,
+) -> LedgerEntry {
+    LedgerEntry {
+        ts: chrono::Utc::now().to_rfc3339(),
+        session_id: session.to_string(),
+        agent: resolve_agent(None),
+        project: project.to_string(),
+        event: event.to_string(),
+        query: query.to_string(),
+        hits: Vec::new(),
+        injected_bullets: refs.to_vec(),
+        duration_ms: 0.0,
+        repo_sha: repo_sha.to_string(),
+        content_sha256: String::new(),
+        via: String::new(),
+    }
 }
 
 /// PROV-02/04: an ACE delta was merged. `added` lists the new bullet ids, which records each bullet's
@@ -190,6 +279,7 @@ pub fn record_ace_apply(
         duration_ms: 0.0,
         repo_sha: repo_sha.to_string(),
         content_sha256: content_sha256.to_string(),
+        via: String::new(),
     };
     append_entry(ledger_path, &entry)
 }
@@ -204,6 +294,82 @@ pub fn repo_head(dir: &Path) -> String {
         .filter(|o| o.status.success())
         .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string())
         .unwrap_or_default()
+}
+
+/// A row's ts as unix seconds (None when it is not RFC 3339).
+pub fn row_unix_ts(e: &LedgerEntry) -> Option<i64> {
+    chrono::DateTime::parse_from_rfc3339(&e.ts)
+        .ok()
+        .map(|d| d.timestamp())
+}
+
+/// The variables that make git use another repo, object store or index than the one its `-C` folder holds.
+const REPO_SELECTING_ENV: [&str; 6] = [
+    "GIT_DIR",
+    "GIT_WORK_TREE",
+    "GIT_COMMON_DIR",
+    "GIT_OBJECT_DIRECTORY",
+    "GIT_ALTERNATE_OBJECT_DIRECTORIES",
+    "GIT_INDEX_FILE",
+];
+
+/// `git -C <dir>` with the repo-selecting variables removed, so the repo that answers is the one at `dir`.
+pub(crate) fn git_command(dir: &Path) -> std::process::Command {
+    let mut cmd = std::process::Command::new("git");
+    cmd.arg("-C").arg(dir);
+    for var in REPO_SELECTING_ENV {
+        cmd.env_remove(var);
+    }
+    cmd
+}
+
+/// Waits for `child` to exit within `timeout`. Past it the child is killed and Err names `dir`.
+pub(crate) fn wait_bounded(
+    child: &mut std::process::Child,
+    timeout: std::time::Duration,
+    dir: &Path,
+) -> Result<std::process::ExitStatus, String> {
+    let deadline = std::time::Instant::now() + timeout;
+    loop {
+        if let Some(status) = child.try_wait().map_err(|e| format!("git: {e}"))? {
+            return Ok(status);
+        }
+        if std::time::Instant::now() >= deadline {
+            let _ = child.kill();
+            let _ = child.wait();
+            return Err(format!(
+                "git timed out after {timeout:?} in {}",
+                dir.display()
+            ));
+        }
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+}
+
+/// Whether commit `sha` exists in the git repo containing `dir` (`git cat-file -e <sha>^{commit}`), bounded
+/// by `timeout`. Err when git cannot answer: not a repository, git missing, or the timeout.
+pub fn git_has_commit(dir: &Path, sha: &str, timeout: std::time::Duration) -> Result<bool, String> {
+    use std::io::Read;
+    let mut child = git_command(dir)
+        .args(["cat-file", "-e", &format!("{sha}^{{commit}}")])
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::piped())
+        .spawn()
+        .map_err(|e| format!("cannot run git: {e}"))?;
+    let status = wait_bounded(&mut child, timeout, dir)?;
+    if status.success() {
+        return Ok(true);
+    }
+    let mut err = String::new();
+    if let Some(mut s) = child.stderr.take() {
+        let _ = s.read_to_string(&mut err);
+    }
+    if err.contains("not a git repository") {
+        Err(format!("{} is not in a git repository", dir.display()))
+    } else {
+        Ok(false)
+    }
 }
 
 /// PROV-03: how many events carry provenance. `fallback_session` counts process-scoped ids
@@ -426,5 +592,29 @@ mod tests {
         assert_eq!(c.with_session, 1);
         assert_eq!(Coverage::percent(c.with_session, c.total), 50.0);
         let _ = fs::remove_file(tmp);
+    }
+
+    #[test]
+    fn test_wait_bounded_kills_a_child_that_outlives_the_timeout() {
+        let (program, args): (&str, &[&str]) = if cfg!(windows) {
+            ("ping", &["-n", "30", "127.0.0.1"])
+        } else {
+            ("sleep", &["30"])
+        };
+        let mut child = std::process::Command::new(program)
+            .args(args)
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .spawn()
+            .unwrap();
+        let started = std::time::Instant::now();
+        let err = wait_bounded(
+            &mut child,
+            std::time::Duration::from_millis(200),
+            Path::new("vault"),
+        )
+        .unwrap_err();
+        assert!(err.contains("timed out"), "{err}");
+        assert!(started.elapsed() < std::time::Duration::from_secs(15));
     }
 }

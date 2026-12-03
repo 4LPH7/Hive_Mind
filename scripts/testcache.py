@@ -12,11 +12,18 @@ nothing is ever committed.
 import datetime
 import hashlib
 import json
+import shutil
 import subprocess
 import sys
 from pathlib import Path
 
 MAX_ENTRIES = 200
+HIVE_LAUNCHERS = {"hive", "ace"}  # same rule as scoring::is_hive_launcher; a credit guard, not a source boundary
+
+
+def is_hive_launcher(arg):
+    # trailing dots and spaces are dropped first: Windows opens `ace.py.` as `ace.py`
+    return Path(arg.rstrip(". ")).stem.lower() in HIVE_LAUNCHERS
 
 
 def git(*args, cwd=None):
@@ -53,6 +60,13 @@ def save(path, data):
 
 
 def run(cmd, force):
+    # a hive command is no test run and scores no credit: `hive ledger score-run` refuses hive in any argument
+    # (python -I ace.py apply), so refuse it here too and cache nothing. This guards credit only; lesson sources
+    # are commit shas, never runs
+    if any(is_hive_launcher(a) for a in cmd):
+        print(f"testcache: {' '.join(cmd)}: hive commands cannot be recorded as outcomes; not run, not cached",
+              file=sys.stderr)
+        return 2
     root, sha, tree = tree_state()
     store_path = root / ".git" / "hive-testcache.json"
     data = load(store_path)
@@ -62,7 +76,11 @@ def run(cmd, force):
         print(f"testcache: HIT {' '.join(cmd)} passed at {hit['ts']} (sha {sha[:8]}, tree {tree}); not re-run")
         print(hit["tail"])
         return 0
-    proc = subprocess.run(cmd, cwd=Path.cwd(), capture_output=True, text=True, encoding="utf-8", errors="replace")
+    # ADR 0011 outcome signal: `hive ledger score-run` runs the command itself and records its real exit code
+    # (an outcome is never a flag), then exits with that code; without hive the command runs directly
+    hive = shutil.which("hive")
+    argv = [hive, "ledger", "score-run", "--repo", str(root), "--", *cmd] if hive else cmd
+    proc = subprocess.run(argv, cwd=Path.cwd(), capture_output=True, text=True, encoding="utf-8", errors="replace")
     out = (proc.stdout or "") + (proc.stderr or "")
     sys.stdout.write(out)
     tail = "\n".join(out.strip().splitlines()[-8:])

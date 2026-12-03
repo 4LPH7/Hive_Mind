@@ -96,6 +96,15 @@ enum Commands {
     },
     /// Run index, search and graph benchmarks
     Bench,
+    /// Replay the ledger and vault through select, credit and staleness; print the ADR 0011 targets.
+    /// Read-only, but point HIVE_LEDGER and HIVE_VAULT at copies.
+    Replay {
+        #[arg(long, default_value = "14")]
+        days: i64,
+        /// Window end, YYYY-MM-DD (default: the last ledger day)
+        #[arg(long)]
+        today: Option<String>,
+    },
     /// Show recent session telemetry events or score session outcome
     Ledger {
         #[command(subcommand)]
@@ -231,6 +240,25 @@ pub enum LedgerCommands {
         project: Option<String>,
         #[arg(long)]
         repo: Option<PathBuf>,
+        /// always `manual`: a hand-run score never counts as an outcome for ADR 0011 decisions 6 and 7.
+        /// Trusted rows come only from `hive pre-commit` and `hive ledger score-run`, which run the tests
+        #[arg(long, default_value = "manual", value_parser = ["manual"])]
+        via: String,
+    },
+    /// Run a test command and record its real exit code (and the command) as this session's trusted outcome;
+    /// exits with the command's exit code. A hive command (`hive`, `ace`) is refused: nothing runs or records.
+    /// What scripts/testcache.py calls
+    ScoreRun {
+        #[arg(long)]
+        session: Option<String>,
+        #[arg(long)]
+        project: Option<String>,
+        /// repo whose HEAD the outcome is recorded at (default: the current directory)
+        #[arg(long)]
+        repo: Option<PathBuf>,
+        /// the test command, after `--`
+        #[arg(last = true, required = true)]
+        cmd: Vec<String>,
     },
 }
 
@@ -403,6 +431,16 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 let res = run_bench(&mut idx)?;
                 println!("{}", res);
             }
+            Commands::Replay { days, today } => {
+                let today = today
+                    .map(|t| chrono::NaiveDate::parse_from_str(&t, "%Y-%m-%d"))
+                    .transpose()
+                    .map_err(|e| format!("replay: bad --today: {e}"))?;
+                println!(
+                    "{}",
+                    ai_hive::replay::run(&cfg.ledger, &cfg.vault, days, today)?
+                );
+            }
             Commands::Ledger {
                 command,
                 tail,
@@ -429,6 +467,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                         exit_code,
                         project,
                         repo,
+                        via,
                     }) => {
                         let res = ai_hive::scoring::score_session(
                             &cfg.ledger,
@@ -437,6 +476,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                             exit_code,
                             project.as_deref(),
                             repo.as_deref(),
+                            &via,
                         )?;
                         if res.scored {
                             println!(
@@ -445,10 +485,38 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                             );
                         } else {
                             println!(
-                                "ledger score: session not scored (session={})",
-                                res.session_id
+                                "ledger score: session not scored (session={}): {}",
+                                res.session_id, res.reason
                             );
                         }
+                    }
+                    Some(LedgerCommands::ScoreRun {
+                        session,
+                        project,
+                        repo,
+                        cmd,
+                    }) => {
+                        let (code, res) = ai_hive::scoring::score_run(
+                            &cfg.ledger,
+                            &cfg.vault,
+                            session.as_deref(),
+                            &cmd,
+                            project.as_deref(),
+                            repo.as_deref(),
+                        )?;
+                        // stdout belongs to the command: the summary goes to stderr
+                        if res.scored {
+                            eprintln!(
+                                "ledger score-run: session={} exit_code={} recorded ({} cited bullets credit at Stop)",
+                                res.session_id, code, res.bullets.len()
+                            );
+                        } else {
+                            eprintln!(
+                                "ledger score-run: exit_code={code}, not scored (session={}): {}",
+                                res.session_id, res.reason
+                            );
+                        }
+                        std::process::exit(code);
                     }
                     None => {
                         let entries =
@@ -499,6 +567,27 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 let status = std::process::Command::new("cargo")
                     .args(["test", "--quiet"])
                     .status();
+                // ADR 0011: a real test run in a Rust repo is this session's outcome signal
+                if let (Ok(s), true) = (&status, std::path::Path::new("Cargo.toml").is_file()) {
+                    match ai_hive::scoring::score_session(
+                        &cfg.ledger,
+                        &cfg.vault,
+                        None,
+                        s.code().unwrap_or(1),
+                        None,
+                        None,
+                        "pre-commit",
+                    ) {
+                        Ok(r) if r.scored => println!(
+                            "pre-commit: outcome recorded for session {} (exit {}; {} cited bullets credit at Stop)",
+                            r.session_id,
+                            r.test_exit_code,
+                            r.bullets.len()
+                        ),
+                        Ok(r) => println!("pre-commit: not scored: {}", r.reason),
+                        Err(e) => eprintln!("pre-commit: scoring skipped: {e}"),
+                    }
+                }
                 match status {
                     Ok(s) if s.success() => {
                         println!("All pre-commit checks passed cleanly.");
@@ -828,6 +917,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                         }
                         let rows = ai_hive::ace::select(
                             &vault,
+                            &cfg.ledger,
                             &scopes,
                             task.as_deref().unwrap_or(""),
                             ai_hive::ace::INJECT_LIMIT,

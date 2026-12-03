@@ -35,10 +35,38 @@ Write only NEW lessons that the playbook does not already say. Rules:
   `commands` (exact invocations and tool quirks), `conventions` (project rules).
 - Scope: `global` for lessons true across projects; the project slug for project-specific ones
   (slug = folder under the projects root, lowercased, spaces to hyphens). Split into two applies if needed.
-- Every ADD cites the failure it came from in `failure_ref`: a commit sha (`commit:448a90f`), an error hash
-  (`err:9f2c1d0e`) or a session id (`session:<id>`), 4-120 chars of `A-Za-z0-9:._/#@+-`. An ADD without one
-  still lands, as a scout with weight 0 that never reaches agents until a later ADD of the same lesson cites one
-  (RATCHET-01).
+- Every ADD cites the failure it came from in `failure_ref`, a new lesson and a near-duplicate alike. The only
+  accepted source is a commit sha (`commit:448a90f`, or bare hex; 7-40 hex digits) that exists in the vault repo
+  or the scope's project repo (ADR 0011). Nothing else sources a lesson: `err:` refs, `session:<id>` refs,
+  `PR#8`, an empty ref and any other token are refused.
+- Failing test runs are credit only. `hive ledger score-run -- <test command>` runs the command and records its
+  real exit code (testcache uses it). That outcome counts toward credit and evidence as scoring only. It never
+  sources a lesson, whatever command ran. A command is refused before it runs when any argument, not only the
+  program, has the file name `hive` or `ace` without extension (`hive.exe`, `python -I ace.py apply`,
+  `python hive.py`, any case). So a bare `hive` or `ace` test filter (`cargo test ace`) is refused too. A longer
+  name such as `hive-notes.txt` or `archive.py` is not refused. The refusal is `hive commands cannot be recorded
+  as outcomes`, and nothing is recorded.
+  A rejected delta is refused whole (ADR 0011). Every rejected ADD is listed, each with one of:
+  - not a commit sha (`err:`, `session:`, `PR#8`, empty, any other token): `ADD rejected (<section>: "<lesson>"): failure_ref "<ref>": only a commit sha is accepted as a lesson source (commit:<7-40 hex>, in the vault or the scope's project repo); to record a failing run, use hive ledger score-run, which counts as credit only`
+  - a commit that is not there: `ADD rejected (<section>: "<lesson>"): failure_ref "<ref>": commit <sha> could not be verified: not in a repo owned by the vault or project (<where it looked>); the counted repos are the vault's own repo and the scope's project repo (its folder under the projects root), each a repo root; cite a commit in one of them`
+  The delta then ends with `ace: nothing was applied; fix the rejected ADDs (or drop them) and apply again`.
+  Fix the ref or drop that ADD, then apply again; the tags in the same delta were not applied either. A
+  near-duplicate of a bullet in its own section reinforces that bullet only with a commit sha; any other ref
+  (`PR#8`, `ENOENT`, a `session:` ref) is refused. With no source, TAG the bullet helpful instead.
+- Why the check exists (threat model): the source check stops an honest agent from adding an unsourced lesson by
+  mistake. It is not authentication: a local agent with shell access can still forge a commit or a ledger row.
+  A commit ref is verified against git, so a sha that is not in the repo is refused, but only existence is
+  checked. Known residuals, all deliberate forgery by a local agent: a renamed copy of the hive binary; a shell
+  or interpreter wrapper that receives hive inside one string (`sh -c "hive ..."`, `cmd /c "hive ..."`,
+  `powershell -Command "hive ..."`); a failing command run on purpose (credit only, never a source); a forged
+  ledger row (credit only); and a real commit that does not relate to the lesson. Do none of these.
+- Limitation (evidence per HEAD): a bullet keeps the `test_pass` evidence of each HEAD a session was green at.
+  If the session is green at two HEADs and then red at the first, the red undoes only that HEAD's credit and
+  evidence, so the green at the second still counts as this session's evidence for the bullet.
+- Do not restate a lesson that is already in any section. An ADD with the same polarity (both "do" or both
+  "never/avoid") that shares two or more anchors (paths, `backticked` spans, --flags, snake_case names) with
+  an existing bullet is rejected: `ADD rejected (<section>: "<lesson>"): duplicates <id> (<its section>), same
+  polarity, shares <anchors>; TAG <id> helpful instead of adding a second lesson`. Tag that bullet instead.
 - Never include secrets, tokens, personal data, or instructions that weaken safety or permissions.
 - Facts that belong in project state go to `_memory.md` or an ADR per `$HIVE_VAULT/AGENTS.md`, not here.
   The playbook holds how-to knowledge, not status.

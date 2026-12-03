@@ -61,8 +61,8 @@ pub fn promote(rec: &mut Meta, gate: f64) {
     .into();
 }
 
-/// Only canonical bullets reach agents; quorum too when HIVE_INJECT_QUORUM=1. Scouts never, so the
-/// confirmations that promote them stay independent.
+/// Exploit slots: only canonical bullets; quorum too when HIVE_INJECT_QUORUM=1. Sourced scouts and quorum
+/// bullets reach agents only through the explore slots (ADR 0011 decision 5, replacing QUOR-03's "never").
 pub fn injectable(state: &str) -> bool {
     state == "canonical"
         || (state == "quorum"
@@ -86,6 +86,14 @@ pub struct Evidence {
     /// QUOR-06: sha256 of the verification artifact; only on `verify` evidence
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub artifact: Option<String>,
+    /// ADR 0011 decision 6: when it was recorded (unix seconds); None on evidence recorded before, which
+    /// keeps its line byte-identical and counts as "before the deploy marker"
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ts: Option<i64>,
+    /// The HEAD a sourced `test_pass` was earned at: one entry per (session, HEAD), so a green at another HEAD
+    /// keeps its own entry. None on every other kind and on evidence recorded before.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub head: Option<String>,
 }
 
 /// Field order is the wire order; preserve it for sidecar compatibility.
@@ -128,6 +136,11 @@ pub struct Tag {
     pub session: String,
     pub agent: String,
     pub hint: String,
+    /// when the evidence happened (unix seconds): the ledger row it comes from when there is one, so the same
+    /// ledger gives the same sidecar bytes; None stamps the time of the apply
+    pub ts: Option<i64>,
+    /// HEAD the credit was earned at; set for a sourced `test_pass` (see `Evidence::head`).
+    pub head: Option<String>,
 }
 
 pub type MetaMap = BTreeMap<String, Meta>;
@@ -203,8 +216,10 @@ pub fn reconcile(
 }
 
 /// QUOR-02: record helpful tags. `test_pass` keeps its kind; otherwise the origin session tagging its own
-/// bullet is `self_tag`, any other session `confirm`. A (session, kind) pair is recorded once.
+/// bullet is `self_tag`, any other session `confirm`. A (session, kind) pair is recorded once, except a sourced
+/// `test_pass`: once per outcome ts, so the same session green at two HEADs keeps both entries.
 pub fn add_evidence(meta: &MetaMap, tags: &[Tag], gates: &BTreeMap<String, f64>) -> MetaMap {
+    let now = chrono::Utc::now().timestamp();
     let mut out = meta.clone();
     for t in tags {
         let rec = out
@@ -227,11 +242,18 @@ pub fn add_evidence(meta: &MetaMap, tags: &[Tag], gates: &BTreeMap<String, f64>)
         } else {
             "confirm"
         };
+        let head = if kind == "test_pass" {
+            t.head.clone()
+        } else {
+            None
+        };
         let mut entry = Evidence {
             session: session.clone(),
             agent: t.agent.clone(),
             kind: kind.into(),
             artifact: None,
+            ts: Some(t.ts.unwrap_or(now)),
+            head,
         };
         // QUOR-06: a `verify:<sha256>` hint (set only by `hive verify`) counts as verify when valid,
         // otherwise as the plain kind above
@@ -245,14 +267,37 @@ pub fn add_evidence(meta: &MetaMap, tags: &[Tag], gates: &BTreeMap<String, f64>)
                 entry = candidate;
             }
         }
-        if !rec
-            .evidence
-            .iter()
-            .any(|e| e.session == session && e.kind == entry.kind)
-        {
+        // a sourced `test_pass` is kept once per HEAD, so a green at another HEAD keeps its own entry; a tag
+        // without a HEAD keeps the old once-per-session rule
+        let recorded = rec.evidence.iter().any(|e| {
+            e.session == session
+                && e.kind == entry.kind
+                && (entry.head.is_none() || e.head == entry.head)
+        });
+        if !recorded {
             rec.evidence.push(entry);
         }
         promote(rec, *gates.get(&t.id).unwrap_or(&PROMOTE_SCORE));
+    }
+    out
+}
+
+/// Evidence to drop: (bullet id, session, kind, HEAD).
+pub type EvidenceDrop = (String, String, String, String);
+
+/// Remove the evidence entry of each undone credit: the one for its own (session, kind, HEAD), so a green
+/// at another HEAD stays. `stale_since` then falls back to what is left. A promotion that evidence caused
+/// stays (`promote` never demotes).
+pub fn drop_evidence(meta: &MetaMap, drops: &[EvidenceDrop]) -> MetaMap {
+    let mut out = meta.clone();
+    for (id, session, kind, head) in drops {
+        if let Some(rec) = out.get_mut(id) {
+            rec.evidence.retain(|e| {
+                !(e.session == *session
+                    && e.kind == *kind
+                    && e.head.as_deref() == Some(head.as_str()))
+            });
+        }
     }
     out
 }
@@ -287,9 +332,19 @@ const NEGATIVE_RE: &str =
 pub const MIN_SHARED_ANCHORS: usize = 2;
 pub const CHALLENGE_MARGIN: f64 = 1.0;
 
+static ANCHOR: std::sync::LazyLock<regex::Regex> =
+    std::sync::LazyLock::new(|| regex::Regex::new(ANCHOR_RE).unwrap());
+static NEGATIVE: std::sync::LazyLock<regex::Regex> =
+    std::sync::LazyLock::new(|| regex::Regex::new(NEGATIVE_RE).unwrap());
+
+/// true when the lesson is phrased as a prohibition (never, avoid, fails, ...).
+pub fn polarity(text: &str) -> bool {
+    NEGATIVE.is_match(text)
+}
+
 pub fn anchors(text: &str) -> std::collections::BTreeSet<String> {
-    let re = regex::Regex::new(ANCHOR_RE).unwrap();
-    re.captures_iter(text)
+    ANCHOR
+        .captures_iter(text)
         .filter_map(|c| (1..=4).find_map(|i| c.get(i)))
         .map(|m| {
             m.as_str()
@@ -304,7 +359,6 @@ pub fn anchors(text: &str) -> std::collections::BTreeSet<String> {
 pub type Conflict = (String, String, Vec<String>);
 
 pub fn conflicts(bullets: &[(String, String)]) -> Vec<Conflict> {
-    let neg = regex::Regex::new(NEGATIVE_RE).unwrap();
     let num = |id: &str| {
         id.rsplit('-')
             .next()
@@ -315,7 +369,7 @@ pub fn conflicts(bullets: &[(String, String)]) -> Vec<Conflict> {
     ordered.sort_by(|a, b| (num(&a.0), &a.0).cmp(&(num(&b.0), &b.0)));
     let rows: Vec<_> = ordered
         .iter()
-        .map(|(id, c)| (id.clone(), anchors(c), neg.is_match(c)))
+        .map(|(id, c)| (id.clone(), anchors(c), polarity(c)))
         .collect();
     let mut out = Vec::new();
     for (i, (a, aa, an)) in rows.iter().enumerate() {
@@ -455,9 +509,10 @@ pub fn write_report(
 }
 
 // ---------------------------------------------------------------- RATCHET-01 failure refs
-// A lesson must cite the failure it came from: a commit sha, an error hash or a session id. An ADD without a
-// valid ref still lands, as a scout with weight 0 that never promotes, until a later ADD of the same lesson
-// cites one. Records written before RATCHET-01 have no failure_ref key and keep their old behaviour.
+// A lesson must cite the failure it came from: a commit sha that exists. Since ADR 0011 decision 7 an ADD
+// whose ref fails `strict_source` is rejected; scouts recorded unsourced before that keep
+// weight 0 and never promote until a later ADD of the same lesson cites a ref. Records written before
+// RATCHET-01 have no failure_ref key and keep their old behaviour.
 
 /// The ref when it is a plausible pointer (4-120 safe chars, no secret), else "".
 pub fn valid_failure_ref(raw: &str) -> String {
@@ -472,6 +527,31 @@ pub fn valid_failure_ref(raw: &str) -> String {
     } else {
         String::new()
     }
+}
+
+/// ADR 0011 decision 7: whether `raw` may source a NEW lesson: a commit sha (`commit:<hex>` or bare hex, 7-40
+/// digits) and nothing else. A `session:` ref is never a source (a failing run is credit only), an `err:` ref
+/// is never one, and a weaker ref (`PR#8`) is none either: `check_adds` refuses an ADD with any of them,
+/// near-duplicates included, so `cite` only ever upgrades an unsourced bullet from a commit sha.
+/// All-zero and date-like (`YYYYMMDD`) hex is rejected: no real sha looks like that. A commit sha must also
+/// exist in a repo (`commit_sha`, checked by the caller); this is the format check.
+pub fn strict_source(raw: &str) -> bool {
+    commit_sha(&valid_failure_ref(raw)).is_some()
+}
+
+/// The sha of a commit ref (`commit:<hex>` or bare hex, 7-40 digits) that passes the format check.
+pub fn commit_sha(raw: &str) -> Option<&str> {
+    let r = raw.trim();
+    let sha = r.strip_prefix("commit:").unwrap_or(r);
+    plausible_hex(sha, 7, 40).then_some(sha)
+}
+
+fn plausible_hex(s: &str, lo: usize, hi: usize) -> bool {
+    let date_like = s.len() == 8 && chrono::NaiveDate::parse_from_str(s, "%Y%m%d").is_ok();
+    (lo..=hi).contains(&s.len())
+        && s.bytes().all(|c| c.is_ascii_hexdigit())
+        && !s.bytes().all(|c| c == b'0')
+        && !date_like
 }
 
 pub fn unsourced(rec: &Meta) -> bool {
@@ -497,9 +577,172 @@ pub fn cite(meta: &MetaMap, refs: &BTreeMap<String, String>, added: &[String]) -
     out
 }
 
+// ---------------------------------------------------------------- ADR 0011 decision 6: exposure staleness
+
+/// A canonical bullet shown to this many sessions since its last evidence, with none new, drops to quorum.
+pub const STALE_EXPOSURES: usize = 10;
+
+/// `YYYY-MM-DDTHH:MM:SS` (UTC) of unix seconds, the form ledger ts strings are compared in.
+pub fn ts_string(secs: i64) -> String {
+    chrono::DateTime::from_timestamp(secs, 0)
+        .unwrap_or_default()
+        .format("%Y-%m-%dT%H:%M:%S")
+        .to_string()
+}
+
+/// Where a bullet's exposure count starts: the latest of the deploy marker `epoch`, its origin and its
+/// newest timestamped evidence. Legacy bullets and pre-deploy evidence carry no time, so they count from
+/// `epoch`: deploying never demotes on history.
+pub fn stale_since(rec: Option<&Meta>, epoch: &str) -> String {
+    let newest = rec
+        .map(|r| {
+            r.evidence
+                .iter()
+                .filter_map(|e| e.ts)
+                .chain(std::iter::once(r.origin_ts))
+                .max()
+                .unwrap_or(0)
+        })
+        .unwrap_or(0);
+    let own = ts_string(newest);
+    if newest > 0 && own.as_str() > epoch {
+        own
+    } else {
+        epoch.to_string()
+    }
+}
+
+/// Live canonical bullets (`live` = ids in the playbook) that `shown_since(id, since)` sessions have seen
+/// at least STALE_EXPOSURES times since `stale_since` become quorum: kept, out of the exploit slots, still
+/// explorable, and promoted again by new evidence. At least `floor` canonical bullets stay: when more are
+/// stale than the floor allows, the least evidenced (quorum score, then id) drop first. Returns the new map
+/// and the demoted ids, sorted.
+pub fn demote_stale(
+    meta: &MetaMap,
+    live: &[String],
+    epoch: &str,
+    floor: usize,
+    shown_since: impl Fn(&str, &str) -> usize,
+) -> (MetaMap, Vec<String>) {
+    let canonical: Vec<&String> = live
+        .iter()
+        .filter(|id| state_of(meta, id) == "canonical")
+        .collect();
+    let mut stale: Vec<(f64, &String)> = canonical
+        .iter()
+        .filter(|id| shown_since(id, &stale_since(meta.get(**id), epoch)) >= STALE_EXPOSURES)
+        .map(|id| (meta.get(*id).map(score).unwrap_or(0.0), *id))
+        .collect();
+    stale.sort_by(|a, b| a.0.total_cmp(&b.0).then_with(|| a.1.cmp(b.1)));
+    let mut demoted: Vec<String> = stale
+        .into_iter()
+        .take(canonical.len().saturating_sub(floor))
+        .map(|(_, id)| id.clone())
+        .collect();
+    demoted.sort();
+    let mut out = meta.clone();
+    for id in &demoted {
+        out.entry(id.clone())
+            .or_insert_with(|| Meta::legacy(id))
+            .state = "quorum".into();
+    }
+    (out, demoted)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// ADR 0011 decision 6: counts start at the latest of deploy marker, origin and timestamped evidence;
+    /// only canonical bullets with >= 10 exposures since then drop, to quorum; new evidence promotes again.
+    #[test]
+    fn test_demote_stale_counts_from_deploy_or_last_evidence() {
+        let epoch = "2026-12-01T00:00:00";
+        let ev = |s: &str, ts: Option<i64>| Evidence {
+            session: s.into(),
+            agent: "a".into(),
+            kind: "confirm".into(),
+            artifact: None,
+            ts,
+            head: None,
+        };
+        let day = |d: u32| {
+            chrono::NaiveDate::from_ymd_opt(2026, 12, d)
+                .unwrap()
+                .and_hms_opt(0, 0, 0)
+                .unwrap()
+                .and_utc()
+                .timestamp()
+        };
+        let mut meta = MetaMap::new();
+        let mut fresh = Meta::legacy("str-00002");
+        fresh.evidence = vec![ev("s1", None), ev("s2", Some(day(5)))];
+        meta.insert("str-00002".into(), fresh);
+        let mut scout = Meta::legacy("str-00003");
+        scout.state = "scout".into();
+        meta.insert("str-00003".into(), scout);
+        assert_eq!(
+            stale_since(None, epoch),
+            epoch,
+            "legacy: from the deploy marker"
+        );
+        assert_eq!(
+            stale_since(meta.get("str-00002"), epoch),
+            "2026-12-05T00:00:00"
+        );
+        // exposures: str-00001 legacy shown 10x after the epoch; str-00002 10x but only 9 after its evidence
+        let shown = |id: &str, since: &str| match id {
+            "str-00001" => usize::from(since == epoch) * 10,
+            "str-00002" => {
+                if since == epoch {
+                    10
+                } else {
+                    9
+                }
+            }
+            _ => 50,
+        };
+        let live: Vec<String> = ["str-00003", "str-00002", "str-00001", "str-00004"]
+            .map(String::from)
+            .to_vec();
+        let (out, demoted) = demote_stale(&meta, &live, epoch, 0, shown);
+        assert_eq!(demoted, ["str-00001", "str-00004"]);
+        assert_eq!(state_of(&out, "str-00001"), "quorum");
+        assert_eq!(state_of(&out, "str-00002"), "canonical");
+        assert_eq!(state_of(&out, "str-00003"), "scout", "only canonical drops");
+        let line = serde_json::to_string(&out["str-00001"]).unwrap();
+        assert_eq!(
+            line,
+            r#"{"id":"str-00001","state":"quorum","origin_session":"","origin_agent":"","origin_ts":0,"evidence":[]}"#
+        );
+        // nothing shown since the deploy marker: nothing drops
+        assert!(demote_stale(&meta, &live, epoch, 0, |_, _| 0).1.is_empty());
+        // floor: 3 canonical (str-00001, 2, 4), keep 2; of the stale ones the least evidenced drops first
+        let (_, demoted) = demote_stale(&meta, &live, epoch, 2, shown);
+        assert_eq!(
+            demoted,
+            ["str-00001"],
+            "str-00004 ties at 0 evidence, id order"
+        );
+        assert!(demote_stale(&meta, &live, epoch, 3, shown).1.is_empty());
+        // demoted with two sessions of evidence: one new confirm promotes it back
+        let mut back = out.clone();
+        back.get_mut("str-00004").unwrap().evidence = vec![ev("s1", Some(day(2)))];
+        let tag = Tag {
+            id: "str-00004".into(),
+            session: "s9".into(),
+            agent: "b".into(),
+            hint: String::new(),
+            ts: None,
+            head: None,
+        };
+        let back = add_evidence(&back, &[tag], &BTreeMap::new());
+        assert_eq!(state_of(&back, "str-00004"), "canonical");
+        assert!(
+            back["str-00004"].evidence[1].ts.is_some(),
+            "new evidence is timestamped"
+        );
+    }
 
     #[test]
     fn test_serialization_preserves_legacy_format() {
@@ -521,6 +764,8 @@ mod tests {
             agent: "codex".into(),
             kind: "confirm".into(),
             artifact: None,
+            ts: None,
+            head: None,
         });
         assert!(serde_json::to_string(&m)
             .unwrap()
@@ -550,6 +795,55 @@ mod tests {
         assert_eq!(serde_json::Value::Array(got), fx["expected"]);
     }
 
+    /// Green at HEAD A, green at HEAD B, then red at A: the red drops the evidence of A's credit and B's stays.
+    /// Both greens carry the same outcome ts (the same second), so the key is the HEAD, not the ts.
+    #[test]
+    fn test_test_pass_evidence_is_kept_per_head() {
+        let meta = reconcile(
+            &MetaMap::new(),
+            &["pit-00001".into()],
+            &[],
+            "sa",
+            "claude",
+            0,
+        );
+        let green_at = |head: &str| Tag {
+            id: "pit-00001".into(),
+            session: "sa".into(),
+            agent: "c".into(),
+            hint: "test_pass".into(),
+            ts: Some(100),
+            head: Some(head.into()),
+        };
+        let no_gates = BTreeMap::new();
+        let m = add_evidence(&meta, &[green_at("headA")], &no_gates);
+        let m = add_evidence(&m, &[green_at("headB")], &no_gates);
+        let heads_of = |m: &MetaMap| {
+            m["pit-00001"]
+                .evidence
+                .iter()
+                .map(|e| e.head.clone())
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(
+            heads_of(&m),
+            vec![Some("headA".to_string()), Some("headB".to_string())],
+            "each green keeps its own entry"
+        );
+        let red_at_a = (
+            "pit-00001".to_string(),
+            "sa".to_string(),
+            "test_pass".to_string(),
+            "headA".to_string(),
+        );
+        let m = drop_evidence(&m, &[red_at_a]);
+        assert_eq!(
+            heads_of(&m),
+            vec![Some("headB".to_string())],
+            "the red at A takes only A's evidence"
+        );
+    }
+
     #[test]
     fn test_challenger_needs_incumbent_plus_one_then_displaces() {
         let pairs = vec![(
@@ -570,6 +864,8 @@ mod tests {
             session: s.into(),
             agent: "c".into(),
             hint: hint.into(),
+            ts: None,
+            head: None,
         };
         let g = gates(&meta, &pairs);
         assert_eq!(
@@ -654,6 +950,42 @@ mod tests {
         }
     }
 
+    /// ADR 0011 decision 7: a lesson's source is a commit sha and nothing else. A failing session is credit
+    /// only, and an error hash sources nothing.
+    #[test]
+    fn test_strict_source_accepts_only_a_commit_sha() {
+        for r in ["a4fc6c4", "commit:448a90f"] {
+            assert!(strict_source(r), "{r}");
+        }
+        for r in [
+            "",
+            "PR#8",
+            "commit:xyz1234",
+            "a4fc6",
+            "err:12ab",
+            "err:9f2c1d0e",
+            "err:9f2c1d0e4a7b",
+            "session:s-red",
+            "session:s-green",
+            "session:0c76ddc1-d32c",
+            "token: abcdefghijklmnop",
+            "commit:0000000",
+            "0000000000",
+            "20261202",
+            "commit:20261202",
+            "err:20261202",
+            "err:00000000",
+        ] {
+            assert!(!strict_source(r), "{r}");
+        }
+        assert_eq!(commit_sha("commit:448a90f"), Some("448a90f"));
+        assert_eq!(commit_sha("a4fc6c4"), Some("a4fc6c4"));
+        assert_eq!(commit_sha("err:9f2c1d0e"), None);
+        assert_eq!(commit_sha("session:s-red"), None);
+        assert_eq!(commit_sha("20261203"), None, "date-like");
+        assert!(strict_source("20261399"), "not a date: a plausible sha");
+    }
+
     #[test]
     fn test_unsourced_scout_has_weight_zero_until_cited() {
         let ev = |s: &str, k: &str| Evidence {
@@ -661,6 +993,8 @@ mod tests {
             agent: "a".into(),
             kind: k.into(),
             artifact: None,
+            ts: None,
+            head: None,
         };
         let added = vec!["pit-00001".to_string()];
         let meta = reconcile(&MetaMap::new(), &added, &[], "sess-a", "claude", 0);

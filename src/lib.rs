@@ -4,6 +4,7 @@ pub mod bench;
 pub mod codex;
 pub mod common;
 pub mod eval;
+pub mod exposure;
 pub mod governance;
 pub mod graph;
 pub mod hooks;
@@ -19,6 +20,7 @@ pub mod policy;
 pub mod quorum;
 pub mod ratchet;
 pub mod ratchet_rules;
+pub mod replay;
 pub mod scoring;
 pub mod secrets;
 #[cfg(feature = "semantic")]

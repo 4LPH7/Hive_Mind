@@ -2,6 +2,37 @@ use ai_hive::ace::is_secret;
 use ai_hive::common::{active_work_cell_matches, validate_slug};
 use ai_hive::packer::{pack, Section};
 
+/// `dir` made a git repo with one empty commit; returns `commit:<short sha>`, a ref ADR 0011 decision 7
+/// accepts for a vault at `dir`.
+fn commit_ref_in(dir: &std::path::Path) -> String {
+    std::fs::create_dir_all(dir).unwrap();
+    let git = |args: &[&str]| {
+        let out = std::process::Command::new("git")
+            .arg("-C")
+            .arg(dir)
+            .args(args)
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "git {args:?}: {out:?}");
+        String::from_utf8_lossy(&out.stdout).trim().to_string()
+    };
+    git(&["init", "-q"]);
+    git(&[
+        "-c",
+        "user.name=hive",
+        "-c",
+        "user.email=hive@test",
+        "-c",
+        "commit.gpgsign=false",
+        "commit",
+        "-q",
+        "--allow-empty",
+        "-m",
+        "init",
+    ]);
+    format!("commit:{}", git(&["rev-parse", "--short", "HEAD"]))
+}
+
 /// TRACE-03: `hive trace add` writes only the disposable db; `hive trace list` reads it back.
 #[test]
 fn test_trace_cli_add_and_list() {
@@ -166,20 +197,24 @@ fn test_rust_concurrent_writers_no_lost_updates() {
     let tmp = std::env::temp_dir().join(format!("hive_concurrency_test_{}", std::process::id()));
     let vault = tmp.join("vault");
     let scope = "concurrency-test";
+    let sha = commit_ref_in(&vault);
 
     let v1 = vault.clone();
+    let sha1 = sha.clone();
     let t1 = std::thread::spawn(move || {
+        let sha = sha1;
         for i in 0..25 {
             let ops = ai_hive::ace::DeltaOps {
                 add: Some(vec![ai_hive::ace::AddOp {
                     section: "strategies".to_string(),
                     content: format!("Thread A bullet {:02}", i),
-                    failure_ref: None,
+                    // ADR 0011 decision 7: a new lesson must cite its failure
+                    failure_ref: Some(sha.clone()),
                 }]),
                 tag: None,
                 remove: None,
             };
-            ai_hive::ace::apply_with_lock(&v1, scope, &ops).unwrap();
+            ai_hive::ace::apply_with_lock(&v1, &v1.join("ledger.jsonl"), scope, &ops).unwrap();
         }
     });
 
@@ -190,12 +225,12 @@ fn test_rust_concurrent_writers_no_lost_updates() {
                 add: Some(vec![ai_hive::ace::AddOp {
                     section: "pitfalls".to_string(),
                     content: format!("Thread B bullet {:02}", i),
-                    failure_ref: None,
+                    failure_ref: Some(sha.clone()),
                 }]),
                 tag: None,
                 remove: None,
             };
-            ai_hive::ace::apply_with_lock(&v2, scope, &ops).unwrap();
+            ai_hive::ace::apply_with_lock(&v2, &v2.join("ledger.jsonl"), scope, &ops).unwrap();
         }
     });
 
@@ -410,14 +445,37 @@ fn test_score_session_rust_success_and_failure() {
         Some("antigravity"),
         Some("session-rust-1"),
     );
+    // ADR 0011 decision 4: only bullets the agent cited are credited
+    let cite = |id: &str, session: &str| {
+        ai_hive::scoring::record_cites(
+            &ledger,
+            &vault,
+            session,
+            &std::collections::BTreeSet::from([id.to_string()]),
+        )
+    };
+    cite("str-00001", "session-rust-1");
+    // credit lands at the session's Stop, after the outcome is recorded
+    let stop = |session: &str| {
+        ai_hive::scoring::record_cites(&ledger, &vault, session, &Default::default())
+    };
 
     // Score success
-    let res =
-        ai_hive::scoring::score_session(&ledger, &vault, Some("session-rust-1"), 0, None, None)
-            .unwrap();
+    let res = ai_hive::scoring::score_session(
+        &ledger,
+        &vault,
+        Some("session-rust-1"),
+        0,
+        None,
+        None,
+        "hook",
+    )
+    .unwrap();
+    stop("session-rust-1");
     assert!(res.scored);
     assert_eq!(res.reward, 1);
-    assert_eq!(res.bullets, vec!["str-00001".to_string()]);
+    // ADR 0011: the legacy bare id resolves to the one playbook that holds it and is reported scope-qualified
+    assert_eq!(res.bullets, vec!["ai-hive:str-00001".to_string()]);
 
     let sections = ai_hive::ace::load(&vault, "ai-hive").unwrap();
     let b = sections["strategies"]
@@ -439,10 +497,19 @@ fn test_score_session_rust_success_and_failure() {
         Some("antigravity"),
         Some("session-rust-2"),
     );
+    cite("pit-00001", "session-rust-2");
 
-    let res_fail =
-        ai_hive::scoring::score_session(&ledger, &vault, Some("session-rust-2"), 1, None, None)
-            .unwrap();
+    let res_fail = ai_hive::scoring::score_session(
+        &ledger,
+        &vault,
+        Some("session-rust-2"),
+        1,
+        None,
+        None,
+        "hook",
+    )
+    .unwrap();
+    stop("session-rust-2");
     assert!(res_fail.scored);
     assert_eq!(res_fail.reward, -1);
 
@@ -526,30 +593,86 @@ fn test_decay_and_adr_staleness_rust() {
     std::fs::create_dir_all(&proj_dir).unwrap();
 
     let playbook = proj_dir.join("playbook.md");
-    let content = "---\ntype: note\nproject: ai-hive\nstatus: active\nupdated: 2026-11-24\n---\n# Playbook: ai-hive\n\n## strategies\n- [str-00001] seen=12 updated=2026-09-01 helpful=0 harmful=0 :: Stale forgotten rule\n- [str-00002] seen=15 updated=2026-09-01 helpful=2 harmful=0 :: Proven helpful rule\n\n## pitfalls\n\n## commands\n\n## conventions\n";
+    // 20 canonical bullets, the first 15 shown to the sessions below, the last 5 never
+    let mut content = "---\ntype: note\nproject: ai-hive\nstatus: active\nupdated: 2026-11-24\n---\n# Playbook: ai-hive\n\n## strategies\n".to_string();
+    for i in 1..=20 {
+        content += &format!(
+            "- [str-{i:05}] seen=12 updated=2026-09-01 helpful=0 harmful=0 :: rule number {i} about topic{i}\n"
+        );
+    }
+    content += "\n## pitfalls\n\n## commands\n\n## conventions\n";
     std::fs::write(&playbook, content).unwrap();
 
-    // Trigger apply to run pruning
+    // ADR 0011 decision 6 replaced pruning by decay: an unhelpful bullet is no longer deleted for its age;
+    // a canonical one shown to 10 sessions with an outcome after the deploy marker, with no evidence, drops
+    // to quorum (kept), but never below INJECT_LIMIT canonical bullets.
     let ops = ai_hive::ace::DeltaOps {
         add: None,
         tag: None,
         remove: None,
     };
-    let _ = ai_hive::ace::apply_with_lock(&vault, "ai-hive", &ops).unwrap();
-
-    let sections = ai_hive::ace::load(&vault, "ai-hive").unwrap();
-    let remaining_ids: Vec<String> = sections["strategies"]
-        .iter()
-        .map(|b| b.id.clone())
-        .collect();
-    assert!(
-        !remaining_ids.contains(&"str-00001".to_string()),
-        "Stale bullet str-00001 should be pruned by decay"
+    let ledger = tmp.join("ledger.jsonl");
+    let state = |id: &str| {
+        let meta = ai_hive::quorum::load(&proj_dir.join("playbook.meta.jsonl"));
+        ai_hive::quorum::state_of(&meta, id).to_string()
+    };
+    let ids = || -> Vec<String> {
+        ai_hive::ace::load(&vault, "ai-hive").unwrap()["strategies"]
+            .iter()
+            .map(|b| b.id.clone())
+            .collect()
+    };
+    let canonical = || ids().iter().filter(|id| state(id) == "canonical").count();
+    let append = |rows: &str| {
+        let mut text = std::fs::read_to_string(&ledger).unwrap();
+        text += rows;
+        std::fs::write(&ledger, text).unwrap();
+    };
+    // first apply: writes the deploy marker; legacy history counts for nothing, nothing changes
+    ai_hive::ace::apply_with_lock(&vault, &ledger, "ai-hive", &ops).unwrap();
+    assert_eq!(ids().len(), 20, "nothing pruned by decay");
+    assert_eq!(canonical(), 20);
+    assert!(std::fs::read_to_string(&ledger)
+        .unwrap()
+        .contains("\"event\":\"exposure_epoch\""));
+    // 10 sessions shown str-00001..15 after the marker, none with an outcome: no evidence could flow
+    let later = (chrono::Utc::now() + chrono::Duration::minutes(5)).to_rfc3339();
+    let shown: Vec<String> = (1..=15).map(|i| format!("ai-hive:str-{i:05}")).collect();
+    let mut rows = String::new();
+    for i in 0..10 {
+        rows += &serde_json::json!({"ts": later, "session_id": format!("s{i}"), "agent": "claude",
+            "project": "ai-hive", "event": "inject", "query": "", "hits": [],
+            "injected_bullets": shown, "duration_ms": 0.0})
+        .to_string();
+        rows += "\n";
+    }
+    append(&rows);
+    for _ in 0..2 {
+        ai_hive::ace::apply_with_lock(&vault, &ledger, "ai-hive", &ops).unwrap();
+        assert_eq!(canonical(), 20, "no outcomes: nothing demotes");
+    }
+    // the same sessions produce outcomes (a hook's `ledger score`), still no cites: demotion stops at the floor
+    let mut rows = String::new();
+    for i in 0..10 {
+        rows += &serde_json::json!({"ts": later, "session_id": format!("s{i}"), "agent": "claude",
+            "project": "ai-hive", "event": "session_scored", "query": "exit_code=0;reward=1",
+            "hits": [], "injected_bullets": [], "duration_ms": 0.0, "repo_sha": "abc1234", "via": "hook"})
+        .to_string();
+        rows += "\n";
+    }
+    append(&rows);
+    for _ in 0..2 {
+        ai_hive::ace::apply_with_lock(&vault, &ledger, "ai-hive", &ops).unwrap();
+        assert_eq!(ids().len(), 20, "demoted, not deleted");
+        assert_eq!(canonical(), ai_hive::ace::INJECT_LIMIT, "floor");
+    }
+    assert_eq!(state("str-00001"), "quorum");
+    assert_eq!(
+        state("str-00009"),
+        "canonical",
+        "most evidenced (ties: id) stay"
     );
-    assert!(
-        remaining_ids.contains(&"str-00002".to_string()),
-        "Helpful bullet str-00002 should be retained"
-    );
+    assert_eq!(state("str-00020"), "canonical", "not shown: not stale");
 
     // Test ADR staleness check
     let projects_root = tmp.join("projects");
@@ -1077,7 +1200,8 @@ fn test_verify_cli_cross_agent_weight() {
             .unwrap()
     };
     let delta = tmp.join("delta.json");
-    std::fs::write(&delta, r#"{"operations": [{"type": "ADD", "section": "pitfalls", "failure_ref": "commit:abc1234", "content": "verify lesson about cache invalidation"}]}"#).unwrap();
+    let sha = commit_ref_in(&vault);
+    std::fs::write(&delta, format!(r#"{{"operations": [{{"type": "ADD", "section": "pitfalls", "failure_ref": "{sha}", "content": "verify lesson about cache invalidation"}}]}}"#)).unwrap();
     assert!(run(
         &["ace", "apply", "demo", delta.to_str().unwrap()],
         "sess-a",
@@ -1156,6 +1280,12 @@ fn test_ace_hooks_read_stdin_and_checkpoint_once() {
         ctx.contains("- [cmd-00001] (global/commands, +3/-0) write JSON to a file"),
         "{ctx}"
     );
+    // ADR 0011: the inject row names the bullet with its scope
+    let ledger = std::fs::read_to_string(tmp.join("ledger.jsonl")).unwrap();
+    assert!(
+        ledger.contains(r#""injected_bullets":["global:cmd-00001"]"#),
+        "{ledger}"
+    );
     let transcript = tmp.join("t.jsonl");
     let tool = |name: &str| {
         serde_json::json!({"message": {"content": [{"type": "tool_use", "id": "x", "name": name, "input": {}}]}})
@@ -1179,6 +1309,58 @@ fn test_ace_hooks_read_stdin_and_checkpoint_once() {
     );
     let active = serde_json::json!({"session_id": "s2", "transcript_path": transcript, "stop_hook_active": true});
     assert_eq!(run(&["ace", "hook-stop"], &active.to_string()).trim(), "");
+    let _ = std::fs::remove_dir_all(&tmp);
+}
+
+/// Failing tool results are not evidence: the Stop hook writes no `error` row for one, and the `hive ledger errors`
+/// listing that showed those rows is gone from the CLI. Citations come only from commits and `score-run` sessions.
+#[test]
+fn test_stop_hook_writes_no_error_row_and_ledger_errors_is_gone() {
+    use std::io::Write;
+    let tmp = std::env::temp_dir().join(format!("hive_no_error_rows_{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&tmp);
+    std::fs::create_dir_all(&tmp).unwrap();
+    let with_env = |cmd: &mut std::process::Command| {
+        cmd.env("HIVE_DB", tmp.join("hive.sqlite"))
+            .env("HIVE_LEDGER", tmp.join("ledger.jsonl"))
+            .env("HIVE_VAULT", tmp.join("vault"))
+            .env("HIVE_PROJECTS", tmp.join("projects"))
+            .env("HIVE_ACE_STATE", tmp.join("ace-state.json"));
+    };
+    let transcript = tmp.join("t.jsonl");
+    let call = serde_json::json!({"message": {"content": [{"type": "tool_use", "id": "g1", "name": "Bash",
+        "input": {"command": "git no-such-cmd"}}]}});
+    let failed = serde_json::json!({"message": {"content": [{"type": "tool_result", "tool_use_id": "g1",
+        "is_error": true, "content": "error: a genuine failing command"}]}});
+    std::fs::write(&transcript, format!("{call}\n{failed}\n")).unwrap();
+    let payload =
+        serde_json::json!({"session_id": "s-err", "transcript_path": transcript}).to_string();
+    let mut hook = std::process::Command::new(env!("CARGO_BIN_EXE_hive"));
+    with_env(hook.args(["ace", "hook-stop"]));
+    let mut child = hook
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::piped())
+        .spawn()
+        .unwrap();
+    child
+        .stdin
+        .take()
+        .unwrap()
+        .write_all(payload.as_bytes())
+        .unwrap();
+    let out = child.wait_with_output().unwrap();
+    assert!(out.status.success(), "a hook never fails the session");
+    let ledger = std::fs::read_to_string(tmp.join("ledger.jsonl")).unwrap_or_default();
+    assert!(ledger.contains(r#""event":"reflect""#), "{ledger}");
+    assert!(!ledger.contains(r#""event":"error""#), "{ledger}");
+    let mut listing = std::process::Command::new(env!("CARGO_BIN_EXE_hive"));
+    with_env(listing.args(["ledger", "errors", "--session", "s-err"]));
+    let listing = listing.output().unwrap();
+    assert!(
+        !listing.status.success(),
+        "`hive ledger errors` is no longer a subcommand: {}",
+        String::from_utf8_lossy(&listing.stdout)
+    );
     let _ = std::fs::remove_dir_all(&tmp);
 }
 
@@ -1488,4 +1670,202 @@ fn test_eval_fixture_meets_pinned_baseline() {
         "{text}"
     );
     let _ = std::fs::remove_dir_all(&tmp);
+}
+
+/// ADR 0011 decision 7: a trusted outcome row is never a plain flag. `ledger score` takes only `--via manual`;
+/// `ledger score-run` runs the command itself and records its real exit code and the command string; a
+/// command that cannot start records nothing.
+#[test]
+fn test_score_run_records_the_real_exit_code_and_via_is_manual_only() {
+    let tmp = std::env::temp_dir().join(format!("hive_score_run_{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&tmp);
+    std::fs::create_dir_all(tmp.join("vault")).unwrap();
+    let ledger = tmp.join("ledger.jsonl");
+    ai_hive::ledger::record(
+        &ledger,
+        "inject",
+        "global",
+        "hook-start",
+        &[],
+        &[],
+        0.0,
+        Some("claude"),
+        Some("sess-run"),
+    );
+    let run = |args: &[&str]| {
+        std::process::Command::new(env!("CARGO_BIN_EXE_hive"))
+            .args(args)
+            .current_dir(&tmp)
+            .env("HIVE_DB", tmp.join("hive.sqlite"))
+            .env("HIVE_LEDGER", &ledger)
+            .env("HIVE_VAULT", tmp.join("vault"))
+            .env("HIVE_SESSION_ID", "sess-run")
+            .env_remove("CLAUDE_CODE_SESSION_ID")
+            .output()
+            .unwrap()
+    };
+    let scored = || {
+        ai_hive::ledger::read_ledger(&ledger, None, None)
+            .into_iter()
+            .filter(|e| e.event == "session_scored")
+            .collect::<Vec<_>>()
+    };
+    for via in ["hook", "testcache", "pre-commit"] {
+        let out = run(&["ledger", "score", "--exit-code", "1", "--via", via]);
+        assert!(!out.status.success(), "--via {via} is not a CLI choice");
+    }
+    assert!(scored().is_empty());
+    let ok = run(&["ledger", "score-run", "--", "git", "--version"]);
+    assert_eq!(ok.status.code(), Some(0), "{ok:?}");
+    let bad = run(&["ledger", "score-run", "--", "git", "no-such-subcommand"]);
+    assert_eq!(bad.status.code(), Some(1), "the command's own exit code");
+    let none = run(&["ledger", "score-run", "--", "hive-no-such-binary-xyz"]);
+    assert!(!none.status.success());
+    let rows = scored();
+    assert_eq!(rows.len(), 2, "{rows:?}");
+    assert_eq!(rows[0].query, "exit_code=0;reward=1");
+    assert_eq!(rows[0].hits, vec!["git --version"]);
+    assert_eq!(rows[1].query, "exit_code=1;reward=-1");
+    assert!(rows.iter().all(ai_hive::scoring::trusted_outcome));
+    assert!(ai_hive::scoring::failing_sessions(&rows).contains("sess-run"));
+    let _ = std::fs::remove_dir_all(&tmp);
+}
+
+/// The repo-selecting variables a caller (a git hook, a wrapper) may export. Test git setup clears them; the
+/// hive child gets only the ones a case sets.
+const REPO_SELECTING_ENV: [&str; 6] = [
+    "GIT_DIR",
+    "GIT_WORK_TREE",
+    "GIT_COMMON_DIR",
+    "GIT_OBJECT_DIRECTORY",
+    "GIT_ALTERNATE_OBJECT_DIRECTORIES",
+    "GIT_INDEX_FILE",
+];
+
+/// `dir` made a git repo with one empty commit, run without any inherited repo variable; returns the full sha.
+/// The message names the folder, so an enclosing repo and the repo inside it never commit the same sha.
+fn init_commit_clean(dir: &std::path::Path) -> String {
+    std::fs::create_dir_all(dir).unwrap();
+    let message = format!("init {}", dir.display());
+    let git = |args: &[&str]| {
+        let mut cmd = std::process::Command::new("git");
+        cmd.arg("-C").arg(dir);
+        for var in REPO_SELECTING_ENV {
+            cmd.env_remove(var);
+        }
+        let out = cmd.args(args).output().unwrap();
+        assert!(out.status.success(), "git {args:?}: {out:?}");
+        String::from_utf8_lossy(&out.stdout).trim().to_string()
+    };
+    git(&["init", "-q"]);
+    git(&[
+        "-c",
+        "user.name=hive",
+        "-c",
+        "user.email=hive@test",
+        "-c",
+        "commit.gpgsign=false",
+        "commit",
+        "-q",
+        "--allow-empty",
+        "-m",
+        message.as_str(),
+    ]);
+    git(&["rev-parse", "HEAD"])
+}
+
+/// `hive ace apply global` of one ADD with `content` that cites `failure_ref`, the hive child running with
+/// `inherited` set and every other repo variable removed.
+fn ace_apply_citing(
+    case: &std::path::Path,
+    inherited: &[(&str, String)],
+    failure_ref: &str,
+    content: &str,
+) -> std::process::Output {
+    let delta = case.join("delta.json");
+    let ops = serde_json::json!({"add": [{
+        "section": "pitfalls",
+        "content": content,
+        "failure_ref": failure_ref,
+    }]});
+    std::fs::write(&delta, ops.to_string()).unwrap();
+    let mut cmd = std::process::Command::new(env!("CARGO_BIN_EXE_hive"));
+    cmd.args(["ace", "apply", "global"])
+        .arg(&delta)
+        .env("HIVE_VAULT", case.join("outer").join("vault"))
+        .env("HIVE_PROJECTS", case.join("projects"))
+        .env("HIVE_LEDGER", case.join("ledger.jsonl"))
+        .env("HIVE_DB", case.join("hive.sqlite"))
+        .env("HIVE_ARTIFACTS", case.join("artifacts"));
+    for var in REPO_SELECTING_ENV {
+        cmd.env_remove(var);
+    }
+    for (name, value) in inherited {
+        cmd.env(name, value);
+    }
+    cmd.output().unwrap()
+}
+
+/// ADR 0011 decision 7 under inherited repo variables: `GIT_DIR` exported by a caller must not make a commit of
+/// the enclosing repo count as the vault's, nor hide the vault's own commit. Each case runs without the variables,
+/// with `GIT_DIR`, and with `GIT_DIR` plus `GIT_WORK_TREE`.
+#[test]
+fn test_inherited_git_env_does_not_change_which_commits_count() {
+    let base = std::env::temp_dir().join(format!("hive_ace_inherited_env_{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&base);
+    for (n, set_git_dir, set_work_tree) in [(0, false, false), (1, true, false), (2, true, true)] {
+        let case = base.join(format!("case-{n}"));
+        let outer = case.join("outer");
+        let enclosing = init_commit_clean(&outer);
+        let vault = outer.join("vault");
+        let vault_sha = init_commit_clean(&vault);
+        std::fs::create_dir_all(vault.join("_meta")).unwrap();
+        let mut inherited = Vec::new();
+        if set_git_dir {
+            inherited.push(("GIT_DIR", outer.join(".git").display().to_string()));
+        }
+        if set_work_tree {
+            inherited.push(("GIT_WORK_TREE", outer.display().to_string()));
+        }
+
+        let refused = ace_apply_citing(
+            &case,
+            &inherited,
+            &format!("commit:{enclosing}"),
+            "lesson about ferrets",
+        );
+        let text = format!(
+            "{}{}",
+            String::from_utf8_lossy(&refused.stdout),
+            String::from_utf8_lossy(&refused.stderr)
+        );
+        assert!(
+            !refused.status.success(),
+            "case {n}: enclosing commit accepted:\n{text}"
+        );
+        assert!(text.contains("could not be verified"), "case {n}: {text}");
+
+        let accepted = ace_apply_citing(
+            &case,
+            &inherited,
+            &format!("commit:{vault_sha}"),
+            "lesson about badgers",
+        );
+        let text = format!(
+            "{}{}",
+            String::from_utf8_lossy(&accepted.stdout),
+            String::from_utf8_lossy(&accepted.stderr)
+        );
+        assert!(
+            accepted.status.success(),
+            "case {n}: vault's own commit refused:\n{text}"
+        );
+        let playbook = std::fs::read_to_string(vault.join("_meta").join("playbook.md")).unwrap();
+        assert!(
+            playbook.contains("lesson about badgers"),
+            "case {n}: {playbook}"
+        );
+        assert!(!playbook.contains("ferrets"), "case {n}: {playbook}");
+    }
+    let _ = std::fs::remove_dir_all(&base);
 }
