@@ -18,7 +18,7 @@ import sys
 from pathlib import Path
 
 MAX_ENTRIES = 200
-HIVE_LAUNCHERS = {"hive", "ace"}  # same rule as scoring::is_hive_launcher (file name without extension)
+HIVE_LAUNCHERS = {"hive", "ace"}  # same rule as scoring::is_hive_launcher; a credit guard, not a source boundary
 
 
 def is_hive_launcher(arg):
@@ -60,8 +60,9 @@ def save(path, data):
 
 
 def run(cmd, force):
-    # a hive command is no test run: `hive ledger score-run` refuses hive in any argument (python -I ace.py apply),
-    # so refuse it here too and cache nothing
+    # a hive command is no test run and scores no credit: `hive ledger score-run` refuses hive in any argument
+    # (python -I ace.py apply), so refuse it here too and cache nothing. This guards credit only; lesson sources
+    # are commit shas, never runs
     if any(is_hive_launcher(a) for a in cmd):
         print(f"testcache: {' '.join(cmd)}: hive commands cannot be recorded as outcomes; not run, not cached",
               file=sys.stderr)

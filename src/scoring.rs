@@ -317,15 +317,16 @@ pub fn score_session(
 /// its real exit code as a trusted (`testcache`) outcome with the command string, so a failing outcome needs a
 /// command that actually failed. A command that cannot start records nothing (Err, no outcome). A command with
 /// a hive launcher in any argument (`is_hive_launcher`: `hive ...`, `python -I ace.py apply`, `cmd /c hive`) is
-/// refused before it runs: hive's own commands are not tests and record nothing.
+/// refused before it runs: hive's own commands are not tests and score no credit.
 /// Returns the exit code
 /// (1 when killed by a signal) and the score result.
 ///
-/// Threat model: this keeps an honest agent from minting a failing session with a flag; it is not
-/// authentication. Residual risk, all deliberate forgery by a local agent: a renamed copy of the hive binary,
-/// a shell or interpreter wrapper that gets hive inside one string (`sh -c "hive ..."`, `cmd /c "hive ..."`,
-/// `powershell -Command "hive ..."`), a failing command run on purpose, or a forged row appended to the plain
-/// JSONL ledger; decision 7 only makes `session:` refs checkable against the rows hive recorded.
+/// Threat model: this keeps an honest agent from scoring hive's own runs as credit; it is not authentication,
+/// and it is not a source boundary. Lesson sources are commit shas only (ADR 0011 decision 7), so a failing run
+/// never sources a lesson whatever command it ran. Residual risk, all deliberate forgery by a local agent: a
+/// renamed copy of the hive binary, a shell or interpreter wrapper that gets hive inside one string
+/// (`sh -c "hive ..."`, `cmd /c "hive ..."`, `powershell -Command "hive ..."`), a failing command run on purpose,
+/// or a forged row appended to the plain JSONL ledger. Each of these can add credit at most, never a source.
 pub fn score_run(
     ledger_path: &Path,
     vault_path: &Path,
@@ -360,6 +361,8 @@ pub fn score_run(
 /// Whether one argv element names hive: its file name without extension is `hive` or `ace` (`hive`, `hive.exe`,
 /// `hive.py`, `D:/x/ace.py`, `hive.cmd`), case-insensitively. A longer name (`hive-notes.txt`, `archive.py`) is
 /// not hive. One string holding a whole command (`sh -c "hive ace apply"`) is not split (a known residual).
+/// This guard only keeps hive from scoring its own runs as credit. It is NOT a source boundary: lesson
+/// sources are commit shas only, whatever this returns.
 fn is_hive_launcher(prog: &str) -> bool {
     // Windows opens `ace.py.` or `hive.exe ` as the name without the trailing dots and spaces.
     let name = prog.trim_end_matches(['.', ' ']);
