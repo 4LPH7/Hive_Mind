@@ -361,7 +361,9 @@ pub fn score_run(
 /// `hive.py`, `D:/x/ace.py`, `hive.cmd`), case-insensitively. A longer name (`hive-notes.txt`, `archive.py`) is
 /// not hive. One string holding a whole command (`sh -c "hive ace apply"`) is not split (a known residual).
 fn is_hive_launcher(prog: &str) -> bool {
-    Path::new(prog).file_stem().is_some_and(|stem| {
+    // Windows opens `ace.py.` or `hive.exe ` as the name without the trailing dots and spaces.
+    let name = prog.trim_end_matches(['.', ' ']);
+    Path::new(name).file_stem().is_some_and(|stem| {
         matches!(
             stem.to_string_lossy().to_ascii_lowercase().as_str(),
             "hive" | "ace"
@@ -745,6 +747,8 @@ mod tests {
             "ace.py",
             "D:/x/ace.py",
             "hive.cmd",
+            "ace.py.",
+            "hive.exe.",
         ] {
             assert!(is_hive_launcher(prog), "{prog}");
         }
@@ -756,6 +760,7 @@ mod tests {
             "archive",
             "archive.py",
             "hive-notes.txt",
+            "hive-notes.txt.",
             "hive ace apply",
         ] {
             assert!(!is_hive_launcher(prog), "{prog}");

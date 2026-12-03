@@ -21,6 +21,11 @@ MAX_ENTRIES = 200
 HIVE_LAUNCHERS = {"hive", "ace"}  # same rule as scoring::is_hive_launcher (file name without extension)
 
 
+def is_hive_launcher(arg):
+    # trailing dots and spaces are dropped first: Windows opens `ace.py.` as `ace.py`
+    return Path(arg.rstrip(". ")).stem.lower() in HIVE_LAUNCHERS
+
+
 def git(*args, cwd=None):
     return subprocess.run(["git", *args], cwd=cwd, capture_output=True, check=True).stdout
 
@@ -57,7 +62,7 @@ def save(path, data):
 def run(cmd, force):
     # a hive command is no test run: `hive ledger score-run` refuses hive in any argument (python -I ace.py apply),
     # so refuse it here too and cache nothing
-    if any(Path(a).stem.lower() in HIVE_LAUNCHERS for a in cmd):
+    if any(is_hive_launcher(a) for a in cmd):
         print(f"testcache: {' '.join(cmd)}: hive commands cannot be recorded as outcomes; not run, not cached",
               file=sys.stderr)
         return 2
