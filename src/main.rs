@@ -11,6 +11,9 @@ use std::fs;
 use std::io::{self, Read};
 use std::path::PathBuf;
 
+mod subcommands;
+use subcommands::*;
+
 /// `2.8.1+<short HEAD>[-dirty]`: the package version plus the commit it was built from (build.rs).
 const VERSION: &str = concat!(env!("CARGO_PKG_VERSION"), "+", env!("HIVE_GIT_SHA"));
 
@@ -191,93 +194,6 @@ enum Commands {
         /// Playbook scope to scan (default: global and every project playbook)
         scope: Option<String>,
     },
-}
-
-#[derive(Subcommand, Debug)]
-pub enum RatchetCommands {
-    /// Ship a proposed rule (human step): appends it to _meta/ratchet_rules.jsonl
-    Accept {
-        rule_id: String,
-        #[arg(long, value_parser = ["vault", "repo"])]
-        target: Option<String>,
-        #[arg(long)]
-        glob: Option<String>,
-    },
-    /// List shipped rules
-    List,
-    /// RATCHET-03: propose retiring canonical lessons injected in >= 20 sessions and never tagged helpful
-    Release { scope: Option<String> },
-}
-
-#[derive(Subcommand, Debug)]
-pub enum CodexCommands {
-    /// Write codices/<project>/YYYY-MM-DD-<sha8>.md from a JSON record file; dead ends become DEAD_END traces
-    Write {
-        project: String,
-        record_file: PathBuf,
-    },
-}
-
-#[derive(Subcommand, Debug)]
-pub enum TraceCommands {
-    /// Leave a trace: kind is DEAD_END, RECENT_FIX or HOT_FILE
-    Add {
-        project: String,
-        kind: String,
-        target: String,
-        summary: String,
-    },
-    /// Show active traces for a project, strongest first
-    List { project: String },
-}
-
-#[derive(Subcommand, Debug)]
-pub enum LedgerCommands {
-    /// Score a session outcome against test exit code and git diff
-    Score {
-        #[arg(long)]
-        session: Option<String>,
-        #[arg(long, default_value = "0")]
-        exit_code: i32,
-        #[arg(long)]
-        project: Option<String>,
-        #[arg(long)]
-        repo: Option<PathBuf>,
-        /// always `manual`: a hand-run score never counts as an outcome for ADR 0011 decisions 6 and 7.
-        /// Trusted rows come only from `hive pre-commit` and `hive ledger score-run`, which run the tests
-        #[arg(long, default_value = "manual", value_parser = ["manual"])]
-        via: String,
-    },
-    /// Run a test command and record its real exit code (and the command) as this session's trusted outcome;
-    /// exits with the command's exit code. A hive command (`hive`, `ace`) is refused: nothing runs or records.
-    /// What scripts/testcache.py calls
-    ScoreRun {
-        #[arg(long)]
-        session: Option<String>,
-        #[arg(long)]
-        project: Option<String>,
-        /// repo whose HEAD the outcome is recorded at (default: the current directory)
-        #[arg(long)]
-        repo: Option<PathBuf>,
-        /// the test command, after `--`
-        #[arg(last = true, required = true)]
-        cmd: Vec<String>,
-    },
-}
-
-#[derive(Subcommand)]
-enum AceCommands {
-    /// Merge JSON delta ops into a playbook
-    Apply {
-        scope: String,
-        ops_file: Option<PathBuf>,
-    },
-    /// Show bullets that hive_context would inject
-    Show { scope: String, task: Option<String> },
-    /// SessionStart hook: reads the client's hook JSON on stdin (scope defaults to the cwd's project)
-    HookStart { scope: Option<String> },
-    /// Stop hook: hot-file traces and the ACE checkpoint decision (hook JSON on stdin)
-    HookStop { scope: Option<String> },
 }
 
 /// The hook JSON a client pipes to a hook; nothing when stdin is a terminal (a manual run).
