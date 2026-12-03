@@ -67,9 +67,27 @@ pub fn open_db(path: &Path) -> Result<(Connection, PathBuf), String> {
         }
     }
     let conn = Connection::open(&target).map_err(|e| e.to_string())?;
-    conn.execute_batch("PRAGMA busy_timeout=10000; PRAGMA journal_mode=WAL;")
+    conn.busy_timeout(std::time::Duration::from_secs(10))
         .map_err(|e| e.to_string())?;
+    enable_wal(&conn)?;
     Ok((conn, target))
+}
+
+/// Switch to WAL. A brand-new file starts in rollback mode, and when several processes switch it at once each
+/// holds a shared lock and wants an exclusive one: SQLite then fails all but one with "database is locked"
+/// at once, without the busy handler (deadlock avoidance). Seen in CI with 8 processes; retry for up to 10 s.
+fn enable_wal(conn: &Connection) -> Result<(), String> {
+    const TRIES: u32 = 200;
+    for attempt in 0.. {
+        match conn.query_row("PRAGMA journal_mode=WAL", [], |r| r.get::<_, String>(0)) {
+            Ok(_) => return Ok(()),
+            Err(e) if attempt < TRIES && e.to_string().contains("locked") => {
+                std::thread::sleep(std::time::Duration::from_millis(50));
+            }
+            Err(e) => return Err(e.to_string()),
+        }
+    }
+    unreachable!("the loop returns")
 }
 
 /// Create or migrate the index tables. Read-only when the schema is already current (the usual case), so

@@ -34,8 +34,9 @@ with only the index fix, whose graph code was identical to 2.9.2; 2.9.2 itself n
   `hive_context`) reads only the commit at the file's tail instead of parsing the graph. PPR expansion follows
   at most the 500 strongest edges of a hub, so one hub cannot pull a monorepo into every query.
 - `hive_status` and `hive status` no longer force a full re-read and re-hash of every note.
-- Concurrency: every SQLite connection sets `busy_timeout` before switching to WAL (the switch could fail with
-  "database is locked" when processes opened a fresh index at once); schema setup runs in one IMMEDIATE
+- Concurrency: every SQLite connection sets `busy_timeout` before switching to WAL, and the switch is retried:
+  on a brand-new index several processes switching at once each hold a shared lock and want an exclusive one,
+  so SQLite failed all but one with "database is locked" without calling the busy handler (seen in CI); schema setup runs in one IMMEDIATE
   transaction (two processes could drop each other's fresh tables); a busy or locked index is no longer treated
   as corrupt and moved aside. New test: 8 processes x 20 runs append whole, parseable ledger lines.
 
