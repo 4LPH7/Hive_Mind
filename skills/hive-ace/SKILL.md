@@ -40,9 +40,11 @@ Write only NEW lessons that the playbook does not already say. Rules:
   (a) a commit sha (`commit:448a90f`, or bare hex; 7-40 hex digits) that exists in the vault repo or the scope's project repo;
   (b) `session:<id>` of a session whose failing test run `hive ledger score-run -- <test command>` recorded
   (it runs the command and records its real exit code; this is what testcache uses). Failures from hive
-  hooks, `hive pre-commit` or a hand-run `hive ledger score` (only `--via manual`) do not count. A hive
-  launcher given to `score-run` is refused before it runs: a program whose file name without extension is `hive`
-  or `ace` (`hive.exe`, `ace.py`, any case). It returns `hive commands cannot be recorded as outcomes`, records
+  hooks, `hive pre-commit` or a hand-run `hive ledger score` (only `--via manual`) do not count. A command
+  given to `score-run` (or testcache) is refused before it runs when any argument, not only the program, has
+  the file name `hive` or `ace` without extension (`hive.exe`, `python -I ace.py apply`, `python hive.py`,
+  any case). A longer name such as `hive-notes.txt` or `archive.py` is not refused, but a bare `hive` or `ace`
+  test filter (`cargo test ace`) is. It returns `hive commands cannot be recorded as outcomes`, records
   nothing, so its session cannot be cited.
   Nothing else sources a lesson. An `err:` ref is refused, in any case and length, so do not cite error hashes
   or tool output. A rejected delta is refused whole (ADR 0011). Every rejected ADD is listed, each with one of:
@@ -56,9 +58,10 @@ Write only NEW lessons that the playbook does not already say. Rules:
   missing or weak ref (`PR#8`, `ENOENT`) is refused. With no source, TAG the bullet helpful instead.
 - Why the check exists (threat model): the provenance checks stop an honest agent from adding an unsourced
   lesson by mistake. They are not authentication: the ledger is a plain appendable file, so a local agent with
-  shell access can still forge a row. Known residuals: a failing command run on purpose by a local agent, a
-  `cmd /c` wrapper of hive (not recognised as a hive command), and commit refs checked for existence only, not for
-  relation to the lesson. Do none of these.
+  shell access can still forge a row. Known residuals, all deliberate forgery by a local agent that the code
+  does not catch: a renamed copy of the hive binary; a shell or interpreter wrapper that receives hive inside
+  one string (`sh -c "hive ..."`, `cmd /c "hive ..."`, `powershell -Command "hive ..."`); a failing command run
+  on purpose; and commit refs checked for existence only, not for relation to the lesson. Do none of these.
 - Limitation (evidence per HEAD): a bullet keeps the `test_pass` evidence of each HEAD a session was green at.
   If the session is green at two HEADs and then red at the first, the red undoes only that HEAD's credit and
   evidence, so the green at the second still counts as this session's evidence for the bullet.

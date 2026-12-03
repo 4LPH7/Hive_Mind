@@ -315,14 +315,17 @@ pub fn score_session(
 
 /// ADR 0011 decision 7 (`hive ledger score-run -- <cmd...>`): run `cmd` here, with inherited stdio, and record
 /// its real exit code as a trusted (`testcache`) outcome with the command string, so a failing outcome needs a
-/// command that actually failed. A command that cannot start records nothing (Err, no outcome). A hive launcher
-/// (`is_hive_launcher`) is refused before it runs: hive's own commands are not tests and record nothing.
+/// command that actually failed. A command that cannot start records nothing (Err, no outcome). A command with
+/// a hive launcher in any argument (`is_hive_launcher`: `hive ...`, `python -I ace.py apply`, `cmd /c hive`) is
+/// refused before it runs: hive's own commands are not tests and record nothing.
 /// Returns the exit code
 /// (1 when killed by a signal) and the score result.
 ///
 /// Threat model: this keeps an honest agent from minting a failing session with a flag; it is not
-/// authentication. Residual risk: an agent can still run a failing command on purpose, or append a forged
-/// row to the plain JSONL ledger; decision 7 only makes `session:` refs checkable against the rows hive recorded.
+/// authentication. Residual risk, all deliberate forgery by a local agent: a renamed copy of the hive binary,
+/// a shell or interpreter wrapper that gets hive inside one string (`sh -c "hive ..."`, `cmd /c "hive ..."`,
+/// `powershell -Command "hive ..."`), a failing command run on purpose, or a forged row appended to the plain
+/// JSONL ledger; decision 7 only makes `session:` refs checkable against the rows hive recorded.
 pub fn score_run(
     ledger_path: &Path,
     vault_path: &Path,
@@ -334,7 +337,7 @@ pub fn score_run(
     let (prog, args) = cmd
         .split_first()
         .ok_or("ledger score-run: no command given after --")?;
-    if is_hive_launcher(prog) {
+    if cmd.iter().any(|a| is_hive_launcher(a)) {
         return Err("hive commands cannot be recorded as outcomes".to_string());
     }
     let status = std::process::Command::new(prog)
@@ -354,8 +357,9 @@ pub fn score_run(
     Ok((code, res))
 }
 
-/// Whether `prog` launches hive: its file name without extension is `hive` or `ace` (`hive`, `hive.exe`,
-/// `hive.py`, `ace.py`, `hive.cmd`), case-insensitively. A `cmd /c hive` wrapper is not caught (a known residual).
+/// Whether one argv element names hive: its file name without extension is `hive` or `ace` (`hive`, `hive.exe`,
+/// `hive.py`, `D:/x/ace.py`, `hive.cmd`), case-insensitively. A longer name (`hive-notes.txt`, `archive.py`) is
+/// not hive. One string holding a whole command (`sh -c "hive ace apply"`) is not split (a known residual).
 fn is_hive_launcher(prog: &str) -> bool {
     Path::new(prog).file_stem().is_some_and(|stem| {
         matches!(
@@ -686,19 +690,74 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    /// hive given as any argument, not only as the program, is refused before anything runs: an interpreter
+    /// (`python -I ace.py apply`, `python hive.py`) or a wrapper that takes hive as its own argument
+    /// (`cmd /c hive`). An argument that merely contains the word (`hive-notes.txt`, `archive.py`) is not hive:
+    /// that command runs and its failure is recorded.
+    #[test]
+    fn test_score_run_refuses_hive_in_any_argument() {
+        let dir = std::env::temp_dir().join(format!("hive-score-argv-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let ledger = dir.join("ledger.jsonl");
+        let argv = |a: &[&str]| a.iter().map(|s| s.to_string()).collect::<Vec<String>>();
+        for cmd in [
+            argv(&["python", "-I", "D:/x/ace.py", "apply"]),
+            argv(&["python", "hive.py"]),
+            argv(&["cmd", "/c", "hive", "x"]),
+        ] {
+            let Err(err) = score_run(&ledger, &dir, Some("s-argv"), &cmd, None, Some(&dir)) else {
+                panic!("{cmd:?} runs hive and must not be recorded");
+            };
+            assert_eq!(
+                err, "hive commands cannot be recorded as outcomes",
+                "{cmd:?}"
+            );
+        }
+        assert!(!ledger.exists(), "nothing written to the ledger");
+        record(
+            &ledger,
+            "inject",
+            "global",
+            "",
+            &[],
+            &[],
+            0.0,
+            None,
+            Some("s-argv"),
+        );
+        let cmd = argv(&["git", "no-such-cmd", "hive-notes.txt", "archive.py"]);
+        let (code, res) = score_run(&ledger, &dir, Some("s-argv"), &cmd, None, Some(&dir)).unwrap();
+        assert_ne!(code, 0);
+        assert!(res.scored, "{}", res.reason);
+        assert!(failing_sessions(&read_ledger(&ledger, None, None)).contains("s-argv"));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     #[test]
     fn test_hive_launcher_forms_are_refused_and_other_programs_are_not() {
         for prog in [
             "hive",
             "HIVE.EXE",
             r"D:\PROJECTS\ai-hive-p3\target\debug\hive.exe",
+            "/usr/local/bin/hive",
             "hive.py",
             "ace.py",
+            "D:/x/ace.py",
             "hive.cmd",
         ] {
             assert!(is_hive_launcher(prog), "{prog}");
         }
-        for prog in ["git", "cargo", "hive-tool", "archive"] {
+        // a hive command inside one string argument is not split (sh -c "hive ...", a known residual)
+        for prog in [
+            "git",
+            "cargo",
+            "hive-tool",
+            "archive",
+            "archive.py",
+            "hive-notes.txt",
+            "hive ace apply",
+        ] {
             assert!(!is_hive_launcher(prog), "{prog}");
         }
     }
