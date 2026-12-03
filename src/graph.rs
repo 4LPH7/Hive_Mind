@@ -25,6 +25,12 @@ pub const PPR_ITERS: usize = 25;
 pub const PPR_HOPS: usize = 2;
 pub const FORWARD_WEIGHT: f64 = 0.7;
 pub const REVERSE_WEIGHT: f64 = 0.3;
+/// PPR expansion follows at most this many strongest edges per node, so a hub (a logger or config symbol wired
+/// to half of a monorepo) cannot pull the whole graph into the 2-hop neighbourhood. Set above the largest
+/// degree in the real graphs on this machine (239, Ashmane, 2026-12-03), so their ranking is unchanged.
+pub const EXPAND_CAP: usize = 500;
+/// Bytes read from the end of graph.json to find `built_at_commit` (graphify writes it as the last key).
+const COMMIT_TAIL: u64 = 4096;
 
 pub fn rel_weight(rel: &str) -> f64 {
     for &(r, w) in REL_WEIGHT {
@@ -208,6 +214,21 @@ impl Graph {
         })
     }
 
+    /// Neighbours of `nid` (both directions) to expand PPR through: all of them, or the `EXPAND_CAP` with the
+    /// heaviest edges (ties by id, so a query always ranks the same) when `nid` is a hub.
+    fn strongest(&self, nid: &str) -> Vec<&String> {
+        let mut nbrs: Vec<(&String, f64)> = [self.out_adj.get(nid), self.in_adj.get(nid)]
+            .into_iter()
+            .flatten()
+            .flat_map(|m| m.iter().map(|(b, (w, _))| (b, *w)))
+            .collect();
+        if nbrs.len() > EXPAND_CAP {
+            nbrs.sort_by(|x, y| y.1.total_cmp(&x.1).then_with(|| x.0.cmp(y.0)));
+            nbrs.truncate(EXPAND_CAP);
+        }
+        nbrs.into_iter().map(|(b, _)| b).collect()
+    }
+
     pub fn degree(&self, nid: &str) -> usize {
         let out_deg = self.out_adj.get(nid).map(|m| m.len()).unwrap_or(0);
         let in_deg = self.in_adj.get(nid).map(|m| m.len()).unwrap_or(0);
@@ -263,18 +284,9 @@ impl Graph {
         for _ in 0..hops {
             let mut next_frontier = HashSet::new();
             for a in &frontier {
-                if let Some(out_map) = self.out_adj.get(a) {
-                    for b in out_map.keys() {
-                        if !local.contains(b) {
-                            next_frontier.insert(b.clone());
-                        }
-                    }
-                }
-                if let Some(in_map) = self.in_adj.get(a) {
-                    for b in in_map.keys() {
-                        if !local.contains(b) {
-                            next_frontier.insert(b.clone());
-                        }
+                for b in self.strongest(a) {
+                    if !local.contains(b) {
+                        next_frontier.insert(b.clone());
                     }
                 }
             }
@@ -412,23 +424,57 @@ impl Graph {
     }
 }
 
+/// Parse `graph.json`, reusing the last parse while the file's size and mtime are unchanged. An MCP server
+/// answers many `hive_graph` / `hive_context` calls; re-parsing a 100+ MB monorepo graph each time cost seconds.
+/// One entry only, so a server never holds more than one big graph in memory.
+pub fn load_cached(path: &Path) -> Result<std::sync::Arc<Graph>, String> {
+    type Entry = (PathBuf, u64, std::time::SystemTime, std::sync::Arc<Graph>);
+    static LAST: std::sync::Mutex<Option<Entry>> = std::sync::Mutex::new(None);
+    let meta = fs::metadata(path).map_err(|e| format!("{}: {e}", path.display()))?;
+    let stamp = (meta.len(), meta.modified().map_err(|e| e.to_string())?);
+    let mut last = LAST.lock().unwrap_or_else(|p| p.into_inner());
+    if let Some((p, len, mtime, g)) = last.as_ref() {
+        if p == path && (*len, *mtime) == stamp {
+            return Ok(g.clone());
+        }
+    }
+    let text = fs::read_to_string(path).map_err(|e| format!("{}: {e}", path.display()))?;
+    let g = std::sync::Arc::new(Graph::from_json_str(&text)?);
+    *last = Some((path.to_path_buf(), stamp.0, stamp.1, g.clone()));
+    Ok(g)
+}
+
+/// `built_at_commit` of a graph.json without parsing it: graphify writes that key last, so the file's tail is
+/// enough; falls back to a full parse when the tail does not hold it. None when the file is missing.
+pub fn graph_commit(path: &Path) -> Option<String> {
+    use std::io::{Read, Seek, SeekFrom};
+    static RE: std::sync::OnceLock<Regex> = std::sync::OnceLock::new();
+    let re = RE.get_or_init(|| Regex::new(r#""built_at_commit"\s*:\s*"([^"]*)""#).unwrap());
+    let mut f = fs::File::open(path).ok()?;
+    let len = f.metadata().ok()?.len();
+    f.seek(SeekFrom::Start(len.saturating_sub(COMMIT_TAIL)))
+        .ok()?;
+    let mut tail = Vec::new();
+    f.read_to_end(&mut tail).ok()?;
+    let tail = String::from_utf8_lossy(&tail);
+    match re.captures_iter(&tail).last() {
+        Some(c) => Some(c[1].to_string()),
+        None => Some(
+            load_cached(path)
+                .map(|g| g.commit.clone())
+                .unwrap_or_default(),
+        ),
+    }
+}
+
 pub fn get_registered_roots() -> Vec<PathBuf> {
     let mut roots = Vec::new();
-    let config_dir = if cfg!(windows) {
-        std::env::var("APPDATA")
-            .map(|a| PathBuf::from(a).join("hive"))
-            .unwrap_or_else(|_| PathBuf::from(".config/hive"))
-    } else {
-        std::env::var("XDG_CONFIG_HOME")
-            .map(|x| PathBuf::from(x).join("hive"))
-            .unwrap_or_else(|_| {
-                std::env::var("HOME")
-                    .map(|h| PathBuf::from(h).join(".config").join("hive"))
-                    .unwrap_or_else(|_| PathBuf::from(".config/hive"))
-            })
-    };
-    let cfg_file = config_dir.join("roots.toml");
-    if let Ok(content) = fs::read_to_string(cfg_file) {
+    // roots.toml from every config folder (same lookup as config.toml), so moving config out of %APPDATA%
+    // keeps an older roots.toml working
+    let files = crate::common::config_dirs()
+        .into_iter()
+        .map(|d| d.join("roots.toml"));
+    for content in files.filter_map(|f| fs::read_to_string(f).ok()) {
         for line in content.lines() {
             let trimmed = line.trim();
             if trimmed.starts_with('"') || trimmed.starts_with('\'') {
@@ -583,5 +629,59 @@ mod tests {
         assert!(edges
             .iter()
             .any(|(s, r, t)| s == "func_a" && r == "calls" && t == "func_b"));
+    }
+
+    /// Scale guards: a hub expands through at most EXPAND_CAP neighbours, the commit comes from the file's tail,
+    /// and the parse is reused until graph.json changes.
+    #[test]
+    fn test_hub_cap_commit_tail_and_cache() {
+        let n = EXPAND_CAP + 50;
+        let mut nodes = vec![
+            r#"{"id":"hub","label":"hub","file_type":"code","source_file":"core/hub.py"}"#
+                .to_string(),
+        ];
+        let mut links = Vec::new();
+        for i in 0..n {
+            nodes.push(format!(
+                r#"{{"id":"n{i}","label":"leaf_{i}","file_type":"code","source_file":"src/l{i}.py"}}"#
+            ));
+            links.push(format!(
+                r#"{{"source":"n{i}","target":"hub","relation":"calls"}}"#
+            ));
+        }
+        let json = format!(
+            r#"{{"nodes":[{}],"links":[{}],"built_at_commit":"c0ffee"}}"#,
+            nodes.join(","),
+            links.join(",")
+        );
+        let g = Graph::from_json_str(&json).unwrap();
+        assert_eq!(g.strongest("hub").len(), EXPAND_CAP);
+        assert_eq!(g.strongest("n1").len(), 1);
+        // 2 hops from the hub: hub + capped leaves, not every leaf
+        assert!(g.rank(&["hub".to_string()], 2, 3).len() <= EXPAND_CAP + 1);
+
+        let dir = std::env::temp_dir().join(format!("hive_graphscale_{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("graph.json");
+        fs::write(&path, &json).unwrap();
+        assert_eq!(graph_commit(&path).as_deref(), Some("c0ffee"));
+        let a = load_cached(&path).unwrap();
+        assert!(std::sync::Arc::ptr_eq(&a, &load_cached(&path).unwrap()));
+        fs::write(&path, json.replace("c0ffee", "beef")).unwrap();
+        assert_eq!(
+            load_cached(&path).unwrap().commit,
+            "beef",
+            "a changed file is re-parsed"
+        );
+        // commit key not in the tail: falls back to a full parse
+        let head_first = format!(
+            r#"{{"built_at_commit":"early","nodes":[{}]}}"#,
+            nodes.join(",")
+        );
+        fs::write(&path, head_first).unwrap();
+        assert_eq!(graph_commit(&path).as_deref(), Some("early"));
+        assert_eq!(graph_commit(&dir.join("missing.json")), None);
+        let _ = fs::remove_dir_all(&dir);
     }
 }

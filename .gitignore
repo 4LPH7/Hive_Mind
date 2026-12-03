@@ -12,4 +12,5 @@ Hive research.md
 .agent/hooks/
 config.toml
 hive.toml
+graphify-out/
 

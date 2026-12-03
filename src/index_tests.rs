@@ -57,6 +57,87 @@ fn test_fts5_in_memory() {
     let _ = fs::remove_dir_all(&temp_dir);
 }
 
+/// Refresh drops the FTS rows of edited and deleted notes in one bulk statement: an edit replaces the old text
+/// (no stale hit, no duplicate row), a deleted note disappears, and snippets still come back for the hits.
+#[test]
+fn test_refresh_bulk_delete_keeps_fts_in_step() {
+    let (mut idx, dir) = vault_with(
+        "bulkdel",
+        &[
+            ("a.md", "# alpha\nzebra crossing notes"),
+            ("b.md", "# beta\nzebra stripes"),
+            ("c.md", "# gamma\nplain text"),
+        ],
+    );
+    let fts_rows = |idx: &Index| -> i64 {
+        idx.conn
+            .query_row("SELECT count(*) FROM notes_fts", [], |r| r.get(0))
+            .unwrap()
+    };
+    assert_eq!(fts_rows(&idx), 3);
+    fs::write(dir.join("a.md"), "# alpha\nwalrus only now").unwrap();
+    fs::remove_file(dir.join("b.md")).unwrap();
+    idx.refresh(true).unwrap();
+    assert_eq!(fts_rows(&idx), 2, "one row per note after edit + delete");
+    assert!(idx.search("zebra", "", 5, "all").unwrap().is_empty());
+    let hits = idx.search("walrus", "", 5, "all").unwrap();
+    assert_eq!(hits.len(), 1);
+    assert_eq!(hits[0].path, "a.md");
+    assert!(hits[0].snippet.contains("[walrus]"), "{}", hits[0].snippet);
+    let _ = fs::remove_dir_all(&dir);
+}
+
+/// The non-forced refresh (mtime/size from the directory listing) sees a same-size edit made after the index
+/// was built, from a fresh process (a new Index on the same DB, so no in-process throttle applies).
+#[test]
+fn test_incremental_refresh_sees_same_size_edit() {
+    let (idx, dir) = vault_with("incr", &[("a.md", "# alpha\nwalrus tusk")]);
+    drop(idx);
+    std::thread::sleep(std::time::Duration::from_millis(50));
+    fs::write(dir.join("a.md"), "# alpha\nnarwhal1 x").unwrap();
+    let mut idx = Index::new(Some(dir.clone()), Some(dir.join("t.sqlite"))).unwrap();
+    assert!(idx.refresh(false).unwrap() >= 1, "the edit is detected");
+    assert_eq!(idx.search("narwhal1", "", 5, "all").unwrap().len(), 1);
+    assert!(idx.search("walrus", "", 5, "all").unwrap().is_empty());
+    let _ = fs::remove_dir_all(&dir);
+}
+
+/// Vault-layout folders (`templates`, `graph`) are skipped only at the vault root; the same names inside a
+/// project are content. Underscore and dot folders stay skipped at any depth.
+#[test]
+fn test_layout_folders_skipped_only_at_root() {
+    let (mut idx, dir) = vault_with(
+        "rootskip",
+        &[
+            ("templates/t.md", "# tpl\nquokka root template"),
+            (
+                "projects/p/templates/t.md",
+                "# real\nquokka project template",
+            ),
+            (
+                "projects/p/graph/g.md",
+                "# graph notes\nquokka graph design",
+            ),
+            (
+                "projects/_template/x.md",
+                "# placeholder\nquokka placeholder",
+            ),
+        ],
+    );
+    let mut paths: Vec<String> = idx
+        .search("quokka", "", 10, "all")
+        .unwrap()
+        .into_iter()
+        .map(|h| h.path)
+        .collect();
+    paths.sort();
+    assert_eq!(
+        paths,
+        ["projects/p/graph/g.md", "projects/p/templates/t.md"]
+    );
+    let _ = fs::remove_dir_all(&dir);
+}
+
 /// A throwaway vault holding `files` (relative path, text), indexed.
 fn vault_with(tag: &str, files: &[(&str, &str)]) -> (Index, PathBuf) {
     let dir = std::env::temp_dir().join(format!("hive_{tag}_{}", std::process::id()));

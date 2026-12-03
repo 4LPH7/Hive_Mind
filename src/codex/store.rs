@@ -92,7 +92,7 @@ pub fn write_record(
     now: i64,
 ) -> Result<(PathBuf, Vec<PathBuf>), String> {
     let conn = crate::index::open_db(db).map_err(|e| e.to_string())?.0; // heals a corrupt index
-    conn.execute_batch("PRAGMA journal_mode=WAL; PRAGMA busy_timeout=10000;")
+    conn.execute_batch("PRAGMA busy_timeout=10000; PRAGMA journal_mode=WAL;")
         .map_err(|e| e.to_string())?;
     let path = write(vault, &conn, project, rec, agent, session, date, now)?;
     let slug = crate::common::validate_slug(project)?;

@@ -174,6 +174,10 @@ pub struct HiveConfig {
     pub projects: PathBuf,
     pub db: PathBuf,
     pub ledger: PathBuf,
+    /// The config.toml that was read, if any (`hive status` prints it).
+    pub config_source: Option<PathBuf>,
+    /// Set when a config file exists or was named but could not be read; `preflight` refuses to run on it.
+    pub config_error: Option<String>,
 }
 
 pub fn strip_inline_comment(s: &str) -> &str {
@@ -247,32 +251,33 @@ pub fn parse_toml_config(content: &str) -> HashMap<String, String> {
     map
 }
 
+/// Hive config folders in lookup order: `~/.config/hive` first (one path every client sees), then
+/// `$XDG_CONFIG_HOME/hive`, then `%APPDATA%\hive` last: the Claude desktop app keeps a private copy of AppData,
+/// so a config written there from inside it is invisible to every other client.
+pub fn config_dirs() -> Vec<PathBuf> {
+    let env = |k: &str| {
+        std::env::var(k)
+            .ok()
+            .filter(|v| !v.is_empty())
+            .map(PathBuf::from)
+    };
+    let home = env("USERPROFILE").or_else(|| env("HOME"));
+    [
+        home.map(|h| h.join(".config")),
+        env("XDG_CONFIG_HOME"),
+        env("APPDATA"),
+    ]
+    .into_iter()
+    .flatten()
+    .map(|d| d.join("hive"))
+    .collect()
+}
+
 pub fn find_default_config_path() -> Option<PathBuf> {
-    if let Ok(appdata) = std::env::var("APPDATA") {
-        let p = PathBuf::from(appdata).join("hive").join("config.toml");
-        if p.is_file() {
-            return Some(p);
-        }
-    }
-    if let Ok(xdg) = std::env::var("XDG_CONFIG_HOME") {
-        let p = PathBuf::from(xdg).join("hive").join("config.toml");
-        if p.is_file() {
-            return Some(p);
-        }
-    }
-    let home = std::env::var("USERPROFILE")
-        .or_else(|_| std::env::var("HOME"))
-        .ok();
-    if let Some(h) = home {
-        let p = PathBuf::from(h)
-            .join(".config")
-            .join("hive")
-            .join("config.toml");
-        if p.is_file() {
-            return Some(p);
-        }
-    }
-    None
+    config_dirs()
+        .into_iter()
+        .map(|d| d.join("config.toml"))
+        .find(|p| p.is_file())
 }
 
 pub fn load_config(
@@ -281,24 +286,20 @@ pub fn load_config(
     cli_db: Option<PathBuf>,
     cli_config: Option<&Path>,
 ) -> HiveConfig {
-    let toml_data = if let Some(explicit) = cli_config {
-        match fs::read_to_string(explicit) {
-            Ok(c) => parse_toml_config(&c),
-            Err(e) => {
-                eprintln!(
-                    "hive: error reading specified config {}: {}",
-                    explicit.display(),
-                    e
-                );
-                HashMap::new()
-            }
-        }
-    } else if let Some(cp) = find_default_config_path() {
-        fs::read_to_string(cp)
-            .map(|c| parse_toml_config(&c))
-            .unwrap_or_default()
-    } else {
-        HashMap::new()
+    // An explicit --config, or a config.toml that exists, must be readable: falling back to defaults would
+    // silently point hive at another vault (fail closed, enforced by `preflight`).
+    let config_source = cli_config
+        .map(Path::to_path_buf)
+        .or_else(find_default_config_path);
+    let (toml_data, config_error) = match &config_source {
+        None => (HashMap::new(), None),
+        Some(p) => match fs::read_to_string(p) {
+            Ok(c) => (parse_toml_config(&c), None),
+            Err(e) => (
+                HashMap::new(),
+                Some(format!("hive: cannot read config {}: {e}", p.display())),
+            ),
+        },
     };
 
     let home = std::env::var("USERPROFILE")
@@ -331,6 +332,8 @@ pub fn load_config(
         projects,
         db,
         ledger,
+        config_source,
+        config_error,
     }
 }
 
@@ -382,9 +385,22 @@ pub fn legacy_ledger_notice(ledger: &Path, legacy_base: Option<&Path>) -> Option
     })
 }
 
+/// `hive status` header: which config file decided the paths, and where the ledger lives (run it from each
+/// client's shell to prove they all resolve the same files).
+pub fn config_summary(cfg: &HiveConfig) -> String {
+    let source = cfg.config_source.as_ref().map_or_else(
+        || "none (flags, HIVE_* env or defaults)".to_string(),
+        |p| p.display().to_string(),
+    );
+    format!("config {source}\nledger {}", cfg.ledger.display())
+}
+
 /// Run by `main` before any command: refuse a missing vault (`vault_override` = a command's own `--vault`
 /// argument) and print the legacy-ledger hint on stderr.
 pub fn preflight(cfg: &HiveConfig, vault_override: Option<&Path>) -> Result<(), String> {
+    if let Some(e) = &cfg.config_error {
+        return Err(e.clone());
+    }
     require_vault(vault_override.unwrap_or(&cfg.vault))?;
     let legacy_base = std::env::var_os("LOCALAPPDATA").map(PathBuf::from);
     if let Some(note) = legacy_ledger_notice(&cfg.ledger, legacy_base.as_deref()) {
@@ -483,6 +499,19 @@ mod tests {
         assert_eq!(cfg2.projects, PathBuf::from("/toml/projects"));
 
         let _ = fs::remove_file(tmp);
+    }
+
+    /// ~/.config/hive is looked up before %APPDATA%\hive (Claude desktop keeps a private copy of AppData).
+    #[test]
+    fn test_config_dirs_prefer_home_config_over_appdata() {
+        let dirs = config_dirs();
+        let var = |k: &str| std::env::var(k).ok().filter(|v| !v.is_empty());
+        if let Some(h) = var("USERPROFILE").or_else(|| var("HOME")) {
+            assert_eq!(dirs[0], PathBuf::from(h).join(".config").join("hive"));
+        }
+        if let Some(a) = var("APPDATA") {
+            assert_eq!(dirs.last(), Some(&PathBuf::from(a).join("hive")));
+        }
     }
 
     #[test]

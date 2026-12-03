@@ -7,6 +7,49 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [2.10.0] - 2026-12-03
+
+Large and messy projects. Measured on a synthetic 20k-note vault and a 300k-node, 1M-edge monorepo graph with
+hub symbols, through one long-lived MCP server (as clients run it). The "before" graph timings come from a build
+with only the index fix, whose graph code was identical to 2.9.2; 2.9.2 itself never finished the index build.
+
+| Call | Before | 2.10.0 |
+|---|---|---|
+| First index build, 20k notes | > 10 min (stopped) | 18 s |
+| Search after the index exists | 11 s (walk before every query) | ~0.5 s (first call in a new server ~6 s) |
+| `hive_context` | 12-13 s | 1.2-2.8 s |
+| `hive_status` | 7 s (forced re-hash) | 5 ms within the refresh window |
+| `hive_graph`, 138 MB graph, repeat call | 6.2 s every call | 0.3 s (first call 4.9 s) |
+| `hive_graph`, hub symbol | 16.8 s | 81 ms |
+
+### Fixed
+- Index build was O(n^2): `notes_fts` keys notes by an UNINDEXED `path`, so each per-note
+  `DELETE ... WHERE path = ?` scanned the whole FTS table. Changed and deleted notes are now dropped in one
+  bulk statement per refresh.
+- Search no longer walks the whole vault before every query: the refresh waits ten times the last walk (at
+  least 2 s), and the walk takes type and metadata from the directory listing instead of two stats per file.
+- `snippet()` is computed only for the hits returned, and query coverage is counted by FTS rowid instead of
+  reading every matching note's path (~25x cheaper per word).
+- `graph.json` is parsed once per MCP server and reused until the file changes; graph freshness (`hive status`,
+  `hive_context`) reads only the commit at the file's tail instead of parsing the graph. PPR expansion follows
+  at most the 500 strongest edges of a hub, so one hub cannot pull a monorepo into every query.
+- `hive_status` and `hive status` no longer force a full re-read and re-hash of every note.
+- Concurrency: every SQLite connection sets `busy_timeout` before switching to WAL (the switch could fail with
+  "database is locked" when processes opened a fresh index at once); schema setup runs in one IMMEDIATE
+  transaction (two processes could drop each other's fresh tables); a busy or locked index is no longer treated
+  as corrupt and moved aside. New test: 8 processes x 20 runs append whole, parseable ledger lines.
+
+### Changed
+- Vault folders named `templates` or `graph` are skipped only at the vault root: inside a project they are
+  content and were silently left out of the index (and lint) before.
+- Config lookup: `~/.config/hive/config.toml` first, then `$XDG_CONFIG_HOME`, then legacy `%APPDATA%\hive`
+  (the Claude desktop app keeps a private copy of AppData). `roots.toml` is read from all three.
+- A config file that exists or is named with `--config` but cannot be read is fatal (it fell back to defaults,
+  i.e. another vault).
+- `hive status` prints the config file it used and the ledger path first.
+- README: `hive_skill` over MCP is local-only; registry search and installs are CLI-only (since 2.9.0).
+- `graphify-out/` is ignored in this repo, so hive's own code graph can be built.
+
 ## [2.9.2] - 2026-12-03
 
 ### Security

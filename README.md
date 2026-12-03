@@ -221,7 +221,8 @@ See [`examples/antigravity-mcp_config.json`](examples/antigravity-mcp_config.jso
 
 1. **CLI flags:** `--vault`, `--projects`, `--db`, `--config`
 2. **Environment:** `HIVE_VAULT`, `HIVE_PROJECTS`, `HIVE_DB`, `HIVE_LEDGER`, `HIVE_ARTIFACTS`, `HIVE_BIN`
-3. **`config.toml`** in `%APPDATA%\hive\` on Windows, otherwise `$XDG_CONFIG_HOME/hive/` or `~/.config/hive/`
+3. **`config.toml`** in `~/.config/hive/` (first), then `$XDG_CONFIG_HOME/hive/`, then legacy `%APPDATA%\hive\`;
+   `hive status` prints which file it used
 
    ```toml
    vault = "/path/to/Obsidian/Vault"
@@ -235,15 +236,16 @@ See [`examples/antigravity-mcp_config.json`](examples/antigravity-mcp_config.jso
 
 ## MCP tools
 
-Vault content is read-only through MCP. `hive_skill` may install a requested skill into the local skills
-directory, and large results may use the disposable artifact cache.
+Vault content is read-only through MCP, and large results may use the disposable artifact cache. `hive_skill`
+over MCP only reads local skills: it never starts a process, so registry search and installs are CLI-only
+(`hive skill ...`).
 
 | Tool | Returns |
 |---|---|
 | `hive_context(project, task?, budget=1500, handoff?)` | **Call first.** Active-work row, `_memory.md` (framed as untrusted), ADRs, canonical playbook lessons, live traces, codex dead ends, matching notes and ranked code symbols. `handoff` selects one bounded, untrusted handoff envelope |
 | `hive_search(query, project?, scope?, limit=8, detail?)` | BM25 over every note, project-isolated by default; quarantined items never appear |
 | `hive_graph(repo, query, limit=15, detail?)` | Code-graph neighbourhood with `file:line`, edges, related notes and staleness |
-| `hive_skill(task)` | Best-matching skill instructions, or audited discovery from a registry |
+| `hive_skill(task)` | Best-matching local skill instructions (remote search and install: CLI only) |
 | `hive_status()` | Notes per project, graph size and freshness |
 | `hive_lint(detail?)` | Vault health: frontmatter, links, caps, stale memory, tampered codices |
 

@@ -18,6 +18,9 @@ pub const STATUS_PRIOR: &[(&str, f64)] = &[("superseded", 0.3), ("archived", 0.4
 pub const PROJECT_BOOST: f64 = 2.0;
 pub const AUTOCUT_RATIO: f64 = 0.30;
 pub const REFRESH_EVERY_S: f64 = 2.0;
+/// A refresh waits this many times the last vault walk (if that exceeds REFRESH_EVERY_S): listing a 20k-note
+/// vault takes ~3 s on Windows, and walking it before every search made each one cost that much.
+pub const REFRESH_WALK_FACTOR: f64 = 10.0;
 /// Upper bound on search hits; caller limits above this are clamped (MCP sends untrusted integers).
 pub const MAX_SEARCH_LIMIT: usize = 100;
 /// BM25 rows fetched before re-ranking, at least; the coverage boost can only lift notes in this pool.
@@ -25,6 +28,7 @@ const MIN_FETCH: usize = 50;
 /// Score multiplier per unit of query coverage: a note matching every query word gets 1 + this.
 /// Tuned on the dev set and fixture only (0.25..1.0 neutral there, 2.0 hurt the fixture).
 pub const COVERAGE_WEIGHT: f64 = 1.0;
+/// Folders never indexed, at any depth: tool state, runtimes, attachments and note templates.
 pub const SKIP_DIRS: &[&str] = &[
     ".git",
     ".obsidian",
@@ -33,12 +37,18 @@ pub const SKIP_DIRS: &[&str] = &[
     ".trash",
     "Python",
     "_attachments",
-    "graph",
     "node_modules",
-    "templates",
     "_template",
     ".claude-flow",
 ];
+/// Vault-layout folders skipped only at the vault root: a project's own `graph/` or `templates/` notes are
+/// content (they were silently dropped before 2.10).
+pub const ROOT_SKIP_DIRS: &[&str] = &["graph", "templates"];
+
+/// True for a folder the vault walk must not enter.
+pub fn skip_dir(name: &str, at_vault_root: bool) -> bool {
+    SKIP_DIRS.contains(&name) || (at_vault_root && ROOT_SKIP_DIRS.contains(&name))
+}
 
 pub fn type_prior(t: &str) -> f64 {
     for &(k, v) in TYPE_PRIOR {
@@ -78,6 +88,9 @@ pub struct Index {
     pub vault: PathBuf,
     pub conn: Connection,
     last_refresh: Option<Instant>,
+    /// Seconds the last vault walk took; refresh waits REFRESH_WALK_FACTOR times this (at least
+    /// REFRESH_EVERY_S) before walking again.
+    walk_cost_s: f64,
     /// Path asked for; None for in-memory indexes (nothing to heal).
     requested: Option<PathBuf>,
     /// Path actually opened (the `.recovered` sibling while a corrupt file is still locked).
@@ -154,71 +167,12 @@ impl Cand {
     }
 }
 
-/// True when the SQLite file is absent (it will be created) or passes PRAGMA quick_check.
-fn healthy(path: &Path) -> bool {
-    if !path.exists() {
-        return true;
-    }
-    Connection::open(path)
-        .and_then(|c| c.query_row("PRAGMA quick_check", [], |r| r.get::<_, String>(0)))
-        .map(|s| s == "ok")
-        .unwrap_or(false)
-}
-
-/// Rename a corrupt db and its -wal/-shm to *.corrupt-<time> (kept for inspection). False if it is locked.
-fn move_aside(path: &Path) -> bool {
-    let stamp = chrono::Local::now().format("%Y%m%d%H%M%S").to_string();
-    let with = |suffix: &str| PathBuf::from(format!("{}{suffix}", path.display()));
-    if fs::rename(path, with(&format!(".corrupt-{stamp}"))).is_err() {
-        return false;
-    }
-    for side in ["-wal", "-shm"] {
-        let _ = fs::rename(with(side), with(&format!("{side}.corrupt-{stamp}")));
-    }
-    true
-}
-
-/// Connection to the disposable index at `path`, healing corruption: a corrupt file is moved aside and rebuilt;
-/// when another process still holds it open, every new process shares `<path>.recovered` instead. Returns
-/// (connection, path actually used).
-pub fn open_db(path: &Path) -> Result<(Connection, PathBuf), String> {
-    if let Some(parent) = path.parent() {
-        fs::create_dir_all(parent).map_err(|e| e.to_string())?;
-    }
-    let mut target = path.to_path_buf();
-    if !healthy(path) {
-        eprintln!(
-            "hive: {} is corrupt; rebuilding the index from the vault",
-            path.display()
-        );
-        if !move_aside(path) {
-            // The index is disposable: drop the file that cannot be renamed and rebuild it from the vault.
-            let _ = fs::remove_file(path);
-            for side in ["-wal", "-shm"] {
-                let _ = fs::remove_file(format!("{}{side}", path.display()));
-            }
-            if path.exists() {
-                target = PathBuf::from(format!("{}{RECOVERED_SUFFIX}", path.display()));
-                if !healthy(&target) && !move_aside(&target) {
-                    return Err(format!(
-                        "{} and {} are corrupt and locked",
-                        path.display(),
-                        target.display()
-                    ));
-                }
-            }
-        }
-    }
-    let conn = Connection::open(&target).map_err(|e| e.to_string())?;
-    conn.execute_batch("PRAGMA journal_mode=WAL; PRAGMA busy_timeout=10000;")
-        .map_err(|e| e.to_string())?;
-    Ok((conn, target))
-}
-
-/// Errors SQLite raises for a damaged file (not for a busy or locked one).
-fn is_corruption(err: &str) -> bool {
-    err.contains("malformed") || err.contains("not a database")
-}
+#[path = "index_db.rs"]
+mod db;
+#[cfg(test)]
+use db::healthy;
+use db::is_corruption;
+pub use db::open_db;
 
 impl Index {
     pub fn new(vault: Option<PathBuf>, db_path: Option<PathBuf>) -> Result<Self, String> {
@@ -230,6 +184,7 @@ impl Index {
             vault: v,
             conn,
             last_refresh: None,
+            walk_cost_s: 0.0,
             requested: Some(db),
             db_path: Some(used),
         })
@@ -249,18 +204,7 @@ impl Index {
     }
 
     fn init_schema(conn: &Connection) -> Result<(), String> {
-        let user_version: i32 = conn
-            .query_row("PRAGMA user_version", [], |row| row.get(0))
-            .unwrap_or(0);
-
-        if user_version != 4 {
-            conn.execute_batch(
-                "DROP TABLE IF EXISTS notes; DROP TABLE IF EXISTS notes_fts; PRAGMA user_version=4;",
-            ).map_err(|e| e.to_string())?;
-        }
-
-        conn.execute_batch(SCHEMA).map_err(|e| e.to_string())?;
-        Ok(())
+        db::init_schema(conn, SCHEMA)
     }
 
     pub fn in_memory() -> Result<Self, String> {
@@ -272,27 +216,38 @@ impl Index {
             vault: PathBuf::from("."),
             conn,
             last_refresh: None,
+            walk_cost_s: 0.0,
             requested: None,
             db_path: None,
         })
     }
 
-    pub fn walk(&self) -> Vec<PathBuf> {
+    /// Every `.md` note under the vault with its metadata. Type and metadata come from the directory entry, which
+    /// Windows returns with the listing: a separate stat per file cost ~6 s per refresh on a 20k-note vault.
+    /// Symlinks are resolved with a real stat, as before.
+    pub fn walk(&self) -> Vec<(PathBuf, fs::Metadata)> {
         let mut out = Vec::new();
         let mut stack = vec![self.vault.clone()];
 
         while let Some(dir) = stack.pop() {
-            if let Ok(entries) = fs::read_dir(dir) {
-                for entry in entries.flatten() {
-                    let path = entry.path();
-                    let file_name = path.file_name().and_then(|f| f.to_str()).unwrap_or("");
-                    if path.is_dir() {
-                        if !SKIP_DIRS.contains(&file_name) {
-                            stack.push(path);
-                        }
-                    } else if path.extension().and_then(|ext| ext.to_str()) == Some("md") {
-                        out.push(path);
+            let at_root = dir == self.vault;
+            let Ok(entries) = fs::read_dir(dir) else {
+                continue;
+            };
+            for entry in entries.flatten() {
+                let path = entry.path();
+                let meta = match entry.file_type() {
+                    Ok(t) if t.is_symlink() => fs::metadata(&path),
+                    _ => entry.metadata(),
+                };
+                let Ok(meta) = meta else { continue };
+                let file_name = path.file_name().and_then(|f| f.to_str()).unwrap_or("");
+                if meta.is_dir() {
+                    if !skip_dir(file_name, at_root) {
+                        stack.push(path);
                     }
+                } else if path.extension().and_then(|ext| ext.to_str()) == Some("md") {
+                    out.push((path, meta));
                 }
             }
         }
@@ -303,7 +258,8 @@ impl Index {
         let now = Instant::now();
         if !force {
             if let Some(last) = self.last_refresh {
-                if now.duration_since(last).as_secs_f64() < REFRESH_EVERY_S {
+                let wait = REFRESH_EVERY_S.max(REFRESH_WALK_FACTOR * self.walk_cost_s);
+                if now.duration_since(last).as_secs_f64() < wait {
                     return Ok(0);
                 }
             }
@@ -334,28 +290,28 @@ impl Index {
         let mut seen = HashSet::new();
         let mut changed = 0usize;
         let files = self.walk();
+        self.walk_cost_s = now.elapsed().as_secs_f64();
+        // Notes whose text changed, and their new hash: their FTS rows are dropped in one statement below.
+        let mut todo: Vec<(String, PathBuf, f64, i64, String)> = Vec::new();
 
-        let tx = self.conn.transaction().map_err(|e| e.to_string())?;
+        let tx = self
+            .conn
+            .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
+            .map_err(|e| e.to_string())?;
 
-        for full_path in files {
+        for (full_path, m) in files {
             let rel = match full_path.strip_prefix(&self.vault) {
                 Ok(r) => r.to_string_lossy().replace('\\', "/"),
                 Err(_) => continue,
             };
             seen.insert(rel.clone());
 
-            let meta_res = fs::metadata(&full_path);
-            let (mtime, size) = match meta_res {
-                Ok(m) => {
-                    let dur = m
-                        .modified()
-                        .unwrap_or(std::time::SystemTime::UNIX_EPOCH)
-                        .duration_since(std::time::SystemTime::UNIX_EPOCH)
-                        .unwrap_or_default();
-                    (dur.as_secs_f64(), m.len() as i64)
-                }
-                Err(_) => continue,
-            };
+            let dur = m
+                .modified()
+                .unwrap_or(std::time::SystemTime::UNIX_EPOCH)
+                .duration_since(std::time::SystemTime::UNIX_EPOCH)
+                .unwrap_or_default();
+            let (mtime, size) = (dur.as_secs_f64(), m.len() as i64);
 
             if !force {
                 if let Some((k_mtime, k_size, _)) = known.get(&rel) {
@@ -382,7 +338,36 @@ impl Index {
                     continue;
                 }
             }
+            todo.push((rel, full_path, mtime, size, hash));
+        }
 
+        // `path` is UNINDEXED in notes_fts, so every `DELETE ... WHERE path = ?` scans the whole FTS table: one
+        // statement per note made a cold build O(n^2) (20k notes took minutes). One bulk delete scans it once.
+        let vanished: Vec<&String> = known.keys().filter(|r| !seen.contains(*r)).collect();
+        let stale: Vec<&String> = todo
+            .iter()
+            .map(|t| &t.0)
+            .chain(vanished.iter().copied())
+            .collect();
+        if !stale.is_empty() {
+            let list = serde_json::to_string(&stale).map_err(|e| e.to_string())?;
+            tx.execute(
+                "DELETE FROM notes_fts WHERE path IN (SELECT value FROM json_each(?1))",
+                params![list],
+            )
+            .map_err(|e| e.to_string())?;
+        }
+        for rel in &vanished {
+            tx.execute("DELETE FROM notes WHERE path=?", params![rel])
+                .map_err(|e| e.to_string())?;
+            changed += 1;
+        }
+
+        for (rel, full_path, mtime, size, hash) in todo {
+            let text = match fs::read_to_string(&full_path) {
+                Ok(t) => t,
+                Err(_) => continue,
+            };
             let (meta, parsed_title, body) = parse_note(&text);
             let title = if !parsed_title.is_empty() {
                 parsed_title
@@ -414,9 +399,6 @@ impl Index {
             let updated = meta.get("updated").cloned().unwrap_or_default();
             let source = meta.get("source").cloned().unwrap_or_default();
 
-            tx.execute("DELETE FROM notes_fts WHERE path=?", params![&rel])
-                .map_err(|e| e.to_string())?;
-
             tx.execute(
                 "INSERT OR REPLACE INTO notes VALUES(?,?,?,?,?,?,?,?,?,?,?)",
                 params![
@@ -439,16 +421,6 @@ impl Index {
             .map_err(|e| e.to_string())?;
 
             changed += 1;
-        }
-
-        for (rel, _) in known {
-            if !seen.contains(&rel) {
-                tx.execute("DELETE FROM notes WHERE path=?", params![&rel])
-                    .map_err(|e| e.to_string())?;
-                tx.execute("DELETE FROM notes_fts WHERE path=?", params![&rel])
-                    .map_err(|e| e.to_string())?;
-                changed += 1;
-            }
         }
 
         tx.commit().map_err(|e| e.to_string())?;
@@ -477,7 +449,10 @@ impl Index {
                 .map_err(e)?;
             rows.flatten().collect()
         };
-        let tx = self.conn.transaction().map_err(e)?;
+        let tx = self
+            .conn
+            .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
+            .map_err(e)?;
         // Every refresh, not only when notes changed: a DB shared with a build without `semantic` can lose notes
         // that build never pruned vectors for.
         tx.execute(
@@ -609,9 +584,7 @@ impl Index {
             .collect::<Vec<_>>()
             .join(" OR ");
 
-        let coverage = self.coverage(&terms)?;
-        let cov_boost =
-            |path: &str| 1.0 + COVERAGE_WEIGHT * coverage.get(path).copied().unwrap_or(0.0);
+        let by_rowid = self.coverage(&terms)?;
         let fetch_limit = (limit * 4).max(MIN_FETCH);
         // Same filter for both lists: own project plus global notes when scope is "project".
         let project_filter = if scope == "project" && !project.is_empty() {
@@ -620,13 +593,15 @@ impl Index {
             ""
         };
         let mut cands: Vec<Cand> = Vec::new();
+        // FTS rowid of each candidate: coverage is keyed by it, and snippets are fetched by it for the hits
+        // that survive (computing snippet() for every matching row cost more than the ranking on big vaults).
+        let mut rowids: HashMap<String, i64> = HashMap::new();
         {
             let mut stmt = self
                 .conn
                 .prepare(
                     "SELECT f.path, n.title, n.project, n.type, n.status, n.updated, n.agent, n.source,
-                        -bm25(notes_fts, 0.0, 5.0, 2.0, 1.0) AS s,
-                        snippet(notes_fts, 3, '[', ']', '...', 18)
+                        -bm25(notes_fts, 0.0, 5.0, 2.0, 1.0) AS s, f.rowid
                  FROM notes_fts f JOIN notes n ON n.path = f.path
                  WHERE notes_fts MATCH ?1 AND (?2 = '' OR n.project IN (?2, '', 'global'))
                  ORDER BY s DESC LIMIT ?3",
@@ -636,7 +611,7 @@ impl Index {
                 .query_map(
                     params![match_expr, project_filter, fetch_limit as i64],
                     |row| {
-                        Ok(Cand {
+                        let cand = Cand {
                             path: row.get(0)?,
                             title: row.get(1)?,
                             project: row.get(2)?,
@@ -646,17 +621,23 @@ impl Index {
                             agent: row.get(6)?,
                             source: row.get(7)?,
                             score: row.get(8)?,
-                            snippet: row
-                                .get::<_, String>(9)?
-                                .split_whitespace()
-                                .collect::<Vec<_>>()
-                                .join(" "),
-                        })
+                            snippet: String::new(),
+                        };
+                        Ok((cand, row.get::<_, i64>(9)?))
                     },
                 )
                 .map_err(|e| e.to_string())?;
-            cands.extend(rows.flatten());
+            for (c, rowid) in rows.flatten() {
+                rowids.insert(c.path.clone(), rowid);
+                cands.push(c);
+            }
         }
+        let coverage: HashMap<String, f64> = rowids
+            .iter()
+            .map(|(p, r)| (p.clone(), by_rowid.get(r).copied().unwrap_or(0.0)))
+            .collect();
+        let cov_boost =
+            |path: &str| 1.0 + COVERAGE_WEIGHT * coverage.get(path).copied().unwrap_or(0.0);
 
         let mut hits = Vec::new();
         for c in cands {
@@ -709,12 +690,27 @@ impl Index {
         }
 
         hits.truncate(limit);
+        let mut stmt = self
+            .conn
+            .prepare(
+                "SELECT snippet(notes_fts, 3, '[', ']', '...', 18) FROM notes_fts
+                 WHERE notes_fts MATCH ?1 AND rowid = ?2",
+            )
+            .map_err(|e| e.to_string())?;
+        for h in hits.iter_mut().filter(|h| h.snippet.is_empty()) {
+            if let Some(rowid) = rowids.get(&h.path) {
+                let s: String = stmt
+                    .query_row(params![match_expr, rowid], |r| r.get(0))
+                    .unwrap_or_default();
+                h.snippet = s.split_whitespace().collect::<Vec<_>>().join(" ");
+            }
+        }
         Ok(hits)
     }
 
-    /// Fraction of the distinct query words (stopwords dropped unless that leaves none) each note matches.
-    /// One MATCH per word over the whole table, so a note outside the BM25 top rows still gets its value.
-    fn coverage(&self, terms: &[&str]) -> Result<HashMap<String, f64>, String> {
+    /// Fraction of the distinct query words (stopwords dropped unless that leaves none) each note matches, by
+    /// FTS rowid. One MATCH per word over the whole table, so every note gets its value.
+    fn coverage(&self, terms: &[&str]) -> Result<HashMap<i64, f64>, String> {
         let mut seen = HashSet::new();
         let all: Vec<String> = terms
             .iter()
@@ -727,14 +723,15 @@ impl Index {
             .cloned()
             .collect();
         let words = if content.is_empty() { all } else { content };
+        // rowids only: reading the UNINDEXED path of every matching row cost ~25x more on a 20k-note vault
         let mut stmt = self
             .conn
-            .prepare("SELECT DISTINCT path FROM notes_fts WHERE notes_fts MATCH ?")
+            .prepare("SELECT rowid FROM notes_fts WHERE notes_fts MATCH ?")
             .map_err(|e| e.to_string())?;
-        let mut counts: HashMap<String, usize> = HashMap::new();
+        let mut counts: HashMap<i64, usize> = HashMap::new();
         for w in &words {
             let rows = stmt
-                .query_map(params![format!("\"{w}\"")], |row| row.get::<_, String>(0))
+                .query_map(params![format!("\"{w}\"")], |row| row.get::<_, i64>(0))
                 .map_err(|e| e.to_string())?;
             for p in rows.flatten() {
                 *counts.entry(p).or_default() += 1;

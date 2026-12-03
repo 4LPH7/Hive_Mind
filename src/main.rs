@@ -1,6 +1,6 @@
 use ai_hive::ace::DeltaOps;
 use ai_hive::bench::run_bench;
-use ai_hive::common::{default_db_path, load_config};
+use ai_hive::common::load_config;
 use ai_hive::eval::{evaluate, format_report as format_eval, load_cases, load_report};
 use ai_hive::index::Index;
 use ai_hive::lint::{format_report, git_staged_files, lint};
@@ -284,26 +284,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 let res = tool_context(&mut idx, &project, t, budget, h)?;
                 println!("{}", res);
             }
-            Commands::Status => {
-                let mut idx = Index::new(Some(cfg.vault), Some(cfg.db))?;
-                idx.refresh(true)?;
-                let total: i64 = idx
-                    .conn
-                    .query_row("SELECT count(*) FROM notes", [], |r| r.get(0))
-                    .unwrap_or(0);
-                println!(
-                    "vault {}: {} notes indexed ({})",
-                    idx.vault.display(),
-                    total,
-                    default_db_path().display()
-                );
-                let active_work = idx.note("_meta/active-work.md");
-                for line in
-                    ai_hive::mcp::graph_coverage(&active_work, ai_hive::mcp::resolve_repo_graph)
-                {
-                    println!("{line}");
-                }
-            }
+            Commands::Status => status(cfg)?,
             Commands::Lint { vault, staged } => {
                 let v = vault.unwrap_or_else(|| cfg.vault.clone());
                 let staged_set = if staged {
@@ -535,7 +516,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     fs::create_dir_all(parent)?;
                 }
                 let conn = ai_hive::index::open_db(&cfg.db)?.0; // heals a corrupt index
-                conn.execute_batch("PRAGMA journal_mode=WAL; PRAGMA busy_timeout=10000;")?;
+                conn.execute_batch("PRAGMA busy_timeout=10000; PRAGMA journal_mode=WAL;")?;
                 let now = chrono::Utc::now().timestamp();
                 match cmd {
                     TraceCommands::Add {

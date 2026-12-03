@@ -1,5 +1,5 @@
 use crate::hygiene;
-use crate::index::{parse_note, SKIP_DIRS};
+use crate::index::{parse_note, skip_dir};
 use crate::secrets::is_secret;
 use chrono::NaiveDate;
 use regex::Regex;
@@ -49,12 +49,13 @@ pub fn walk_vault(vault: &Path) -> Vec<String> {
     let mut stack = vec![vault.to_path_buf()];
 
     while let Some(dir) = stack.pop() {
+        let at_root = dir == vault;
         if let Ok(entries) = fs::read_dir(dir) {
             for entry in entries.flatten() {
                 let p = entry.path();
                 let name = p.file_name().and_then(|f| f.to_str()).unwrap_or("");
                 if p.is_dir() {
-                    if !SKIP_DIRS.contains(&name) {
+                    if !skip_dir(name, at_root) {
                         stack.push(p);
                     }
                 } else if p.is_file() {

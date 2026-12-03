@@ -1,6 +1,6 @@
 [package]
 name = "ai-hive"
-version = "2.9.2"
+version = "2.10.0"
 edition = "2021"
 # Our code needs 1.80 (std::sync::LazyLock) and >= 1.77.2, which escapes Command args for .bat/.cmd
 # (CVE-2024-24576). The locked clap 4.6 needs 1.85, so 1.85 is the floor of the default build.

@@ -3,6 +3,28 @@
 use clap::Subcommand;
 use std::path::PathBuf;
 
+/// `hive status`: config source and ledger path, notes indexed, then graph freshness per active project.
+pub fn status(cfg: ai_hive::common::HiveConfig) -> Result<(), String> {
+    println!("{}", ai_hive::common::config_summary(&cfg));
+    let mut idx = ai_hive::index::Index::new(Some(cfg.vault), Some(cfg.db.clone()))?;
+    idx.refresh(false)?;
+    let total: i64 = idx
+        .conn
+        .query_row("SELECT count(*) FROM notes", [], |r| r.get(0))
+        .unwrap_or(0);
+    println!(
+        "vault {}: {} notes indexed ({})",
+        idx.vault.display(),
+        total,
+        cfg.db.display()
+    );
+    let active_work = idx.note("_meta/active-work.md");
+    for line in ai_hive::mcp::graph_coverage(&active_work, ai_hive::mcp::resolve_repo_graph) {
+        println!("{line}");
+    }
+    Ok(())
+}
+
 /// The hook JSON a client pipes to a hook; nothing when stdin is a terminal (a manual run).
 pub fn hook_input() -> ai_hive::hooks::HookInput {
     use std::io::{IsTerminal, Read};

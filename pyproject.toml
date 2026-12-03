@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "ai-hive"
-version = "2.9.2"
+version = "2.10.0"
 description = "Shared memory for all AI coding agents (Obsidian vault + graphify code graphs)"
 readme = "README.md"
 license = { text = "BUSL-1.1" }

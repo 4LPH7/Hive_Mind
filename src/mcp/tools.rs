@@ -85,8 +85,8 @@ pub fn tool_graph(
     Ok(render_graph(idx, &d, &g, query, limit, concise))
 }
 
-/// The repo folder for `repo` and its parsed graphify graph.
-fn load_graph(repo: &str) -> Result<(std::path::PathBuf, Graph), String> {
+/// The repo folder for `repo` and its parsed graphify graph (cached while graph.json is unchanged).
+fn load_graph(repo: &str) -> Result<(std::path::PathBuf, std::sync::Arc<Graph>), String> {
     let d = repo_dir(repo).ok_or_else(|| {
         format!(
             "no repo folder matching {:?} under {}",
@@ -101,15 +101,15 @@ fn load_graph(repo: &str) -> Result<(std::path::PathBuf, Graph), String> {
             d.file_name().and_then(|f| f.to_str()).unwrap_or("repo")
         ));
     }
-    let graph_str = fs::read_to_string(&graph_path).map_err(|e| e.to_string())?;
-    Ok((d, Graph::from_json_str(&graph_str)?))
+    let g = crate::graph::load_cached(&graph_path)?;
+    Ok((d, g))
 }
 
 /// Context-pack code-graph section: the ranked neighbourhood for `task`, or one hint line when the graph is
 /// missing or no symbol matches (the task is never echoed).
 fn graph_section(
     idx: &mut Index,
-    graph: Result<(std::path::PathBuf, Graph), String>,
+    graph: Result<(std::path::PathBuf, std::sync::Arc<Graph>), String>,
     task: &str,
 ) -> String {
     match graph {
@@ -456,13 +456,7 @@ pub fn graph_coverage(
 pub fn resolve_repo_graph(slug: &str) -> Option<RepoGraph> {
     let d = repo_dir(slug)?;
     let name = d.file_name()?.to_string_lossy().to_string();
-    let built = fs::read_to_string(d.join("graphify-out").join("graph.json"))
-        .ok()
-        .map(|s| {
-            Graph::from_json_str(&s)
-                .map(|g| g.commit)
-                .unwrap_or_default()
-        });
+    let built = crate::graph::graph_commit(&d.join("graphify-out").join("graph.json"));
     Some((name, built, crate::ledger::repo_head(&d)))
 }
 
@@ -722,7 +716,7 @@ mod tests {
                 {"id": "p", "label": "parse_tree", "file_type": "code", "source_file": "src/parser.rs"},
                 {"id": "l", "label": "parser", "file_type": "code", "source_file": "Cargo.lock"}]}"#,
             )
-            .map(|g| (dir.clone(), g))
+            .map(|g| (dir.clone(), std::sync::Arc::new(g)))
         };
         let hint = graph_section(&mut idx, g(), "what is the lock for");
         assert_eq!(hint, "code graph: no symbol matches this task");

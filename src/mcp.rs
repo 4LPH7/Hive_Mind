@@ -163,7 +163,8 @@ pub fn handle_rpc(idx: &mut Index, req: &Value) -> Option<Value> {
                     tool_graph(idx, repo, query, limit, is_concise(tool_args))
                 }
                 "hive_status" => {
-                    let _ = idx.refresh(true);
+                    // mtime/size check: a forced refresh re-read every note (7 s on a 20k-note vault)
+                    let _ = idx.refresh(false);
                     let mut lines = Vec::new();
                     let total: i64 = idx
                         .conn

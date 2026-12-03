@@ -32,10 +32,35 @@ vault = "/absolute/path/to/your/vault"
 projects = "/absolute/path/to/your/projects"
 ```
 
-Default config locations:
+Default config locations, first match wins (since 2.10; `roots.toml` is read from all three):
 
-- Windows: `%APPDATA%/hive/config.toml`.
-- macOS and Linux: `$XDG_CONFIG_HOME/hive/config.toml`, or `~/.config/hive/config.toml`.
+1. `~/.config/hive/config.toml` (all platforms; on Windows `%USERPROFILE%\.config\hive`). Use this one.
+2. `$XDG_CONFIG_HOME/hive/config.toml`.
+3. `%APPDATA%/hive/config.toml` (legacy). The Claude desktop app keeps a private copy of AppData, so a config
+   written there from inside it is invisible to every other client.
+
+`hive status` prints the config file it used and the ledger path: run it from each client's shell to check they
+all resolve the same files. A config file that exists or is named with `--config` but cannot be read stops hive
+with an error instead of falling back to defaults.
+
+### Large and messy projects
+
+hive is built for vaults of tens of thousands of notes and monorepo graphs of hundreds of thousands of symbols
+(measured on a synthetic 20k-note vault and a 300k-node, 1M-edge graph):
+
+- The index refreshes incrementally (mtime and size), and waits ten times the last vault walk before walking
+  again, so a vault whose listing takes seconds does not slow every search. New notes can take up to that long
+  to appear (about 30 s on a 20k-note vault; 2 s on small vaults). The first index build is a one-time cost
+  (~20 s for 20k notes).
+- An MCP server keeps the last parsed `graph.json` and reuses it until the file changes; graph freshness reads
+  only the file's tail. A hub symbol (a logger or config wired to half the repo) expands through at most its
+  500 strongest edges.
+- Memory: one cached 300k-node graph holds ~550 MB per MCP server, and each client runs its own server.
+  `hive_context(project)` uses the graph in the project's top-level folder (`<projects>/<folder>/graphify-out`).
+  Per-package graphs in a monorepo work with `hive_graph(repo="<full path to the package>")` only, so keep one
+  graph at the repo root if you want the code-graph section in `hive_context`.
+- Vault folders named `templates` or `graph` are skipped only at the vault root; inside a project they are
+  indexed. Dot folders, `_template`, `_attachments`, `node_modules` and `Python` are skipped at any depth.
 
 Set these environment variables when you prefer not to edit the config file:
 
