@@ -12,7 +12,7 @@ sponsored by, or endorsed by any of them. The licences below cover the icon artw
 
 - `codex.svg`, `antigravity.svg` (and likely `claude.svg`, `mcp.svg`): Lobe Icons, MIT licence (below).
 - `obsidian.svg`, `rust.svg`, `sqlite.svg`, `python.svg`: Simple Icons, CC0 1.0. In `hero.svg` the Obsidian mark is
-  rendered all white, the brand's permitted single-colour form.
+  rendered in its brand purple (#A78BFA).
 - The Rust logo artwork is licensed CC-BY 4.0 by the Rust Foundation
   (https://creativecommons.org/licenses/by/4.0/); `rust.svg` here is recoloured.
 
