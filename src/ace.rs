@@ -820,14 +820,26 @@ fn citable_repos(
     repos
 }
 
-/// `dir` when git reports `dir` itself as the top of its repo. A folder with no repo, or one inside another
-/// repo, is not the root of a repo of its own. Git ignores inherited repo variables and is bounded by
-/// `COMMIT_LOOKUP_TIMEOUT`.
+/// `dir` when git reports `dir` itself as the top of its repo. A folder with no repo, one inside another
+/// repo, or a linked worktree (which shares another checkout's object store) is not the root of a repo of
+/// its own. Git ignores inherited repo variables and is bounded by `COMMIT_LOOKUP_TIMEOUT`.
 fn repo_root(dir: &Path) -> Result<PathBuf, String> {
+    repo_root_within(dir, COMMIT_LOOKUP_TIMEOUT)
+}
+
+/// `repo_root` with an explicit bound on the git call; a timeout is an error, never a pass.
+fn repo_root_within(dir: &Path, timeout: std::time::Duration) -> Result<PathBuf, String> {
     use std::io::Read;
     let not_root = || format!("{} is not the root of a git repo of its own", dir.display());
+    // one call: the top-level, the per-checkout git dir and the shared one (equal unless a linked worktree)
     let Ok(mut child) = crate::ledger::git_command(dir)
-        .args(["rev-parse", "--show-toplevel"])
+        .args([
+            "rev-parse",
+            "--path-format=absolute",
+            "--show-toplevel",
+            "--git-dir",
+            "--git-common-dir",
+        ])
         .stdin(std::process::Stdio::null())
         .stdout(std::process::Stdio::piped())
         .stderr(std::process::Stdio::null())
@@ -835,17 +847,25 @@ fn repo_root(dir: &Path) -> Result<PathBuf, String> {
     else {
         return Err(not_root());
     };
-    let status = crate::ledger::wait_bounded(&mut child, COMMIT_LOOKUP_TIMEOUT, dir)?;
+    let status = crate::ledger::wait_bounded(&mut child, timeout, dir)?;
     let mut stdout = String::new();
     if let Some(mut s) = child.stdout.take() {
         let _ = s.read_to_string(&mut stdout);
     }
-    let top = PathBuf::from(stdout.trim());
-    if status.success() && same_folder(&top, dir) {
-        Ok(dir.to_path_buf())
-    } else {
-        Err(not_root())
+    let lines: Vec<&str> = stdout.lines().map(str::trim).collect();
+    let [top, git_dir, common_dir] = lines[..] else {
+        return Err(not_root());
+    };
+    if !status.success() || !same_folder(Path::new(top), dir) {
+        return Err(not_root());
     }
+    if !same_folder(Path::new(git_dir), Path::new(common_dir)) {
+        return Err(format!(
+            "{} is a linked worktree of another checkout, not a repo of its own",
+            dir.display()
+        ));
+    }
+    Ok(dir.to_path_buf())
 }
 
 /// Whether `a` and `b` name one folder: canonical, with no `\\?\` prefix and `/` separators, compared
@@ -2245,6 +2265,39 @@ mod tests {
             let err = commit_found(&vault, &projects, scope, &other).unwrap_err();
             assert!(err.contains("could not be verified"), "{scope}: {err}");
         }
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    /// A linked worktree shares its repo's object store, so it is not a repo root of its own: refused. The main
+    /// checkout of the same repo still counts.
+    #[test]
+    fn test_linked_worktree_is_not_a_repo_root() {
+        let base = fresh_base("linked");
+        let main = base.join("main");
+        init_repo(&main);
+        let linked = base.join("linked");
+        let out = std::process::Command::new("git")
+            .arg("-C")
+            .arg(&main)
+            .args(["worktree", "add", "-q", "--detach"])
+            .arg(&linked)
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{out:?}");
+        assert!(repo_root(&main).is_ok());
+        let err = repo_root(&linked).unwrap_err();
+        assert!(err.contains("linked worktree"), "{err}");
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    /// A lookup that does not finish in time is an error that names the timeout, never a silent pass.
+    #[test]
+    fn test_repo_root_timeout_is_an_error() {
+        let base = fresh_base("timeout");
+        let dir = base.join("repo");
+        init_repo(&dir);
+        let err = repo_root_within(&dir, std::time::Duration::ZERO).unwrap_err();
+        assert!(err.contains("timed out"), "{err}");
         let _ = std::fs::remove_dir_all(&base);
     }
 

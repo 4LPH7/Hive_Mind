@@ -286,9 +286,8 @@ pub fn record_ace_apply(
 
 /// Short HEAD sha of the repo at `dir`, or empty when it is not a git repo (fail-open).
 pub fn repo_head(dir: &Path) -> String {
-    std::process::Command::new("git")
+    git_command(dir)
         .args(["rev-parse", "--short", "HEAD"])
-        .current_dir(dir)
         .output()
         .ok()
         .filter(|o| o.status.success())
@@ -313,13 +312,22 @@ const REPO_SELECTING_ENV: [&str; 6] = [
     "GIT_INDEX_FILE",
 ];
 
-/// `git -C <dir>` with the repo-selecting variables removed, so the repo that answers is the one at `dir`.
+/// Variables that inject config, stop repo discovery or namespace refs: none may shape an ownership answer.
+const CONFIG_AND_DISCOVERY_ENV: [&str; 3] = [
+    "GIT_CONFIG_PARAMETERS",
+    "GIT_CEILING_DIRECTORIES",
+    "GIT_NAMESPACE",
+];
+
+/// `git -C <dir>` with the repo-selecting, config-injecting and discovery variables removed (and
+/// GIT_CONFIG_COUNT forced to 0), so the repo that answers is the one at `dir`, under its own config.
 pub(crate) fn git_command(dir: &Path) -> std::process::Command {
     let mut cmd = std::process::Command::new("git");
     cmd.arg("-C").arg(dir);
-    for var in REPO_SELECTING_ENV {
+    for var in REPO_SELECTING_ENV.iter().chain(&CONFIG_AND_DISCOVERY_ENV) {
         cmd.env_remove(var);
     }
+    cmd.env("GIT_CONFIG_COUNT", "0");
     cmd
 }
 
@@ -492,6 +500,40 @@ pub fn read_ledger(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// git_command clears every variable that picks another repo, object store or index, plus the ones that
+    /// inject config (GIT_CONFIG_PARAMETERS, and GIT_CONFIG_COUNT forced to 0), stop discovery or namespace refs.
+    #[test]
+    fn test_git_command_scrubs_repo_and_config_env() {
+        let cmd = git_command(Path::new("."));
+        let envs: std::collections::BTreeMap<String, Option<String>> = cmd
+            .get_envs()
+            .map(|(k, v)| {
+                (
+                    k.to_string_lossy().to_string(),
+                    v.map(|v| v.to_string_lossy().to_string()),
+                )
+            })
+            .collect();
+        for var in [
+            "GIT_DIR",
+            "GIT_WORK_TREE",
+            "GIT_COMMON_DIR",
+            "GIT_OBJECT_DIRECTORY",
+            "GIT_ALTERNATE_OBJECT_DIRECTORIES",
+            "GIT_INDEX_FILE",
+            "GIT_CONFIG_PARAMETERS",
+            "GIT_CEILING_DIRECTORIES",
+            "GIT_NAMESPACE",
+        ] {
+            assert_eq!(envs.get(var), Some(&None), "{var} must be removed");
+        }
+        assert_eq!(
+            envs.get("GIT_CONFIG_COUNT"),
+            Some(&Some("0".to_string())),
+            "GIT_CONFIG_COUNT must be 0"
+        );
+    }
 
     #[test]
     fn test_record_and_read_roundtrip() {

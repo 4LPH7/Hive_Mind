@@ -56,7 +56,12 @@ Write only NEW lessons that the playbook does not already say. Rules:
 - Why the check exists (threat model): the source check stops an honest agent from adding an unsourced lesson by
   mistake. It is not authentication: a local agent with shell access can still forge a commit or a ledger row.
   A commit ref is verified against git, so a sha that is not in the repo is refused, but only existence is
-  checked. Known residuals, all deliberate forgery by a local agent: a renamed copy of the hive binary; a shell
+  checked. A repo counts only when the vault or the project folder is the root of a repo of its own: not a
+  folder inside another repo, and not a linked worktree (it shares another checkout's objects). Inherited
+  repo-selecting, config-injecting and discovery variables (`GIT_DIR`, `GIT_CONFIG_PARAMETERS`,
+  `GIT_CEILING_DIRECTORIES` and the like) are ignored for this check.
+  Known residuals, all deliberate forgery by a local agent: a renamed copy of the hive binary; the repo's
+  `lint.py` launcher or `cargo run` of the hive crate (credit only); a shell
   or interpreter wrapper that receives hive inside one string (`sh -c "hive ..."`, `cmd /c "hive ..."`,
   `powershell -Command "hive ..."`); a failing command run on purpose (credit only, never a source); a forged
   ledger row (credit only); and a real commit that does not relate to the lesson. Do none of these.
