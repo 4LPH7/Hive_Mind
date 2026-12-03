@@ -7,7 +7,34 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [2.9.0] - 2026-12-03
+
+### Security
+- `hive_skill` over MCP never starts a process: remote search and install are refused there (use the CLI);
+  the tool is annotated `openWorldHint: false`.
+- Skill installs: package names pass an npm-style allowlist, Windows reserved names are refused, the install
+  folder must sit directly under the skills folder (also for a caller-supplied folder), no `npx` argument can
+  start with `-`, and a timed-out `npx` is killed and waited on.
+- Every MCP argument is bounded (text 4000, ids 128, repo paths 1024; budget and limits clamped) and the
+  schema states the same bounds as the validator. Error text and remote registry text are cleaned and capped.
+- Lesson sources are commit-only (ADR 0013): a `failure_ref` must be a commit that exists in the vault's own
+  repo or the scope's project repo, each a repo root and not a linked worktree. Inherited git variables
+  (`GIT_DIR`, `GIT_CONFIG_PARAMETERS`, `GIT_CEILING_DIRECTORIES` and the like) are ignored for this check.
+- CI installs `cargo-audit` from a pinned prebuilt action and runs `cargo audit`.
+
 ### Added
+- Learning loop (ADR 0011): scope-qualified bullet ids, `hive ledger score-run -- <cmd>` records a test
+  command's real exit code, credit only for bullets the agent cites, latest outcome per (session, HEAD) wins,
+  3 deterministic explore slots, exposure staleness that needs outcomes and keeps 12 canonical bullets,
+  value-ordered cap eviction, cross-section duplicate rejection, and `hive replay` to measure it offline.
+- Graded eval: nDCG@5, P@3, per-category scores, `--golden`, `--baseline`, `--json`, and a synthetic fixture
+  vault with pinned CI floors.
+- Vault hygiene lint (warnings): `source:` on every agent note with a checkable value, stale inbox, notes over
+  150 lines, runtimes in the vault, `active-work` rows newer than `_memory.md`, journal kinds from 2026-12-02,
+  and `_meta/projects-index.md` coverage.
+- `hive snapshot --paths` commits only the given vault files; with `HIVE_SNAPSHOT=1` the Stop hook snapshots
+  the files the session wrote (never `.obsidian`, never a folder, never another session's changes).
+- `hive --version` prints `<version>+<short sha>[-dirty]`; `hive status` shows graph coverage per active project.
 - Opt-in cargo feature `semantic`: static model2vec embeddings (potion-base-8M by default, pinned revision and
   sha256, fetched once at build time and compiled in), used as a rescue path (ADR 0012): BM25 runs first and the
   model loads only when BM25 finds nothing or its best hit covers less than half the query; cosine hits above a
@@ -18,7 +45,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   are not in git). See `THIRD_PARTY_NOTICES.md`.
 
 ### Changed
-- `rust-version` stays 1.85 for the default build; `--features semantic` needs 1.88 (model2vec-rs).
+- Search boosts hits that match more of the query's words; `hive_search` rows show `path:line`.
+- `hive_context` packs `_memory.md` by section priority and never drops `Open problems` or `Next steps`;
+  ADR lists are compact and never cut; playbook bullets are filtered by task relevance; lock and generated
+  files no longer seed the code graph.
+- `codex`, `skill`, `ace`, `scoring`, `quorum`, `index` and the CLI enums are split into smaller files; a
+  test keeps every source file within 800 lines (allowlist can only shrink).
+- `hive.py` fails clearly when `HIVE_BIN` names a missing file instead of falling back to another binary.
+- `rust-version` 1.85 for the default build; `--features semantic` needs 1.88 (model2vec-rs).
+
+### Removed
+- `hive ledger errors` and `err:` lesson sources (ADR 0013).
+
+### Fixed
+- The test suite no longer reaches the network: the failed-install test uses a fake `npx`.
 
 ## [2.8.1] - 2026-11-29
 
