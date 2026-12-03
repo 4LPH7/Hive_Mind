@@ -1,10 +1,64 @@
+//! Always: record the git commit for `hive --version` (HIVE_GIT_SHA).
 //! Feature `semantic` only: fetch a pinned model2vec model once, verify it, shrink it and hand it to
 //! `include_bytes!` (ADR 0010). Downloads are cached under `<target dir>/model-cache`, so rebuilds are offline.
 
 fn main() {
-    // Without the feature the build script does nothing (and needs no network).
+    git_sha();
+    // Without the feature the model step does nothing (and needs no network).
     #[cfg(feature = "semantic")]
     model::build();
+}
+
+/// `HIVE_GIT_SHA` for `hive --version`: short HEAD, `-dirty` when tracked files differ, `unknown` without git
+/// (e.g. a crates.io build). Repo-selecting git variables are cleared so a caller's GIT_DIR cannot change the
+/// answer. Reruns when HEAD, the branch ref, the index or the sources change.
+fn git_sha() {
+    use std::process::Command;
+    let git = |args: &[&str]| {
+        let mut c = Command::new("git");
+        c.args(args);
+        for v in [
+            "GIT_DIR",
+            "GIT_WORK_TREE",
+            "GIT_COMMON_DIR",
+            "GIT_OBJECT_DIRECTORY",
+            "GIT_ALTERNATE_OBJECT_DIRECTORIES",
+            "GIT_INDEX_FILE",
+        ] {
+            c.env_remove(v);
+        }
+        c.output()
+            .ok()
+            .filter(|o| o.status.success())
+            .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string())
+    };
+    for p in ["build.rs", "Cargo.toml", "src"] {
+        println!("cargo:rerun-if-changed={p}");
+    }
+    // worktrees keep HEAD and the index under a per-worktree git dir, refs under the common dir
+    for path in ["HEAD", "index"] {
+        if let Some(p) = git(&["rev-parse", "--git-path", path]) {
+            println!("cargo:rerun-if-changed={p}");
+        }
+    }
+    if let Some(r) = git(&["symbolic-ref", "-q", "HEAD"]) {
+        if let Some(p) = git(&["rev-parse", "--git-path", &r]) {
+            println!("cargo:rerun-if-changed={p}");
+        }
+    }
+    let sha = match git(&["rev-parse", "--short=8", "HEAD"]) {
+        Some(s) if !s.is_empty() => {
+            let dirty = git(&["status", "--porcelain", "--untracked-files=no"])
+                .is_some_and(|o| !o.is_empty());
+            if dirty {
+                format!("{s}-dirty")
+            } else {
+                s
+            }
+        }
+        _ => "unknown".to_string(),
+    };
+    println!("cargo:rustc-env=HIVE_GIT_SHA={sha}");
 }
 
 #[cfg(feature = "semantic")]

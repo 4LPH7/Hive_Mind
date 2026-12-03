@@ -11,10 +11,13 @@ use std::fs;
 use std::io::{self, Read};
 use std::path::PathBuf;
 
+/// `2.8.1+<short HEAD>[-dirty]`: the package version plus the commit it was built from (build.rs).
+const VERSION: &str = concat!(env!("CARGO_PKG_VERSION"), "+", env!("HIVE_GIT_SHA"));
+
 #[derive(Parser)]
 #[command(
     name = "hive",
-    version,
+    version = VERSION,
     about = "High-performance shared memory for AI coding agents"
 )]
 struct Cli {

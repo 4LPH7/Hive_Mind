@@ -10,6 +10,10 @@ from pathlib import Path
 
 def find_binary():
     if os.environ.get("HIVE_BIN"):
+        # an explicit choice that is missing must fail, never fall through to another hive
+        if not Path(os.environ["HIVE_BIN"]).is_file():
+            sys.stderr.write(f"hive: HIVE_BIN={os.environ['HIVE_BIN']} is not a file\n")
+            sys.exit(127)
         return os.environ["HIVE_BIN"]
     here = Path(__file__).resolve().parent
     for name in ("hive.exe", "hive"):
