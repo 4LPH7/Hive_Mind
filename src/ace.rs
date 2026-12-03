@@ -787,33 +787,26 @@ fn commit_found(vault: &Path, scope: &str, sha: &str) -> Result<(), String> {
     ))
 }
 
-/// Whether a failure_ref is an `err:` ref, in any case. No such ref sources a lesson.
-fn is_err_ref(r: &str) -> bool {
-    r.get(..4).is_some_and(|p| p.eq_ignore_ascii_case("err:"))
-}
-
 /// Opening of hive's own per-ADD rejection and of the line every rejected apply ends with, written by `check_adds`.
 const ADD_REJECTED: &str = "ADD rejected (";
 const NOTHING_APPLIED: &str = "ace: nothing was applied";
-/// The refusal of every `err:` ref. No error hash is a source: hive records none.
-const ERR_REF_REFUSED: &str = "err: refs are not accepted; cite a commit sha, or record a failing run with hive ledger score-run and cite session:<id>";
+/// The refusal of every failure_ref that is not a commit sha (`err:`, `session:`, `PR#8`, empty, any other token).
+const SOURCE_REFUSED: &str = "only a commit sha is accepted as a lesson source (commit:<7-40 hex>, in the vault or the scope's project repo); to record a failing run, use hive ledger score-run, which counts as credit only";
 
 /// ADR 0011 decisions 7 and 9: every ADD must cite its failure, a new lesson and a near-duplicate that would
-/// reinforce a bullet alike; a new lesson must not restate a bullet of any section; no ADD may cite an `err:`
-/// ref. All problems are reported at once and nothing is applied.
+/// reinforce a bullet alike; a new lesson must not restate a bullet of any section. The only accepted source is
+/// a commit sha that exists in the vault or the scope's project repo. All problems are reported at once and
+/// nothing is applied.
 ///
 /// Threat model: this stops an honest agent from adding an unsourced lesson by mistake. It authenticates
-/// nothing: the ledger is a plain appendable JSONL file and a local agent with shell access can forge any row.
-/// What it does is make every accepted ref checkable against data hive itself recorded: `session:<id>` needs a
-/// failing `testcache` row (`hive ledger score-run` ran the command and recorded its exit code), `commit:<sha>`
-/// a commit that exists in the vault or project repo. Residual: a commit proves only that it exists, not that it
-/// relates to the lesson, and a local agent can still run a failing command on purpose.
+/// nothing: a local agent with shell access can forge a commit or any ledger row. Failing runs are credit only
+/// (`hive ledger score-run` records them as outcomes) and never source a lesson. Residual: a commit proves only
+/// that it exists, not that it relates to the lesson.
 fn check_adds(
     vault: &Path,
     scope: &str,
     sections: &HashMap<String, Vec<Bullet>>,
     ops: &DeltaOps,
-    ledger: &Path,
 ) -> Result<(), String> {
     // ADDs run after the delta's REMOVEs (`apply_reserving`): check them against the playbook as they see it
     let mut view = sections.clone();
@@ -822,30 +815,9 @@ fn check_adds(
     }
     let sections = &view;
     let mut errors = Vec::new();
-    // every ADD is checked, near-duplicates included (they reinforce, but must cite a strict source too)
-    for a in ops
-        .add
-        .as_deref()
-        .unwrap_or_default()
-        .iter()
-        .take(MAX_ADDS_PER_APPLY)
-    {
-        let r = a.failure_ref.as_deref().unwrap_or("").trim();
-        if is_err_ref(r) {
-            let sec = a.section.to_lowercase();
-            errors.push(format!(
-                "{ADD_REJECTED}{sec}: \"{}\"): failure_ref {r:?}: {ERR_REF_REFUSED}",
-                snippet(&a.content)
-            ));
-        }
-    }
-    // the failing sessions, read from the ledger once, on the first ADD that needs it
-    let mut failing: Option<std::collections::BTreeSet<String>> = None;
+    // every eligible ADD is checked, near-duplicates included (they reinforce, but must cite a source too)
     for (sec, a, near_duplicate) in eligible_adds(sections, ops) {
         let r = a.failure_ref.as_deref().unwrap_or("").trim();
-        if is_err_ref(r) {
-            continue; // refused above
-        }
         // a near-duplicate is not a restated lesson (it reinforces): only a new ADD gets the duplicate check
         if let Some((dsec, id, shared)) =
             duplicate_of(sections, &a.content).filter(|_| !near_duplicate)
@@ -863,28 +835,14 @@ fn check_adds(
             continue;
         }
         let what = format!("{ADD_REJECTED}{sec}: \"{}\")", snippet(&a.content));
-        let failing = failing.get_or_insert_with(|| {
-            crate::scoring::failing_sessions(&crate::ledger::read_ledger(ledger, None, None))
-        });
-        if crate::quorum::strict_source(r, failing) {
-            let found =
-                crate::quorum::commit_sha(r).map_or(Ok(()), |sha| commit_found(vault, scope, sha));
-            if let Err(why) = found {
-                errors.push(format!("{what}: failure_ref {r:?}: {why}"));
+        match crate::quorum::commit_sha(&crate::quorum::valid_failure_ref(r)) {
+            Some(sha) => {
+                if let Err(why) = commit_found(vault, scope, sha) {
+                    errors.push(format!("{what}: failure_ref {r:?}: {why}"));
+                }
             }
-            continue;
+            None => errors.push(format!("{what}: failure_ref {r:?}: {SOURCE_REFUSED}")),
         }
-        errors.push(match r.strip_prefix("session:") {
-            Some(s) => format!(
-                "{what}: failure_ref {r:?}: the ledger shows no failing test run recorded by `hive ledger score-run` \
-                 for session {s:?} (a hand-run `hive ledger score` does not count); cite a commit sha instead, or \
-                 record the failing run with `hive ledger score-run` and cite its session"
-            ),
-            None => format!(
-                "{what}: failure_ref {r:?} is not a commit sha (commit:<7-40 hex>) or session:<id> of a session the \
-                 ledger shows failing; cite the failure this lesson came from"
-            ),
-        });
     }
     if errors.is_empty() {
         Ok(())
@@ -940,7 +898,7 @@ fn demote_exposed(
 }
 
 /// Merge `ops` into `scope` under the playbook lock and keep the quorum sidecar in step. `ledger` is read
-/// for ADR 0011 checks (failing sessions); a missing ledger is an empty one.
+/// for the ADR 0011 staleness counts; a missing ledger is an empty one.
 pub fn apply_with_lock(
     vault: &Path,
     ledger: &Path,
@@ -953,7 +911,7 @@ pub fn apply_with_lock(
     }
     let _lock = PlaybookLock::acquire(&path, std::time::Duration::from_secs(30))?;
     let mut sections = load(vault, scope)?;
-    check_adds(vault, scope, &sections, ops, ledger)?;
+    check_adds(vault, scope, &sections, ops)?;
     let ids = |s: &HashMap<String, Vec<Bullet>>| -> std::collections::HashSet<String> {
         s.values().flatten().map(|b| b.id.clone()).collect()
     };
@@ -1739,8 +1697,9 @@ mod tests {
         let _ = std::fs::remove_dir_all(&vault);
     }
 
-    /// A near-duplicate ADD is checked like a new one: an unsourced, weak or invented ref is refused and
-    /// reinforces nothing; a commit sha or a failing testcache session reinforces the bullet.
+    /// A near-duplicate ADD is checked like a new one: an unsourced, weak, invented, `err:` or session ref is
+    /// refused and reinforces nothing; only a commit sha that exists reinforces the bullet. A failing testcache
+    /// session is credit only, never a source.
     #[test]
     fn test_near_duplicate_add_needs_a_strict_source() {
         let vault = std::env::temp_dir().join(format!("hive-ace-neardup-{}", std::process::id()));
@@ -1769,12 +1728,19 @@ mod tests {
             .unwrap()
         };
         let before = std::fs::read(&book).unwrap();
-        for r in ["", "PR#8", "ENOENT", "session:s-green"] {
+        for r in [
+            "",
+            "PR#8",
+            "ENOENT",
+            "session:s-green",
+            "session:s-red",
+            "err:9f2c1d0e4a7b",
+        ] {
             let err = apply_with_lock(&vault, &ledger, "global", &near_dup(r)).unwrap_err();
             assert!(
                 err.contains(
                     "ADD rejected (pitfalls: \"graph cache goes stale after a git rebase\")"
-                ),
+                ) && err.contains("only a commit sha is accepted as a lesson source"),
                 "{r}: {err}"
             );
             assert_eq!(
@@ -1789,16 +1755,12 @@ mod tests {
             super::load(&vault, "global").unwrap()["pitfalls"][0].seen,
             2
         );
-        apply_with_lock(&vault, &ledger, "global", &near_dup("session:s-red")).unwrap();
-        assert_eq!(
-            super::load(&vault, "global").unwrap()["pitfalls"][0].seen,
-            3
-        );
         let _ = std::fs::remove_dir_all(&vault);
     }
 
     /// ADR 0011 decision 7: an ADD with no (or a weak) failure_ref fails the whole delta with a message naming
-    /// the accepted forms; a failing session from the ledger is accepted; a near-duplicate reinforces only with one.
+    /// the one accepted form, a commit sha. A failing session, even one `score-run` recorded, is refused: it is
+    /// credit only. A near-duplicate reinforces only with a commit sha.
     #[test]
     fn test_unsourced_add_is_rejected_and_nothing_is_applied() {
         let vault = std::env::temp_dir().join(format!("hive-ace-unsourced-{}", std::process::id()));
@@ -1819,12 +1781,13 @@ mod tests {
             .unwrap()
         };
         let before = std::fs::read(&book).unwrap();
-        // decision 7 bypasses: an invented sha (not in the vault repo), all-zero and date-like digits, a session
-        // whose failing row is a hook, pre-commit or hand-run score, and every err: ref (no error hash is a source)
+        // every non-commit ref is refused, failing sessions of any kind included (credit only, never a source);
+        // also an invented sha (not in the vault repo) and all-zero and date-like digits
         for r in [
             "",
             "PR#8",
             "session:s-green",
+            "session:s-red",
             "session:s-self",
             "session:s-hook",
             "session:s-pre",
@@ -1844,7 +1807,12 @@ mod tests {
             .unwrap_err();
             assert!(
                 err.contains("ADD rejected (commands: \"run hive index before search\")"),
-                "{err}"
+                "{r}: {err}"
+            );
+            assert!(
+                err.contains("only a commit sha is accepted")
+                    || err.contains("could not be verified"),
+                "{r}: {err}"
             );
             assert!(err.contains("nothing was applied"), "{err}");
             assert_eq!(
@@ -1854,10 +1822,8 @@ mod tests {
             );
         }
         let err = apply_with_lock(&vault, &ledger, "global", &delta("PR#8", "x")).unwrap_err();
-        assert!(
-            err.contains("commit:<7-40 hex>") && err.contains("session:<id>"),
-            "{err}"
-        );
+        assert!(err.contains("only a commit sha is accepted"), "{err}");
+        assert!(err.contains("hive ledger score-run"), "{err}");
         let err =
             apply_with_lock(&vault, &ledger, "global", &delta("commit:1234567", "x")).unwrap_err();
         assert!(
@@ -1866,8 +1832,8 @@ mod tests {
         );
         let err =
             apply_with_lock(&vault, &ledger, "global", &delta("session:s-self", "x")).unwrap_err();
-        assert!(err.contains("hand-run `hive ledger score`"), "{err}");
-        // every err: ref is refused with the same reason, in any case; a near-duplicate ADD is checked too
+        assert!(err.contains("counts as credit only"), "{err}");
+        // every err: ref is refused, in any case; a near-duplicate ADD is checked too
         for r in ["err:9f2c1d0e4a7b", "ERR:9f2c1d0e4a7b"] {
             let err = apply_with_lock(
                 &vault,
@@ -1876,14 +1842,14 @@ mod tests {
                 &delta(r, "err lesson about levers"),
             )
             .unwrap_err();
-            assert!(err.contains("err: refs are not accepted"), "{r}: {err}");
+            assert!(err.contains("only a commit sha is accepted"), "{r}: {err}");
         }
         let near_duplicate = parse_delta(
             r#"{"add":[{"section":"pitfalls","content":"graph cache goes stale after a git rebase","failure_ref":"err:9f2c1d0e4a7b"}]}"#,
         )
         .unwrap();
         let err = apply_with_lock(&vault, &ledger, "global", &near_duplicate).unwrap_err();
-        assert!(err.contains("err: refs are not accepted"), "{err}");
+        assert!(err.contains("only a commit sha is accepted"), "{err}");
         let sha = commit_ref_in(&vault);
         apply_with_lock(
             &vault,
@@ -1892,21 +1858,34 @@ mod tests {
             &delta(&sha, "commit lesson about vault paths"),
         )
         .unwrap();
-        // a near-duplicate of an existing bullet reinforces it when it cites a strict source (a failing session)
-        apply_with_lock(&vault, &ledger, "global", &parse_delta(
-            r#"{"add":[{"section":"pitfalls","content":"graph cache goes stale after a git rebase","failure_ref":"session:s-red"}]}"#).unwrap()).unwrap();
-        apply_with_lock(
+        let s = super::load(&vault, "global").unwrap();
+        assert_eq!(s["commands"].len(), 1);
+        // the failing session of a testcache run is credit only: it cannot reinforce a bullet or add a lesson
+        let refused = apply_with_lock(&vault, &ledger, "global", &parse_delta(
+            r#"{"add":[{"section":"pitfalls","content":"graph cache goes stale after a git rebase","failure_ref":"session:s-red"}]}"#).unwrap()).unwrap_err();
+        assert!(
+            refused.contains("only a commit sha is accepted"),
+            "{refused}"
+        );
+        let refused = apply_with_lock(
             &vault,
             &ledger,
             "global",
             &delta("session:s-red", "run hive index before search"),
         )
-        .unwrap();
+        .unwrap_err();
+        assert!(
+            refused.contains("only a commit sha is accepted"),
+            "{refused}"
+        );
+        // a near-duplicate of an existing bullet reinforces it when it cites a commit sha
+        apply_with_lock(&vault, &ledger, "global", &parse_delta(&format!(
+            r#"{{"add":[{{"section":"pitfalls","content":"graph cache goes stale after a git rebase","failure_ref":"{sha}"}}]}}"#)).unwrap()).unwrap();
         let s = super::load(&vault, "global").unwrap();
-        assert_eq!(s["commands"].len(), 2);
+        assert_eq!(s["commands"].len(), 1);
         assert_eq!(
             s["pitfalls"][0].seen, 2,
-            "the near-duplicate reinforced it; the two applied tags did not raise it past that"
+            "the near-duplicate reinforced it; the applied tags did not raise it past that"
         );
         let _ = std::fs::remove_dir_all(&vault);
     }
