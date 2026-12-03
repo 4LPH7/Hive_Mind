@@ -1891,6 +1891,27 @@ mod tests {
         let _ = std::fs::remove_dir_all(&vault);
     }
 
+    /// The hive-ace skill states the source rule the code enforces: the exact refusal text, the credit-only
+    /// status of failing runs, and no session or err: source left in its guidance.
+    #[test]
+    fn test_skill_states_the_source_rule_the_code_enforces() {
+        let skill = include_str!("../skills/hive-ace/SKILL.md");
+        let refusal = format!("failure_ref \"<ref>\": {SOURCE_REFUSED}");
+        assert!(skill.contains(&refusal), "the skill quotes the refusal");
+        assert!(
+            skill.contains("credit only"),
+            "failing runs are credit only"
+        );
+        for stale in [
+            "session:<id>` of a session the ledger shows failing",
+            "err: refs are not accepted",
+            "(a) or (b)",
+            "ledger errors",
+        ] {
+            assert!(!skill.contains(stale), "stale guidance: {stale}");
+        }
+    }
+
     use super::*;
 
     #[test]
