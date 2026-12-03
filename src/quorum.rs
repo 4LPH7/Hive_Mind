@@ -509,8 +509,8 @@ pub fn write_report(
 }
 
 // ---------------------------------------------------------------- RATCHET-01 failure refs
-// A lesson must cite the failure it came from: a commit sha or a failing session id. Since ADR 0011
-// decision 7 an ADD whose ref fails `strict_source` is rejected; scouts recorded unsourced before that keep
+// A lesson must cite the failure it came from: a commit sha that exists. Since ADR 0011 decision 7 an ADD
+// whose ref fails `strict_source` is rejected; scouts recorded unsourced before that keep
 // weight 0 and never promote until a later ADD of the same lesson cites a ref. Records written before
 // RATCHET-01 have no failure_ref key and keep their old behaviour.
 
@@ -530,17 +530,13 @@ pub fn valid_failure_ref(raw: &str) -> String {
 }
 
 /// ADR 0011 decision 7: whether `raw` may source a NEW lesson: a commit sha (`commit:<hex>` or bare hex, 7-40
-/// digits) or `session:<id>` of a session in `failing` (the ledger shows it failing from a testcache run). An
-/// `err:` ref is never a source, and a weaker ref (`PR#8`) is none either: `check_adds` refuses an ADD with one,
-/// near-duplicates included, so `cite` only ever upgrades an unsourced bullet from a strict source.
+/// digits) and nothing else. A `session:` ref is never a source (a failing run is credit only), an `err:` ref
+/// is never one, and a weaker ref (`PR#8`) is none either: `check_adds` refuses an ADD with any of them,
+/// near-duplicates included, so `cite` only ever upgrades an unsourced bullet from a commit sha.
 /// All-zero and date-like (`YYYYMMDD`) hex is rejected: no real sha looks like that. A commit sha must also
 /// exist in a repo (`commit_sha`, checked by the caller); this is the format check.
-pub fn strict_source(raw: &str, failing: &std::collections::BTreeSet<String>) -> bool {
-    let r = valid_failure_ref(raw);
-    if let Some(s) = r.strip_prefix("session:") {
-        return failing.contains(s);
-    }
-    commit_sha(&r).is_some()
+pub fn strict_source(raw: &str) -> bool {
+    commit_sha(&valid_failure_ref(raw)).is_some()
 }
 
 /// The sha of a commit ref (`commit:<hex>` or bare hex, 7-40 digits) that passes the format check.
@@ -954,12 +950,12 @@ mod tests {
         }
     }
 
-    /// ADR 0011 decision 7: a new lesson needs a commit sha or a failing session; an error hash sources nothing.
+    /// ADR 0011 decision 7: a lesson's source is a commit sha and nothing else. A failing session is credit
+    /// only, and an error hash sources nothing.
     #[test]
-    fn test_strict_source_accepts_commit_and_failing_session() {
-        let failing = std::collections::BTreeSet::from(["s-red".to_string()]);
-        for r in ["a4fc6c4", "commit:448a90f", "session:s-red"] {
-            assert!(strict_source(r, &failing), "{r}");
+    fn test_strict_source_accepts_only_a_commit_sha() {
+        for r in ["a4fc6c4", "commit:448a90f"] {
+            assert!(strict_source(r), "{r}");
         }
         for r in [
             "",
@@ -969,6 +965,7 @@ mod tests {
             "err:12ab",
             "err:9f2c1d0e",
             "err:9f2c1d0e4a7b",
+            "session:s-red",
             "session:s-green",
             "session:0c76ddc1-d32c",
             "token: abcdefghijklmnop",
@@ -979,17 +976,14 @@ mod tests {
             "err:20261202",
             "err:00000000",
         ] {
-            assert!(!strict_source(r, &failing), "{r}");
+            assert!(!strict_source(r), "{r}");
         }
         assert_eq!(commit_sha("commit:448a90f"), Some("448a90f"));
         assert_eq!(commit_sha("a4fc6c4"), Some("a4fc6c4"));
         assert_eq!(commit_sha("err:9f2c1d0e"), None);
         assert_eq!(commit_sha("session:s-red"), None);
         assert_eq!(commit_sha("20261203"), None, "date-like");
-        assert!(
-            strict_source("20261399", &failing),
-            "not a date: a plausible sha"
-        );
+        assert!(strict_source("20261399"), "not a date: a plausible sha");
     }
 
     #[test]

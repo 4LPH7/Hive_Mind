@@ -835,13 +835,14 @@ fn check_adds(
             continue;
         }
         let what = format!("{ADD_REJECTED}{sec}: \"{}\")", snippet(&a.content));
-        match crate::quorum::commit_sha(&crate::quorum::valid_failure_ref(r)) {
-            Some(sha) => {
-                if let Err(why) = commit_found(vault, scope, sha) {
-                    errors.push(format!("{what}: failure_ref {r:?}: {why}"));
-                }
+        if !crate::quorum::strict_source(r) {
+            errors.push(format!("{what}: failure_ref {r:?}: {SOURCE_REFUSED}"));
+            continue;
+        }
+        if let Some(sha) = crate::quorum::commit_sha(r) {
+            if let Err(why) = commit_found(vault, scope, sha) {
+                errors.push(format!("{what}: failure_ref {r:?}: {why}"));
             }
-            None => errors.push(format!("{what}: failure_ref {r:?}: {SOURCE_REFUSED}")),
         }
     }
     if errors.is_empty() {
