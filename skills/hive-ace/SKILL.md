@@ -48,7 +48,7 @@ Write only NEW lessons that the playbook does not already say. Rules:
   as outcomes`, and nothing is recorded.
   A rejected delta is refused whole (ADR 0011). Every rejected ADD is listed, each with one of:
   - not a commit sha (`err:`, `session:`, `PR#8`, empty, any other token): `ADD rejected (<section>: "<lesson>"): failure_ref "<ref>": only a commit sha is accepted as a lesson source (commit:<7-40 hex>, in the vault or the scope's project repo); to record a failing run, use hive ledger score-run, which counts as credit only`
-  - a commit that is not there: `ADD rejected (<section>: "<lesson>"): failure_ref "<ref>": commit <sha> could not be verified (<where it looked>); cite a commit that exists there`
+  - a commit that is not there: `ADD rejected (<section>: "<lesson>"): failure_ref "<ref>": commit <sha> could not be verified: not in a repo owned by the vault or project (<where it looked>); the counted repos are the vault's own repo and the scope's project repo (its folder under the projects root), each a repo root; cite a commit in one of them`
   The delta then ends with `ace: nothing was applied; fix the rejected ADDs (or drop them) and apply again`.
   Fix the ref or drop that ADD, then apply again; the tags in the same delta were not applied either. A
   near-duplicate of a bullet in its own section reinforces that bullet only with a commit sha; any other ref

@@ -757,34 +757,109 @@ fn duplicate_of(
 /// How long one `git cat-file` lookup of a cited commit may take.
 const COMMIT_LOOKUP_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(5);
 
-/// Ok when commit `sha` exists in the vault's repo or in `scope`'s project repo (the folder under the
-/// configured projects root whose slug is the scope); Err says where it looked and why it was not found.
-fn commit_found(vault: &Path, scope: &str, sha: &str) -> Result<(), String> {
-    let mut repos = vec![("vault", vault.to_path_buf())];
+/// Ok when commit `sha` is in a repo a lesson may cite for `scope`: the vault's own repo, or the scope's project
+/// repo (the folder under `projects` whose slug is the scope). A repo counts only when its root is that folder,
+/// so a commit of a repo that merely encloses the vault does not. Git prints shas in lowercase, so an uppercase
+/// sha is refused although git would resolve it. Err names the counted repos and why each one failed.
+fn commit_found(vault: &Path, projects: &Path, scope: &str, sha: &str) -> Result<(), String> {
+    let mut failures = Vec::new();
+    if !is_lower_hex(sha) {
+        failures.push("the sha is not lowercase hex".to_string());
+    } else {
+        for (what, repo) in citable_repos(vault, projects, scope) {
+            match repo {
+                Err(why) => failures.push(format!("{what}: {why}")),
+                Ok(dir) => match crate::ledger::git_has_commit(&dir, sha, COMMIT_LOOKUP_TIMEOUT) {
+                    Ok(true) => return Ok(()),
+                    Ok(false) => {
+                        failures.push(format!("{what}: no such commit in {}", dir.display()))
+                    }
+                    Err(e) => failures.push(format!("{what}: lookup failed: {e}")),
+                },
+            }
+        }
+    }
+    Err(format!(
+        "commit {sha} could not be verified: not in a repo owned by the vault or project ({}); \
+         the counted repos are the vault's own repo and the scope's project repo (its folder under \
+         the projects root), each a repo root; cite a commit in one of them",
+        failures.join("; ")
+    ))
+}
+
+fn is_lower_hex(sha: &str) -> bool {
+    sha.bytes()
+        .all(|c| c.is_ascii_digit() || (b'a'..=b'f').contains(&c))
+}
+
+/// The repos a lesson may cite for `scope`, each with its folder when that folder is a repo root, else why not.
+fn citable_repos(
+    vault: &Path,
+    projects: &Path,
+    scope: &str,
+) -> Vec<(&'static str, Result<PathBuf, String>)> {
+    let mut repos = vec![("vault", repo_root(vault))];
     let slug = crate::common::slugify(scope);
     if slug != "global" {
-        let root = crate::common::load_config(None, None, None, None).projects;
-        let dir = fs::read_dir(&root).ok().and_then(|rd| {
+        let folder = fs::read_dir(projects).ok().and_then(|rd| {
             rd.flatten().map(|e| e.path()).find(|p| {
                 p.is_dir()
                     && p.file_name()
                         .is_some_and(|n| crate::common::slugify(&n.to_string_lossy()) == slug)
             })
         });
-        repos.extend(dir.map(|d| ("project", d)));
+        let project = match folder {
+            Some(dir) => repo_root(&dir),
+            None => Err(format!(
+                "no folder for scope {scope} under {}",
+                projects.display()
+            )),
+        };
+        repos.push(("project", project));
     }
-    let mut failures = Vec::new();
-    for (kind, dir) in &repos {
-        match crate::ledger::git_has_commit(dir, sha, COMMIT_LOOKUP_TIMEOUT) {
-            Ok(true) => return Ok(()),
-            Ok(false) => failures.push(format!("not in the {kind} repo at {}", dir.display())),
-            Err(e) => failures.push(format!("{kind} lookup failed: {e}")),
-        }
+    repos
+}
+
+/// `dir` when git reports `dir` itself as the top of its repo. A folder with no repo, or one inside another
+/// repo, is not the root of a repo of its own.
+fn repo_root(dir: &Path) -> Result<PathBuf, String> {
+    let top = std::process::Command::new("git")
+        .arg("-C")
+        .arg(dir)
+        .args(["rev-parse", "--show-toplevel"])
+        .stderr(std::process::Stdio::null())
+        .output()
+        .ok()
+        .filter(|o| o.status.success())
+        .map(|o| PathBuf::from(String::from_utf8_lossy(&o.stdout).trim()));
+    match top {
+        Some(top) if same_folder(&top, dir) => Ok(dir.to_path_buf()),
+        _ => Err(format!(
+            "{} is not the root of a git repo of its own",
+            dir.display()
+        )),
     }
-    Err(format!(
-        "commit {sha} could not be verified ({}); cite a commit that exists there",
-        failures.join("; ")
-    ))
+}
+
+/// Whether `a` and `b` name one folder: canonical, with no `\\?\` prefix and `/` separators, compared
+/// case-insensitively on Windows (the 8.3 and long forms of one folder compare equal after canonicalization).
+fn same_folder(a: &Path, b: &Path) -> bool {
+    fn key(p: &Path) -> Option<String> {
+        let canon = fs::canonicalize(p)
+            .ok()?
+            .to_string_lossy()
+            .replace('\\', "/");
+        let trimmed = canon
+            .strip_prefix("//?/")
+            .unwrap_or(canon.as_str())
+            .trim_end_matches('/');
+        Some(if cfg!(windows) {
+            trimmed.to_lowercase()
+        } else {
+            trimmed.to_string()
+        })
+    }
+    matches!((key(a), key(b)), (Some(x), Some(y)) if x == y)
 }
 
 /// Opening of hive's own per-ADD rejection and of the line every rejected apply ends with, written by `check_adds`.
@@ -795,7 +870,7 @@ const SOURCE_REFUSED: &str = "only a commit sha is accepted as a lesson source (
 
 /// ADR 0011 decisions 7 and 9: every ADD must cite its failure, a new lesson and a near-duplicate that would
 /// reinforce a bullet alike; a new lesson must not restate a bullet of any section. The only accepted source is
-/// a commit sha that exists in the vault or the scope's project repo. All problems are reported at once and
+/// a commit sha that exists in the vault's own repo or the scope's project repo. All problems are reported at once and
 /// nothing is applied.
 ///
 /// Threat model: this stops an honest agent from adding an unsourced lesson by mistake. It authenticates
@@ -804,6 +879,7 @@ const SOURCE_REFUSED: &str = "only a commit sha is accepted as a lesson source (
 /// that it exists, not that it relates to the lesson.
 fn check_adds(
     vault: &Path,
+    projects: &Path,
     scope: &str,
     sections: &HashMap<String, Vec<Bullet>>,
     ops: &DeltaOps,
@@ -840,7 +916,7 @@ fn check_adds(
             continue;
         }
         if let Some(sha) = crate::quorum::commit_sha(r) {
-            if let Err(why) = commit_found(vault, scope, sha) {
+            if let Err(why) = commit_found(vault, projects, scope, sha) {
                 errors.push(format!("{what}: failure_ref {r:?}: {why}"));
             }
         }
@@ -912,7 +988,8 @@ pub fn apply_with_lock(
     }
     let _lock = PlaybookLock::acquire(&path, std::time::Duration::from_secs(30))?;
     let mut sections = load(vault, scope)?;
-    check_adds(vault, scope, &sections, ops)?;
+    let projects = crate::common::load_config(None, None, None, None).projects;
+    check_adds(vault, &projects, scope, &sections, ops)?;
     let ids = |s: &HashMap<String, Vec<Bullet>>| -> std::collections::HashSet<String> {
         s.values().flatten().map(|b| b.id.clone()).collect()
     };
@@ -2058,5 +2135,130 @@ mod tests {
         assert_eq!(sections["strategies"].len(), 1);
         assert_eq!(sections["strategies"][0].seen, 2);
         assert_eq!(sections["strategies"][0].helpful, 0);
+    }
+
+    /// `dir` made a git repo with one empty commit; returns the full sha of that commit. The message names the
+    /// folder, so two repos made in the same second still get different shas.
+    fn init_repo(dir: &std::path::Path) -> String {
+        std::fs::create_dir_all(dir).unwrap();
+        let message = format!("init {}", dir.display());
+        let git = |args: &[&str]| {
+            let out = std::process::Command::new("git")
+                .arg("-C")
+                .arg(dir)
+                .args(args)
+                .output()
+                .unwrap();
+            assert!(out.status.success(), "git {args:?}: {out:?}");
+            String::from_utf8_lossy(&out.stdout).trim().to_string()
+        };
+        git(&["init", "-q"]);
+        git(&[
+            "-c",
+            "user.name=hive",
+            "-c",
+            "user.email=hive@test",
+            "-c",
+            "commit.gpgsign=false",
+            "commit",
+            "-q",
+            "--allow-empty",
+            "-m",
+            message.as_str(),
+        ]);
+        git(&["rev-parse", "HEAD"])
+    }
+
+    /// An empty temp folder for one commit_found case.
+    fn fresh_base(case: &str) -> std::path::PathBuf {
+        let base =
+            std::env::temp_dir().join(format!("hive-ace-commit-{case}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        std::fs::create_dir_all(&base).unwrap();
+        base
+    }
+
+    /// A commit counts only in the vault's own repo or the scope's project repo: a repo that merely encloses
+    /// the vault does not (a).
+    #[test]
+    fn test_commit_of_a_repo_enclosing_the_vault_is_refused() {
+        let base = fresh_base("enclosing");
+        let outer = base.join("outer");
+        let sha = init_repo(&outer);
+        let vault = outer.join("vault");
+        std::fs::create_dir_all(&vault).unwrap();
+        let projects = base.join("projects");
+        std::fs::create_dir_all(&projects).unwrap();
+        let err = commit_found(&vault, &projects, "global", &sha).unwrap_err();
+        assert!(
+            err.contains("not in a repo owned by the vault or project"),
+            "{err}"
+        );
+        assert!(err.contains("is not the root of a git repo"), "{err}");
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    /// The vault's own repo counts for every scope (b).
+    #[test]
+    fn test_commit_of_the_vault_repo_is_accepted() {
+        let base = fresh_base("vault");
+        let vault = base.join("vault");
+        let sha = init_repo(&vault);
+        let projects = base.join("projects");
+        std::fs::create_dir_all(&projects).unwrap();
+        assert_eq!(commit_found(&vault, &projects, "global", &sha), Ok(()));
+        assert_eq!(commit_found(&vault, &projects, "beta", &sha), Ok(()));
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    /// The project repo counts for its own scope only (c): another scope has no such repo.
+    #[test]
+    fn test_commit_of_the_scope_project_repo_is_accepted_for_that_scope_only() {
+        let base = fresh_base("project");
+        let vault = base.join("vault");
+        std::fs::create_dir_all(&vault).unwrap();
+        let projects = base.join("projects");
+        let sha = init_repo(&projects.join("alpha"));
+        assert_eq!(commit_found(&vault, &projects, "alpha", &sha), Ok(()));
+        let err = commit_found(&vault, &projects, "beta", &sha).unwrap_err();
+        assert!(err.contains("no folder for scope beta"), "{err}");
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    /// A commit of a repo that is neither the vault nor the scope's project is refused for every scope (d).
+    #[test]
+    fn test_commit_of_an_unrelated_repo_is_refused() {
+        let base = fresh_base("unrelated");
+        let vault = base.join("vault");
+        init_repo(&vault);
+        let other = init_repo(&base.join("unrelated"));
+        let projects = base.join("projects");
+        init_repo(&projects.join("alpha"));
+        for scope in ["global", "alpha", "beta"] {
+            let err = commit_found(&vault, &projects, scope, &other).unwrap_err();
+            assert!(err.contains("could not be verified"), "{scope}: {err}");
+        }
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    /// An invented sha and an uppercase sha are refused, though git would resolve the uppercase one (e).
+    #[test]
+    fn test_invented_and_uppercase_shas_are_refused() {
+        let base = fresh_base("shas");
+        let vault = base.join("vault");
+        let sha = init_repo(&vault);
+        let upper = sha.to_uppercase();
+        let projects = base.join("projects");
+        std::fs::create_dir_all(&projects).unwrap();
+        for bad in [
+            "1234567",
+            "1111111111111111111111111111111111111111",
+            upper.as_str(),
+        ] {
+            let err = commit_found(&vault, &projects, "global", bad).unwrap_err();
+            assert!(err.contains("could not be verified"), "{bad}: {err}");
+        }
+        assert_eq!(commit_found(&vault, &projects, "global", &sha), Ok(()));
+        let _ = std::fs::remove_dir_all(&base);
     }
 }
