@@ -7,6 +7,7 @@ pub mod eval;
 pub mod governance;
 pub mod graph;
 pub mod hooks;
+pub mod hygiene;
 pub mod index;
 pub mod ledger;
 pub mod lint;
@@ -23,5 +24,6 @@ pub mod secrets;
 #[cfg(feature = "semantic")]
 pub mod semantic;
 pub mod skill;
+pub mod snapshot;
 pub mod tokens;
 pub mod trace;

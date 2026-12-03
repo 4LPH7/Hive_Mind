@@ -1,3 +1,4 @@
+use crate::hygiene;
 use crate::index::{parse_note, SKIP_DIRS};
 use crate::secrets::is_secret;
 use chrono::NaiveDate;
@@ -15,8 +16,6 @@ pub const EXEMPT_FRONTMATTER: &[&str] = &["AGENTS.md", "CLAUDE.md", "GEMINI.md"]
 pub const MEMORY_CAP: usize = 150;
 pub const STALE_DAYS: i64 = 30;
 pub const CONVENTIONAL_NAMES: &[&str] = &["_memory", "playbook"];
-pub const SOURCE_RULE_FROM: &str = "2026-11-23";
-pub const SOURCED_PREFIXES: &[&str] = &["projects/", "inbox/"];
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Finding {
@@ -255,6 +254,7 @@ pub fn lint(vault: &Path, files_filter: Option<&HashSet<String>>) -> Vec<Finding
     let resolver = Resolver::new(&all_files);
 
     let mut findings = Vec::new();
+    let today = chrono::Local::now().date_naive();
     let quarantined =
         crate::governance::quarantined_paths(vault, &crate::governance::load_rules(vault));
     let re_journal_header = Regex::new(r"^## \d{2}:\d{2} [a-z]+ - \S.*?( \| [a-z-]+)?$").unwrap();
@@ -263,6 +263,7 @@ pub fn lint(vault: &Path, files_filter: Option<&HashSet<String>>) -> Vec<Finding
     let mut active_project_notes: HashMap<String, String> = HashMap::new();
     let mut adr_statuses: HashMap<String, (String, String, Vec<String>)> = HashMap::new();
     let mut stem_counts: HashMap<String, Vec<String>> = HashMap::new();
+    let mut memories: HashMap<String, (String, String)> = HashMap::new();
     let ratchet_rules: Vec<crate::ratchet::Rule> = crate::ratchet::load_rules(vault)
         .into_iter()
         .filter(|r| r.target == "vault")
@@ -386,22 +387,13 @@ pub fn lint(vault: &Path, files_filter: Option<&HashSet<String>>) -> Vec<Finding
             }
         }
 
-        // Sourced claim checks
-        if let Some(updated) = meta.get("updated") {
-            if updated.as_str() >= SOURCE_RULE_FROM
-                && meta.get("agent").map(|a| a != "user").unwrap_or(false)
-                && SOURCED_PREFIXES.iter().any(|p| rel.starts_with(p))
-                && !rel.ends_with("/playbook.md")
-                && (!meta.contains_key("source") || meta["source"].is_empty())
-            {
-                findings.push(Finding {
-                    severity: "ERROR".to_string(),
-                    code: "source-missing".to_string(),
-                    path: rel.clone(),
-                    message: "source: required on agent notes created since 2026-11-23".to_string(),
-                });
-            }
+        // Sourced claim checks: every agent note; legacy ones WARN, recent ones ERROR
+        findings.extend(hygiene::check_source(rel, &meta));
+        if rel.starts_with("inbox/") {
+            let mtime = hygiene::file_date(&full_path);
+            findings.extend(hygiene::check_inbox_stale(rel, &meta, mtime, today));
         }
+        findings.extend(hygiene::check_note_length(rel, &content));
 
         // Line caps
         if rel == "_meta/active-work.md" {
@@ -439,8 +431,18 @@ pub fn lint(vault: &Path, files_filter: Option<&HashSet<String>>) -> Vec<Finding
             }
         }
 
+        if let Some(slug) = rel
+            .strip_prefix("projects/")
+            .and_then(|r| r.strip_suffix("/_memory.md"))
+            .filter(|s| !s.contains('/'))
+        {
+            let up = meta.get("updated").cloned().unwrap_or_default();
+            memories.insert(slug.to_string(), (up, body.clone()));
+        }
+
         // Journal headers
         if rel.starts_with("journal/") {
+            findings.extend(hygiene::check_journal_kind(rel, &body));
             for (idx, line) in body.lines().enumerate() {
                 if line.starts_with("## ") && !re_journal_header.is_match(line) {
                     findings.push(Finding {
@@ -507,8 +509,13 @@ pub fn lint(vault: &Path, files_filter: Option<&HashSet<String>>) -> Vec<Finding
         }
     }
 
+    findings.extend(hygiene::check_runtime(vault));
+    findings.extend(hygiene::check_projects_index(vault, &projects_root));
+    if let Ok(aw) = fs::read_to_string(vault.join(hygiene::ACTIVE_WORK)) {
+        findings.extend(hygiene::check_memory_drift(&aw, &memories));
+    }
+
     // Stale active memory
-    let today = chrono::Local::now().date_naive();
     for (rel, updated) in active_project_notes {
         if let Ok(d) = NaiveDate::parse_from_str(&updated, "%Y-%m-%d") {
             let days = (today - d).num_days();
