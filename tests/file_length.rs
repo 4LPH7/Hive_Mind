@@ -10,11 +10,9 @@ const MAX_LINES: usize = 800;
 /// Over-limit files and the line count each may not exceed. Never raise a count; delete an entry once its
 /// file is at or under `MAX_LINES`.
 const ALLOWLIST: &[(&str, usize)] = &[
-    ("src/ace.rs", 1914),
-    ("src/main.rs", 893),
+    ("src/ace.rs", 1413),
+    ("src/main.rs", 868),
     ("src/mcp/tools.rs", 823),
-    ("src/quorum.rs", 945),
-    ("src/scoring.rs", 893),
 ];
 
 fn collect_rs(dir: &Path, out: &mut Vec<PathBuf>) {
