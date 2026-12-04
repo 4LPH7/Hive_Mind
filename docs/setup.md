@@ -21,7 +21,9 @@ cargo run --release -- status
 
 The binary is `target/release/hive` (`target/release/hive.exe` on Windows). The tests use temporary data.
 
-Python compatibility launchers call the same binary; they are not a second engine. Set `HIVE_BIN` if the binary is not on `PATH`.
+Python compatibility launchers call the same binary; they are not a second engine. They use `HIVE_BIN` first (a
+missing file is an error, never a fallback), then `target/release/hive(.exe)` in the checkout, then `hive` on
+`PATH`. `hive --version` prints `<version>+<commit>`; MCP `serverInfo.version` reports the same string.
 
 ## Configure the vault
 
@@ -73,6 +75,8 @@ Set these environment variables when you prefer not to edit the config file:
 | `HIVE_ARTIFACTS` | Large-result cache directory |
 | `HIVE_ACE_STATE` | Stop-hook checkpoint state |
 | `HIVE_ACE_DISABLE=1` | Disable the Claude/Codex stop checkpoint prompt |
+| `HIVE_SNAPSHOT=1` | Stop hook commits only the vault files the session wrote (secret check first) |
+| `HIVE_BIN` | Binary the Python launchers run |
 
 Without explicit paths, the vault defaults to `~/Documents/Vault`, projects to `~/Projects`, and the index, ledger, hook state and artifact cache to `~\.local\state\hive` on Windows (`~/.cache/hive` elsewhere). `db = "..."` and `ledger = "..."` in `config.toml` override them. Keep them out of `%APPDATA%`/`%LOCALAPPDATA%`: the Claude desktop app redirects files it creates there to its private package store, which other clients cannot see.
 
@@ -109,7 +113,9 @@ graphify extract . --code-only
 graphify update .
 ```
 
-Keep `graphify-out/` out of Git and outside the vault. `hive graph` reads the graph and reports when it is stale.
+Keep `graphify-out/` out of Git (add it to `.gitignore`) and outside the vault, and list runtimes and build output
+(`target/`, `Python/`, `node_modules/`) in `.graphifyignore`. `hive graph` reads the graph and reports when it is
+stale; after a change that leaves the code topology alone, `graphify update . --force` rewrites it.
 
 ## Connect agents
 
@@ -137,7 +143,10 @@ SessionStart adds relevant playbook lessons. Stop asks for an ACE checkpoint aft
 | When | Command |
 |---|---|
 | Run the test suite | `cargo test` |
+| Run tests and record the outcome for the learning loop | `hive ledger score-run -- cargo test` (or `python scripts/testcache.py run -- cargo test`) |
+| Check which binary, config and ledger a client uses | `hive --version`, then `hive status` |
 | Check the vault | `hive lint` |
+| Measure the learning loop on a ledger copy | `hive replay` with `HIVE_LEDGER` and `HIVE_VAULT` pointed at copies |
 | Evaluate retrieval with your private question set | `hive eval [path/to/eval_golden.json]` |
 | Refresh a repository graph | `graphify update .` |
 

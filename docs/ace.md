@@ -31,14 +31,27 @@ Never edit a playbook by hand.
 
 ## Delta format
 
+Two equivalent shapes are accepted. Every ADD must cite the failure it came from in `failure_ref`: a commit sha
+(`commit:<7-40 hex>` or the bare sha) that exists in the vault's own repo or in the scope's project repo (its
+folder under the projects root, a repo root, not a linked worktree). Anything else (`err:...`, `session:...`, a
+PR number, empty) rejects the ADD and nothing is applied (see [design decisions](decisions.md)).
+
 ```json
-{"operations": [{"type": "ADD", "section": "pitfalls", "content": "one concrete sentence"}],
+{"add": [{"section": "pitfalls", "content": "one concrete sentence", "failure_ref": "448a90f"}],
+ "tag": [{"id": "pit-00001", "helpful": 1}]}
+```
+
+```json
+{"operations": [{"type": "ADD", "section": "pitfalls", "content": "...", "failure_ref": "commit:448a90f"}],
  "bullet_tags": [{"id": "pit-00001", "tag": "helpful"}]}
 ```
 
 ```bash
 hive ace apply global delta.json        # or a project slug instead of global
 ```
+
+A failing test run is not a lesson source: record it with `hive ledger score-run -- <test command>`, which counts
+as an outcome (credit) only.
 
 ## Merge rules (`apply_ops`)
 
@@ -47,18 +60,35 @@ hive ace apply global delta.json        # or a project slug instead of global
 | Max ADD operations per apply | 5 (the skill asks for at most 3) |
 | Max lesson length | 300 characters |
 | Secret guard | rejects API keys, tokens, private keys, `password=...` patterns |
-| Near-duplicate | token-set Jaccard >= 0.75 with an existing bullet: reinforce it (helpful + 1) instead of adding |
+| Near-duplicate | token-set Jaccard >= 0.75 with an existing bullet, in any section: reinforce it (helpful + 1) instead of adding |
 | Tags | `helpful` or `harmful` increment the counter |
 | Prune | drop a bullet once harmful >= helpful + 3 |
-| Cap | 80 bullets per playbook; the weakest net-evidence bullets go first |
+| Cap | 80 bullets per playbook; when over, the least valuable bullets go first |
 
-`apply` prints a report: `added`, `reinforced`, `tagged`, `rejected` (with reasons), `pruned`.
+`apply` prints a report: `added`, `reinforced`, `tagged`, `rejected` (with reasons), `pruned`. New lessons start
+as scouts and reach agents only once canonical (2+ sessions, quorum score 1.5 or higher).
 
 ## Read path
 
-- `hive_context` adds the top bullets, ranked by net evidence (helpful minus harmful) times overlap with the task.
-- The `SessionStart` hook (`hive ace hook-start`) injects up to 12 bullets for the global scope and the scope of
-  the current folder. Hook examples are provided for Claude Code and Codex.
+`hive_context`, the `SessionStart` hook (`hive ace hook-start`) and `hive ace show` share one selection:
+
+- Exploit: injectable lessons ranked by net evidence (helpful minus harmful) times overlap with the task; with a
+  task, lessons sharing no content word with it are dropped, except the 2 best global ones.
+- Explore: 3 slots go to the best deterministic UCB score over the last 14 days of exposures, so new lessons
+  get seen.
+- The hook injects up to 12 bullets for the global scope and the scope of the current folder. Hook examples
+  are provided for Claude Code and Codex.
+
+## Credit and staleness
+
+- Bullet ids are scope-qualified in the ledger (`ai-hive:pit-00003`).
+- A bullet earns credit only when the agent cites its id in a reply and the session has a real test outcome:
+  `hive ledger score-run -- <cmd>` (what `scripts/testcache.py` calls) or `hive pre-commit`. The latest outcome
+  per (session, HEAD) wins.
+- A canonical bullet shown to 10 sessions since its last evidence, with none new, drops back to quorum. At least
+  12 canonical bullets always stay.
+- `hive replay [--days 14]` replays the ledger and vault through selection, credit and staleness and prints the
+  learning-loop targets. It is read-only, but point `HIVE_LEDGER` and `HIVE_VAULT` at copies.
 
 ## Triggers
 

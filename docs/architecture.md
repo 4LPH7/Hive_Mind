@@ -38,33 +38,41 @@ flowchart LR
 | Data | Location | Lifecycle |
 |---|---|---|
 | Notes, project memory, ADRs, playbooks | Configured vault | Canonical; edited and reviewed as Markdown |
-| Search index and traces | `HIVE_DB` or the platform cache default | Disposable; rebuilt from source notes |
-| Session ledger | `HIVE_LEDGER` or the platform cache default | Local telemetry; not part of the vault |
+| Search index and traces | `db` in config.toml, `HIVE_DB`, or the state dir | Disposable; rebuilt from source notes |
+| Session ledger | `ledger` in config.toml, `HIVE_LEDGER`, or the state dir | Durable local telemetry (learning-loop evidence); back it up; not part of the vault |
+| Hook state (`ace-state.json`) | Next to the index | Disposable |
 | Code graph | Each repository's `graphify-out/graph.json` | Read-only input; refreshed by graphify |
-| Large MCP results | `HIVE_ARTIFACTS` or the platform cache default | Content-addressed cache; old entries purged when writing |
+| Large MCP results | `HIVE_ARTIFACTS` or `<state dir>/artifacts` | Content-addressed cache; old entries purged when writing |
+
+The state dir is `%USERPROFILE%\.local\state\hive` on Windows and `$XDG_CACHE_HOME/hive` (`~/.cache/hive`)
+elsewhere. It is never under `%APPDATA%`/`%LOCALAPPDATA%`: the Claude desktop app (MSIX) redirects files it creates
+there to a private store that other clients cannot see.
 | Ratchet rules and quarantine policies | Vault metadata | Human-reviewed policy records |
 
 ## Search and context
 
 `hive_search` uses SQLite FTS5 and project-aware ranking. `hive_graph` loads graphify output and ranks a bounded code neighborhood with Personalized PageRank. `hive_context` combines the active-work row, project memory, ADRs, playbook lessons, task-matched notes, traces, codex threads, and graph symbols within a token budget.
 
-Vault text is framed as untrusted data with source and age metadata. Quarantined sessions and agents are excluded from read paths. MCP serves six tools over stdio; `hive_skill` can install a requested skill only after its audit gate.
+Vault text is framed as untrusted data with source and age metadata. Quarantined sessions and agents are excluded from read paths. MCP serves six tools over stdio; over MCP `hive_skill` only reads local skills and never starts a process (registry search and audited installs are CLI-only).
+
+The index refreshes incrementally by mtime and size, and waits ten times the last vault walk (at least 2 s) before walking again. Changed and deleted notes leave the FTS table in one bulk delete. Each MCP server keeps the last parsed `graph.json` until the file changes, graph freshness reads only the commit at the file's tail, and PPR expands at most the 500 strongest edges of a node. Many hive processes can share one index: every connection sets a busy timeout, retries the switch to WAL, and sets up the schema in one IMMEDIATE transaction.
 
 ## Learning and governance
 
 - Traces are short signals stored in the disposable index. They fade by half-life and expire after seven days.
 - Codices and handoffs are immutable Markdown notes with content and provenance hashes.
-- Playbook lessons move through scout, quorum, and canonical states. Only canonical lessons are injected.
+- Playbook lessons move through scout, quorum, and canonical states. Only canonical lessons are injected, plus three exploration slots. A new lesson must cite a commit in the vault or the project repo; credit needs a citation and a real test outcome (`hive ledger score-run`); canonical lessons shown to 10 sessions with no new evidence drop back to quorum. See [ACE playbooks](ace.md).
 - Ratchet rules are drafted from canonical lessons and require a human acceptance step.
 - Quarantine hides traces, notes, and proposals from a selected session or agent without deleting them.
-- The core makes no model requests. Skill discovery is an explicit network operation; installed skill content is scanned before use.
+- The core makes no model requests. Skill discovery is an explicit CLI network operation; installed skill content is scanned before use.
+- `hive snapshot` (and the `HIVE_SNAPSHOT=1` Stop hook) commits only the vault files a session wrote, and refuses before staging when a note matches the secret pattern.
 
 ## Configuration
 
-Configuration precedence is CLI flags, environment variables, the discovered `config.toml`, then portable defaults. Set `HIVE_VAULT` and `HIVE_PROJECTS` explicitly for non-default locations. See [Setup](setup.md).
+Configuration precedence is CLI flags, environment variables, the first `config.toml` found (`~/.config/hive`, then `$XDG_CONFIG_HOME/hive`, then legacy `%APPDATA%\hive`), then portable defaults. A config file that exists or is named with `--config` but cannot be read, or a vault path that is not a folder, stops every command with an error; the hooks exit 0 and `ace hook-start` tells the agent memory is off. `hive status` prints the config file used and the ledger path. See [Setup](setup.md).
 
 ## Performance
 
-The v2.8.0 release notes record graph-load runs of about 38 ms for 3,427 nodes and 26 ms for 2,247 nodes, measured with `hive bench`. These are reference measurements, not guarantees. `hive bench` force-refreshes the configured index before measuring, so it updates the local disposable index.
+Measured for 2.10.0 on a synthetic 20k-note vault and a 300k-node, 1M-edge graph through one MCP server: first index build 18 s, `hive_context` 1.2-2.8 s, a cached `hive_graph` call 0.3 s, a hub query 81 ms, warm search about 0.5 s. One cached 300k-node graph holds about 550 MB per server. On the real graphs (1-4k nodes) a graph load takes tens of milliseconds. These are reference measurements, not guarantees; `hive bench` force-refreshes the configured index before measuring.
 
 See the [changelog](../CHANGELOG.md) for release history and [README](../README.md) for the current feature overview.

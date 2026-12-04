@@ -37,7 +37,7 @@ Write only NEW lessons that the playbook does not already say. Rules:
   (slug = folder under the projects root, lowercased, spaces to hyphens). Split into two applies if needed.
 - Every ADD cites the failure it came from in `failure_ref`, a new lesson and a near-duplicate alike. The only
   accepted source is a commit sha (`commit:448a90f`, or bare hex; 7-40 hex digits) that exists in the vault repo
-  or the scope's project repo (ADR 0011). Nothing else sources a lesson: `err:` refs, `session:<id>` refs,
+  or the scope's project repo (ADR 0013). Nothing else sources a lesson: `err:` refs, `session:<id>` refs,
   `PR#8`, an empty ref and any other token are refused.
 - Failing test runs are credit only. `hive ledger score-run -- <test command>` runs the command and records its
   real exit code (testcache uses it). That outcome counts toward credit and evidence as scoring only. It never
@@ -87,9 +87,11 @@ Write the delta to a temp JSON file (avoids shell escaping) and merge it:
 
 ```bash
 hive ace apply <scope> <path-to-delta.json>
+# when `hive` is not on PATH or a shell policy blocks it: python -I <ai-hive>/ace.py apply <scope> <delta.json>
 ```
 
-Use forward slashes inside JSON strings. The command prints a report (`added`, `reinforced` for near-duplicates,
+The shorter native shape works too: `{"add": [{"section": ..., "content": ..., "failure_ref": ...}],
+"tag": [{"id": "pit-00001", "helpful": 1}]}`. Use forward slashes inside JSON strings. The command prints a report (`added`, `reinforced` for near-duplicates,
 `tagged`, `rejected` with reasons, `pruned`). If something was rejected, fix it only if the reason shows a real
 problem; do not retry to force content in.
 

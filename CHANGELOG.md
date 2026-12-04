@@ -7,6 +7,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Documentation
+- `docs/lint.md` lists all 26 checks with their real codes and severities (several were missing or renamed:
+  `memory-missing-what-it-is` is ERROR, `stale-memory`, `duplicate-basename`, `superseded-adr-missing-link`, plus
+  the hygiene checks `memory-drift`, `memory-sha-missing`, `inbox-stale`, `note-too-long`, `runtime-in-vault`,
+  `project-unindexed`, `journal-kind-missing`/`bad-kind`, `source-unverifiable`, `adr-stale`).
+- `docs/ace.md`: commit-only `failure_ref`, both delta shapes, cited credit with real test outcomes, exploration
+  slots, exposure staleness, `hive replay`.
+- `docs/decisions.md`, `docs/improvements.md`, `docs/architecture.md`, `docs/setup.md`, README: brought to 2.10.0
+  (state dir, fail-closed vault and config, CLI-only skill installs, scale measurements, CLI commands `--version`,
+  `status`, `snapshot`, `ledger score-run`, `replay`, roadmap).
+- `examples/vault/AGENTS.md`: projects index, codices, snapshot, no-redo rules, lint-backed inbox and memory
+  rules. `examples/ace-delta.example.json` carries the required `failure_ref`.
+- `skills/hive-ace`: commit-only sources cite ADR 0013; launcher fallback and the native delta shape.
+
 ## [2.10.0] - 2026-12-03
 
 Large and messy projects. Measured on a synthetic 20k-note vault and a 300k-node, 1M-edge monorepo graph with

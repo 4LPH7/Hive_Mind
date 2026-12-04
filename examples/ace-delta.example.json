@@ -1,7 +1,7 @@
 {
   "operations": [
-    {"type": "ADD", "section": "commands", "content": "Run python hive.py lint before ending a session that wrote notes; fix every ERROR it reports."},
-    {"type": "ADD", "section": "pitfalls", "content": "Shells can collapse backslashes in inline JSON; write ace.py deltas to a file and use forward slashes in paths."}
+    {"type": "ADD", "section": "commands", "content": "Run python hive.py lint before ending a session that wrote notes; fix every ERROR it reports.", "failure_ref": "commit:448a90f"},
+    {"type": "ADD", "section": "pitfalls", "content": "Shells can collapse backslashes in inline JSON; write ace.py deltas to a file and use forward slashes in paths.", "failure_ref": "commit:448a90f"}
   ],
   "bullet_tags": []
 }

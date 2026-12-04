@@ -4,40 +4,69 @@ The Rust `hive lint` command checks a Markdown vault against its `AGENTS.md` rul
 read-only: it reports issues; you or an agent fix them. `lint.py` is a compatibility launcher.
 
 ```sh
-hive lint [vault]       # exit code 1 when any ERROR is found
-python -I lint.py       # optional launcher
+hive lint [vault]            # exit code 1 when any ERROR is found
+hive lint [vault] --staged   # only files staged in the vault's git index (pre-commit)
+python -I lint.py            # optional launcher
 ```
 
 The example pre-commit hook at
 [`examples/vault/.githooks/pre-commit`](../examples/vault/.githooks/pre-commit)
 runs the staged vault lint check before a commit.
 
-Agents call it as the `hive_lint` MCP tool before declaring a session done.
+Agents call it as the `hive_lint` MCP tool before declaring a session done. The vault walk skips dot folders,
+`_template`, `_attachments`, `node_modules` and `Python` at any depth, and `templates` and `graph` only at the
+vault root.
 
 ## Checks
 
-| Code | Severity | Fires when | Fix |
-|------|----------|-----------|-----|
-| `frontmatter-missing` | ERROR | A note has no frontmatter, or lacks `type`, `project`, `agent`, `status` or `updated`. Root `AGENTS.md`, `CLAUDE.md`, `GEMINI.md` are exempt | Add the block from the matching template |
-| `bad-value` | ERROR | `type`, `status` or `agent` is not an allowed value | Use a listed value |
-| `bad-date` | ERROR | `updated` is not `YYYY-MM-DD` | Fix the date |
-| `line-cap` | ERROR | A `_memory.md` exceeds 150 lines or `_meta/active-work.md` exceeds 40 | Rewrite it shorter; these are state, not logs |
-| `superseded-unlinked` | ERROR | An ADR has `status: superseded` but links to no other note | Link the ADR that replaced it |
-| `broken-link` | WARN | A `[[wikilink]]` matches no note or file. Code spans, fenced blocks, aliases (`\|`, including table-escaped `\\|`), headings and attachments are handled | Fix the target or create the note |
-| `stale` | WARN | An active `_memory.md` was not updated for 30 days | Verify it still describes the project |
-| `duplicate-name` | WARN | Two notes share a file name, so `[[name]]` is ambiguous. `_memory` and `playbook` are exempt | Rename one, or link by path |
-| `journal-header` | WARN | A `## ` heading in a journal is not `## HH:MM <agent> - <project> [\| <kind>]` | New entries follow the format; old ones are append-only history |
-| `source-missing` | WARN | An ADR or note written by an agent under `projects/` or `inbox/`, updated on or after 2026-11-23, has no `source:` | Add the commit, session, URL or file the claims come from |
-| `memory-undescribed` | WARN | A `_memory.md` has no `## What it is` section. Without it, search cannot match the project by what it is (a portfolio site's memory scored 0 for "personal website") | Add one or two sentences saying what the project is |
-| `orphan` | INFO | A project note has no inbound links, so it is invisible in Obsidian's graph. Journal and inbox are exempt | Link it from the project's `_memory.md` |
+New checks start as WARN and move to ERROR after triage.
+
+### ERROR
+
+| Code | Fires when | Fix |
+|------|-----------|-----|
+| `frontmatter-missing` | A note has no frontmatter, or a required key (`type`, `project`, `agent`, `status`, `updated`) is missing or empty. Root `AGENTS.md`, `CLAUDE.md`, `GEMINI.md` are exempt | Add the block from the matching template |
+| `bad-value` | `type` is not `project-memory`, `adr`, `journal`, `note` or `codex`; `status` is not `active`, `superseded` or `archived`; `agent` is not `claude`, `codex`, `antigravity` or `user` | Use a listed value |
+| `line-cap` | A `_memory.md` exceeds 150 lines or `_meta/active-work.md` exceeds 40 | Rewrite it shorter; these are state, not logs |
+| `memory-missing-what-it-is` | A `_memory.md` has no `## What it is` section. Without it, search cannot match the project by what it is | Add one or two sentences saying what the project is |
+| `superseded-adr-missing-link` | An ADR has `status: superseded` but links to no other ADR | Link the ADR that replaced it |
+| `source-missing` | An agent-written note under `projects/` or `inbox/`, updated on or after 2026-11-23, has no `source:` (older ones are WARN; playbooks are exempt) | Add the commit, session, URL or file the claims come from, or `unknown-legacy` |
+| `secret-detected` | A line matches the secret pattern (API keys, tokens, private keys, `password=...`) | Remove it; name where the secret lives instead |
+| `codex-tampered` | A codex note's body no longer matches its `content_sha256` | Codices are immutable: restore it from git, write a new codex instead |
+| `ratchet-violation` | A line contains a token banned by an accepted ratchet rule with target `vault` | Rewrite the line, or remove the rule from `_meta/ratchet_rules.jsonl` (`hive ratchet accept` added it) |
+
+### WARN
+
+| Code | Fires when | Fix |
+|------|-----------|-----|
+| `source-unverifiable` | `source:` holds no commit sha, URL, path, session or run id, or `unknown-legacy` | Make it checkable |
+| `broken-link` | A `[[wikilink]]` matches no note or file. Code spans, fenced blocks, aliases (`\|`, including table-escaped `\\|`), headings and attachments are handled | Fix the target or create the note |
+| `quarantined-link` | A link points into a quarantined session's or agent's output | Remove the link or release the quarantine |
+| `duplicate-basename` | Two notes share a file name, so `[[name]]` is ambiguous. `_memory`, `playbook` and journals are exempt | Rename one, or link by path |
+| `journal-header` | A `## ` heading in a journal is not `## HH:MM <agent> - <task>` | Use the entry format |
+| `journal-kind-missing`, `bad-kind` | In a journal dated 2026-12-02 or later, an entry header has no ` \| <kind>`, or the kind is not `build`, `fix`, `decision`, `research`, `setup` or `review` | Add a listed kind |
+| `stale-memory` | An active `_memory.md` was not updated for 30 days | Verify it still describes the project |
+| `memory-drift` | A project's row in `_meta/active-work.md` has a newer `Updated` date than its `_memory.md` | Refresh `_memory.md` |
+| `memory-sha-missing` | An active-work row cites a commit sha that the project's `_memory.md` never mentions | Record that commit in `_memory.md`, or fix the row |
+| `adr-stale` | An ADR names a code symbol (in backticks) that the project's graphify manifest marks deleted, or that the graph does not know | Update or supersede the ADR |
+| `inbox-stale` | An inbox note is older than 14 days by `updated:` (else file date). hive's own `ratchet-` and `retire-` proposals are exempt | File it into a project folder or archive it |
+| `note-too-long` | An ordinary note exceeds 150 lines. Journals, templates, codices, `playbook.md`, `_memory.md` and `active-work.md` are exempt | Split it into smaller notes |
+| `runtime-in-vault` | A top-level vault folder holds `python.exe`, `pythonw.exe`, `node_modules` or a `pythoncore-*` folder | Delete or move the runtime |
+| `project-unindexed` | A folder under the projects root is missing from the `_meta/projects-index.md` table | Add a row |
+
+### INFO
+
+| Code | Fires when | Fix |
+|------|-----------|-----|
+| `projects-index-missing` | `_meta/projects-index.md` does not exist, so `project-unindexed` cannot run | Create it (slug, path, tracked) |
 
 ## Why `source:`
 
 Agent memory compounds: a wrong note becomes the prior for every later session. A `source:` makes each claim
-traceable, so it can be checked and superseded instead of silently trusted. The rule applies only from the
-day it was introduced, so the existing history does not light up with warnings.
+traceable, so it can be checked and superseded instead of silently trusted. The rule applies as ERROR only from
+the day it was introduced, so the existing history does not light up.
 
 ## Changing the rules
 
-Rule fields, thresholds, and handling live in `src/lint.rs`; the Rust unit and integration
-coverage is under `src/lint.rs` and `tests/integration_tests.rs`. Run `cargo test`.
+Rule fields, thresholds and handling live in `src/lint.rs` and `src/hygiene.rs`; their tests sit beside them and
+in `tests/integration_tests.rs`. Run `cargo test`.

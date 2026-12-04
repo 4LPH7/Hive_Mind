@@ -20,6 +20,11 @@ exists. `lint.py` enforces the parts that can be checked mechanically.
 
 `<slug>` is the code folder name, lowercased, spaces to hyphens.
 
+Search and lint skip dot folders, `_template`, `_attachments`, `node_modules` and `Python` at any depth, and
+`templates` and `graph` only at the vault root (inside a project they are notes). An inbox note older than 14
+days is flagged: file it into a project folder or archive it. Ordinary notes stay under 150 lines; split longer
+ones. `_meta/projects-index.md` lists every folder under the projects root.
+
 ## Frontmatter
 
 ```yaml

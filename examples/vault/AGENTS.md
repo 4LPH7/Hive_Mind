@@ -17,10 +17,14 @@ Vault root: `<VAULT>`. Code lives in `<PROJECTS>\<folder>`.
 | `projects/<slug>/_memory.md` | Canonical state of one project | **Overwrite** (keep under 150 lines) |
 | `projects/<slug>/adrs/NNNN-title.md` | One decision per file | Create; never rewrite, supersede instead |
 | `journal/YYYY-MM-DD.md` | Append-only session log | **Append** only |
-| `inbox/` | Unsorted captures from agents or the user | Create; the user triages |
+| `inbox/` | Unsorted captures from agents or the user | Create; file or archive within 14 days (lint warns `inbox-stale`) |
 | `templates/` | Note templates | Do not edit unless asked |
 | `_meta/bases/*.base` | Dashboards (Obsidian Bases) over the frontmatter below | Do not edit unless asked; keep frontmatter accurate so they stay correct |
 | `_meta/playbook.md`, `projects/<slug>/playbook.md` | ACE playbooks: reusable how-to lessons with helpful/harmful counters (see [[hive]]) | **Never hand-edit.** Change only via skill `hive-ace` (`ace.py apply`) |
+| `*/playbook.meta.jsonl` | Per-bullet state, evidence and reserved ids for each playbook | **Never hand-edit.** Written only by `ace apply` |
+| `_meta/_conflicts.md` | Opposite-polarity playbook bullets found by `ace apply` | Generated; never hand-edit |
+| `codices/<slug>/` | Session digests and handoff records | Written only by `hive codex write` / `hive handoff write` |
+| `_meta/projects-index.md` | One row per folder under `<PROJECTS>` | Add a row for each new project (lint warns `project-unindexed`) |
 
 `<slug>` = the project folder name under `<PROJECTS>`, lowercased, spaces to hyphens
 (`Whatsapp bot` becomes `whatsapp-bot`).
@@ -47,14 +51,30 @@ Without the tools, do the manual steps:
    If it replaces an older ADR, set the old one's `status: superseded` and link the new one.
 3. **Append** a short entry to today's `journal/YYYY-MM-DD.md` (create from `templates/daily.md` if missing):
    `## HH:MM <agent> - <project> | <kind>` then 2-5 lines: what changed, what is unresolved.
-   `<kind>` is one of `build`, `fix`, `decision`, `research`, `setup`, `review` (optional, but it lets
-   `grep "| fix" journal/*.md` find every fix across projects).
+   `<kind>` is one of `build`, `fix`, `decision`, `research`, `setup`, `review` (lint warns
+   `journal-kind-missing` from 2026-12-02 on). It lets `grep "| fix" journal/*.md` find every fix across projects.
 4. **Overwrite** the line for this project in `_meta/active-work.md`; drop projects that are finished.
 5. **Self-improve:** run skill `hive-ace` (Claude, Codex and Antigravity all have it). Tag the playbook bullets you
    used as helpful or harmful, add at most 3 new concrete lessons. In Claude Code a Stop hook asks for this
    automatically after 25+ tool calls with edits.
 
 Skip all of this for trivial sessions (a typo, a one-off question). Write only what a future session needs.
+
+**Vault snapshot.** With `HIVE_SNAPSHOT=1` set, the Stop hook commits only the vault files this session wrote
+(`hive snapshot --paths ...`): never `.obsidian/`, never a folder, never another session's changes, and never a
+note that looks like it holds a secret. Off by default.
+
+## No redo (handoffs, test results, isolation)
+
+1. **Hand over facts.** Before stopping mid-task or handing work to another agent, write a handoff:
+   `hive handoff write <slug> <record.json>`. Put every verified result in `completed_plan_items` with its
+   evidence (e.g. `"cargo test 72/72 @ 9791f43"`) and every failed approach in `dead_ends`. The receiver calls
+   `hive_context(project=<slug>, handoff=<id>)` first and trusts results tagged with the current `HEAD`.
+2. **Record test runs.** Run suites through `hive ledger score-run -- <cmd>` (or the ai-hive
+   `scripts/testcache.py run -- <cmd>`, which also reuses a pass for the same tree). The outcome is what lets
+   cited playbook lessons earn credit.
+3. **One writer per checkout.** Two sessions that write code never share a working tree; give a parallel writer
+   its own git worktree. Never stage, stash, reset or revert another session's changes.
 
 ## Note conventions
 
@@ -71,6 +91,10 @@ Skip all of this for trivial sessions (a typo, a one-off question). Write only w
   ```
 - `source:` is required on ADRs and notes an agent writes under `projects/` or `inbox/`. A claim nobody can trace
   becomes a wrong prior for every later session; with a source it can be checked and superseded.
+  It must name something checkable: a commit SHA, URL, file path, or session/run id (`unknown-legacy` only for an
+  old note whose origin cannot be found).
+- When `_meta/active-work.md` cites a commit or a newer date for a project, `_memory.md` must mention that commit
+  and be at least as new (lint warns `memory-sha-missing`, `memory-drift`).
 - Update `updated:` and `agent:` whenever you edit a note.
 - Before declaring done after writing notes, run `hive_lint` (or `python <PROJECTS>\ai-hive\hive.py lint`) and fix
   every ERROR.

@@ -62,7 +62,7 @@ before it repeats the mistake:
 | **Quorum** | New lessons start as *scouts*. Only lessons backed by 2+ sessions with score 1.5 or higher become *canonical* and reach agents | `src/quorum.rs` |
 | **Conflicts** | Contradicting lessons are detected; a challenger must beat the incumbent by +1.0. Losers are hidden, never deleted | `src/quorum.rs`, `_meta/_conflicts.md` |
 | **Governance** | `hive quarantine` pulls a session's or agent's output from every read path at once, reversibly. `hive audit` shows the full provenance chain | `src/governance.rs` |
-| **ACE playbooks** | Deterministic delta merges of lessons with helpful and harmful counters, time decay and atomic locking | `src/ace.rs`, `skills/hive-ace` |
+| **ACE playbooks** | Deterministic delta merges of lessons with helpful and harmful counters and atomic locking. Every new lesson cites a commit; credit needs a citation and a real test outcome (`hive ledger score-run`); 3 exploration slots; lessons shown 10 times with no new evidence drop back to quorum | `src/ace.rs`, `src/exposure.rs`, `skills/hive-ace` |
 | **Ratchet rules** | Canonical lessons that ban a token can be drafted into lint rules; a human accepts each one | `src/ratchet.rs` |
 
 <details>
@@ -170,8 +170,9 @@ A prebuilt Windows x64 binary is attached to each [release](https://github.com/4
 python hive.py status           # runs the release binary (build it first)
 ```
 
-`hive.py`, `ace.py` and `lint.py` only exec the native binary. Set `HIVE_BIN` to point them at a binary
-elsewhere.
+`hive.py`, `ace.py` and `lint.py` only exec the native binary: `HIVE_BIN` first (a missing file is an error,
+never a fallback), then `target/release/hive(.exe)` in the checkout, then `hive` on `PATH`. `hive --version`
+prints the version and the commit it was built from.
 
 </details>
 
@@ -227,6 +228,7 @@ See [`examples/antigravity-mcp_config.json`](examples/antigravity-mcp_config.jso
    ```toml
    vault = "/path/to/Obsidian/Vault"
    projects = "/path/to/Projects"
+   # optional: db = "...", ledger = "..." (index and session ledger)
    ```
 
 4. **Defaults:** vault `~/Documents/Vault`, projects `~/Projects`; index and ledger in `~\.local\state\hive\`
@@ -246,7 +248,7 @@ over MCP only reads local skills: it never starts a process, so registry search 
 | `hive_search(query, project?, scope?, limit=8, detail?)` | BM25 over every note, project-isolated by default; quarantined items never appear |
 | `hive_graph(repo, query, limit=15, detail?)` | Code-graph neighbourhood with `file:line`, edges, related notes and staleness |
 | `hive_skill(task)` | Best-matching local skill instructions (remote search and install: CLI only) |
-| `hive_status()` | Notes per project, graph size and freshness |
+| `hive_status()` | Notes indexed and the index path (CLI `hive status` adds the config file, the ledger path and graph freshness per active project) |
 | `hive_lint(detail?)` | Vault health: frontmatter, links, caps, stale memory, tampered codices |
 
 `hive_search`, `hive_graph` and `hive_lint` accept `detail="detailed"` for full output. Results above
@@ -261,7 +263,10 @@ repositories, except `hive_context` and errors. Set `HIVE_ARTIFACTS` to choose i
 | Command | Purpose |
 |---|---|
 | `hive serve` | MCP stdio server (what agents launch; the default) |
-| `hive context \| search \| graph \| status \| lint` | The MCP tools, for humans and hooks |
+| `hive --version` | Version and the commit it was built from (`2.10.0+<sha8>`), the same string MCP reports |
+| `hive context \| search \| graph \| lint` | The MCP tools, for humans and hooks |
+| `hive status` | Config file used, ledger path, notes indexed, graph freshness per active project |
+| `hive snapshot --paths <file>...` | Commit only these vault files; refuses a suspected secret before staging |
 | `hive trace add <project> <KIND> <target> <summary>` / `trace list` | Leave or list stigmergic traces |
 | `hive codex write <project> <record.json>` | Seal a session checkpoint into an immutable codex |
 | `hive handoff write <project> <record.json>` | Write a bounded handoff; read it with `hive context <project> --handoff <id>` |
@@ -270,6 +275,8 @@ repositories, except `hive_context` and errors. Set `HIVE_ARTIFACTS` to choose i
 | `hive quarantine --session <id> \| --agent <a> [--since] [--reason]` / `--list` / `--release <rule>` | Reversibly pull a bad actor's output from every read path |
 | `hive audit <bullet-id \| trace:<n> \| codex-stem>` | Provenance chain: who wrote it, which sessions backed it, integrity |
 | `hive ledger [score] [--tail <n>] [--coverage]` | Session telemetry and objective outcome scoring |
+| `hive ledger score-run -- <test command>` | Run a test command and record its real exit code as the session's outcome (what `scripts/testcache.py` calls) |
+| `hive replay [--days <n>]` | Replay a ledger and vault copy through lesson selection, credit and staleness |
 | `hive mine [--dry-run] [--min-count <n>]` | Cluster zero-hit queries into gap proposals |
 | `hive skill <task> [--scope <scope>] [--auto-install <bool>]` | Skill routing behind a Trojan Source and injection audit gate (`--auto-install` defaults to `true`) |
 | `hive eval [golden-file]` / `hive bench` | Evaluate retrieval on a supplied question set; benchmark indexing, search and graph operations |
@@ -291,12 +298,25 @@ repositories, except `hive_context` and errors. Set `HIVE_ARTIFACTS` to choose i
 | A malicious skill | Unicode bidi, zero-width and injection audit gate, plus a SHA-256 tree lockfile |
 | Path traversal or query injection | Project slugs and repo names are validated and confined to configured roots; search terms are quoted before they reach FTS5 |
 | Network exposure | MCP uses stdio with no listening port; vault content is read-only |
+| Silent amnesia | A missing vault or unreadable config stops hive with an error; hooks tell the agent memory is off |
+| A forged lesson source | A new lesson must cite a commit that exists in the vault or the project repo |
+| A secret auto-committed | `hive snapshot` refuses, before staging, any note matching the secret pattern |
 
 ## Performance
 
-The v2.8.0 release notes report graph loads of about 38 ms for 3,427 nodes and 26 ms for 2,247 nodes,
-measured with `hive bench`. These are reference measurements, not guarantees. `hive bench`
-force-refreshes the configured local index before timing.
+Built for big, messy projects. Measured for 2.10.0 on a synthetic 20k-note vault and a 300k-node,
+1M-edge monorepo graph through one MCP server:
+
+| Call | Time |
+|---|---|
+| First index build, 20k notes | 18 s (one-time) |
+| Search once the index exists | about 0.5 s |
+| `hive_context` | 1.2-2.8 s |
+| `hive_graph`, 138 MB graph, cached | 0.3 s (first call 4.9 s) |
+| `hive_graph`, hub symbol | 81 ms |
+
+On typical graphs (1-4k nodes) a graph load takes tens of milliseconds. These are reference measurements, not
+guarantees; see [Setup](docs/setup.md#large-and-messy-projects) for the limits.
 
 ## Roadmap
 
@@ -306,6 +326,9 @@ force-refreshes the configured local index before timing.
 - [x] **v2.7:** quorum promotion, conflict cross-inhibition, quarantine, audit, self-healing index
 - [x] **v2.7.1:** role-aware handoffs, concise MCP responses and large-result artifact offload
 - [x] **v2.8:** ratchet rules from canonical lessons, Rust-only engine, module cycles removed, OmniRoute curator removed, corrupt index deleted and rebuilt
+- [x] **v2.9:** learning loop with cited credit, real test outcomes, exploration and staleness; commit-only lesson sources; bounded MCP arguments; CLI-only skill installs; SHA-stamped builds
+- [x] **v2.9.1-2.9.2:** state out of AppData, fail-closed vault, MCP version fixed, snapshot secret check; bundled SQLite security update
+- [x] **v2.10:** big vaults and monorepo graphs (bulk index updates, walk throttle, graph cache, hub cap), multi-process SQLite locking, config lookup fixes
 - [ ] Learned retrieval weights from scored sessions
 
 ## Documentation
