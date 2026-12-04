@@ -32,3 +32,12 @@ trade-offs remain in the [changelog](../CHANGELOG.md).
 | Linux and macOS release binaries | Users need downloads beyond the current Windows x64 release |
 | Clients that call the release binary directly instead of the Python launchers | A broken development checkout takes every client down |
 | Interned graph ids to cut memory | A real repository's graph passes about 100k symbols (a 300k-node graph holds ~550 MB per server) |
+| A failure-loop guard (redirect a turn that keeps failing), as in [TokenEconomizer](https://github.com/microsoft/TokenEconomizer) | A transcript replay shows real loops in at least ~1 of 100 turns. On 2,958 real Claude Code turns (12,183 shell calls, 907 failures) the same command failed the same way 3 times in a turn 0 times, and a looser rule found 1 real loop; a guard would need a hook on every shell call |
+
+## Rejected integrations
+
+| Tool | Why not in hive |
+|---|---|
+| TokenEconomizer micro-skills | Same job as the ACE playbook; a second fact set at session start, learned through model calls |
+| [rtk](https://github.com/rtk-ai/rtk) | Shell-output compression belongs to the shell hook layer (lean-ctx or rtk, never both); hive's artifact offload already keeps head, signal lines, tail and a pointer for its own large results |
+| [pxpipe](https://github.com/teamchong/pxpipe) | Renders context as images through a local API proxy; by its own measurements the Claude 5.5 family reads dense rendered text poorly (0-3 of 15 exact), and hive does not proxy model traffic |
