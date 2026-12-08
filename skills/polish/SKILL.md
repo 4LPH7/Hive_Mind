@@ -1,5 +1,5 @@
 ---
-name: frontend-craft
+name: polish
 description: >-
   One combined frontend skill for building, redesigning, polishing and reviewing any UI so it reads as
   designed, not generated: landing pages, marketing sites, portfolios, app screens, dashboards, settings,
@@ -9,10 +9,11 @@ description: >-
   honest content, pre-emit critique), antislop-ui and UI UX Pro Max (tells, a11y, touch) and
   make-interfaces-feel-better (polish details, review format). Use whenever you write or change HTML, CSS,
   JSX/TSX, Vue, Svelte or Astro UI, or the user says a page looks generic, AI-made, off, bland, cluttered, or
-  asks to make it look good, premium, polished, or to critique/audit a UI.
+  asks to make it look good, premium, polished, or to critique/audit a UI. Also triggers when the user says
+  just "polish" or "/polish": run this skill's full workflow on the UI in scope (formerly frontend-craft).
 ---
 
-# frontend-craft
+# polish
 
 A model's default page is the average of every page it has seen: centred headline, a label above it, three
 icon cards, a soft gradient, a monospace caption. Nothing in it is wrong and nothing in it was decided. This

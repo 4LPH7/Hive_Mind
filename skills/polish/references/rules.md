@@ -1,4 +1,4 @@
-# frontend-craft rules
+# polish rules
 
 Four tiers. **Tier 1** never moves. **Tier 2** is a default to avoid: the brief's own words, or real
 information the element carries, can earn it back, and then only at its dose cap. **Tier 3** is the polish

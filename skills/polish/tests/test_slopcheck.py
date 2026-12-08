@@ -1,4 +1,4 @@
-"""Tests for slopcheck.py. Run: python -I -m unittest discover -s skills/frontend-craft/tests"""
+"""Tests for slopcheck.py. Run: python -I -m unittest discover -s skills/polish/tests"""
 import json
 import sys
 import tempfile

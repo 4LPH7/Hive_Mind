@@ -63,7 +63,7 @@ before it repeats the mistake:
 | **Conflicts** | Contradicting lessons are detected; a challenger must beat the incumbent by +1.0. Losers are hidden, never deleted | `src/quorum.rs`, `_meta/_conflicts.md` |
 | **Governance** | `hive quarantine` pulls a session's or agent's output from every read path at once, reversibly. `hive audit` shows the full provenance chain | `src/governance.rs` |
 | **ACE playbooks** | Deterministic delta merges of lessons with helpful and harmful counters and atomic locking. Every new lesson cites a commit; credit needs a citation and a real test outcome (`hive ledger score-run`); 3 exploration slots; lessons shown 10 times with no new evidence drop back to quorum | `src/ace.rs`, `src/exposure.rs`, `skills/hive-ace` |
-| **Frontend craft** | One combined UI skill (route by scope and mode, plan tokens from the subject, build still, gate, render and critique at 1440/768/390) plus `slopcheck.py`, 17 deterministic checks for generated-UI tells and floor violations, stdlib only | `skills/frontend-craft` |
+| **Polish** (`/polish`) | One combined UI skill (route by scope and mode, plan tokens from the subject, build still, gate, render and critique at 1440/768/390) plus `slopcheck.py`, 17 deterministic checks for generated-UI tells and floor violations, stdlib only | `skills/polish` |
 | **Ratchet rules** | Canonical lessons that ban a token can be drafted into lint rules; a human accepts each one | `src/ratchet.rs` |
 
 <details>

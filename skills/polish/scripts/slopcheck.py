@@ -1,4 +1,4 @@
-"""frontend-craft slopcheck: deterministic checks for generated-UI tells and floor violations.
+"""polish slopcheck: deterministic checks for generated-UI tells and floor violations.
 
 Usage:
     python -I slopcheck.py <file-or-folder> [...] [--json] [--strict]
@@ -20,7 +20,7 @@ EXTS = {".html", ".htm", ".css", ".scss", ".sass", ".less", ".js", ".mjs", ".ts"
         ".vue", ".svelte", ".astro"}
 MARKUP = EXTS - {".css", ".scss", ".sass", ".less"}
 SKIP_DIRS = {"node_modules", ".git", "dist", "build", ".next", "coverage", ".svelte-kit", ".astro",
-             ".frontend-craft", ".taste-skill", "vendor"}
+             ".polish", ".frontend-craft", ".taste-skill", "vendor"}
 GENERIC_FONTS = {"serif", "sans-serif", "monospace", "cursive", "fantasy", "system-ui", "ui-sans-serif",
                  "ui-serif", "ui-monospace", "ui-rounded", "-apple-system", "blinkmacsystemfont",
                  "inherit", "initial", "unset", "emoji", "math", "fangsong", "segoe ui", "helvetica neue",
@@ -161,7 +161,7 @@ def collect(targets: list[str]) -> dict[Path, str]:
 
 
 def main(argv: list[str] | None = None) -> int:
-    ap = argparse.ArgumentParser(description="frontend-craft deterministic UI checks")
+    ap = argparse.ArgumentParser(description="polish deterministic UI checks")
     ap.add_argument("targets", nargs="+")
     ap.add_argument("--json", action="store_true")
     ap.add_argument("--strict", action="store_true", help="exit 1 on warnings too")

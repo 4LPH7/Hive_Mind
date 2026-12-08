@@ -1,4 +1,4 @@
-# frontend-craft review
+# polish review
 
 Use for step 8 (self-critique) and for review/audit requests. A review **does not edit**.
 

@@ -1,4 +1,4 @@
-# frontend-craft workflow detail
+# polish workflow detail
 
 Templates for each step of the run. Copy the shape, fill it with the real project.
 
@@ -63,12 +63,12 @@ Sample content to confirm: loaf prices (4), opening hours, tasting slots
 ## Step 7: gate commands
 
 ```bash
-python -I <skill>/scripts/slopcheck.py src/ --json > .frontend-craft/slop.json
+python -I <skill>/scripts/slopcheck.py src/ --json > .polish/slop.json
 python -I <skill>/scripts/slopcheck.py src/app/page.tsx      # human table
 ```
 
 Then render 1440 / 768 / 390 in the browser tool available (built-in browser pane, Playwright, Chrome)
-and save screenshots to `.frontend-craft/shots/`.
+and save screenshots to `.polish/shots/`.
 
 ## Step 10: report template
 
@@ -84,8 +84,8 @@ Not verified: Safari rendering (no Safari available)
 
 ## Redesign: before and after
 
-1. Render and screenshot the current UI into `.frontend-craft/before/`; run slopcheck and keep the counts.
+1. Render and screenshot the current UI into `.polish/before/`; run slopcheck and keep the counts.
 2. Keep stack, routes, data, forms, brand assets. Order of change: type -> colour -> frame and rhythm ->
    states -> stock components replaced.
-3. Render into `.frontend-craft/after/`; report both sets of numbers side by side and click through every
+3. Render into `.polish/after/`; report both sets of numbers side by side and click through every
    link and form that worked before.

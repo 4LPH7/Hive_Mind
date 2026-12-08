@@ -140,11 +140,11 @@ SessionStart adds relevant playbook lessons. Stop asks for an ACE checkpoint aft
 
 ## Frontend skill (optional)
 
-Copy `skills/frontend-craft/` to `~/.claude/skills/`, `~/.codex/skills/` and `~/.gemini/antigravity/skills/`.
+Copy `skills/polish/` to `~/.claude/skills/`, `~/.codex/skills/` and `~/.gemini/antigravity/skills/`.
 Agents load it for any UI work. Its gate needs no install:
 
 ```bash
-python -I ~/.claude/skills/frontend-craft/scripts/slopcheck.py src/
+python -I ~/.claude/skills/polish/scripts/slopcheck.py src/
 ```
 
 ## Maintenance
