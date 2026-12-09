@@ -67,6 +67,42 @@ fn test_refuses_an_agent_that_lint_rejects() {
     assert!(crate::trace::active(&conn, "demo", 0).unwrap().is_empty());
 }
 
+/// A codex written before the agent guard may carry `agent: unknown`. Its provenance hash covers `agent`, so
+/// nobody can fix the value without tampering: lint reports INFO, never an ERROR no one can clear. Editing the
+/// agent is still `codex-tampered`, and the same value on an ordinary note is still `bad-value`.
+#[test]
+fn test_lint_tolerates_unknown_agent_only_on_untampered_codices() {
+    let vault = std::env::temp_dir().join(format!("hive-codex-legacy-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&vault);
+    let dir = vault.join("codices").join("demo");
+    std::fs::create_dir_all(&dir).unwrap();
+    let rec = parse(REC).unwrap();
+    let (_, text) = render("demo", &rec, "unknown", "s1", "2026-12-09");
+    let note = dir.join("2026-12-09-legacy.md");
+    std::fs::write(&note, &text).unwrap();
+    std::fs::write(
+        vault.join("plain.md"),
+        "---\ntype: note\nproject: demo\nagent: unknown\nstatus: active\nupdated: 2026-12-09\nsource: test\n---\n# Plain\n",
+    )
+    .unwrap();
+    let codes = |path: &str| -> Vec<(String, String)> {
+        crate::lint::lint(&vault, None)
+            .into_iter()
+            .filter(|f| f.path == path)
+            .map(|f| (f.severity, f.code))
+            .collect()
+    };
+    let legacy = codes("codices/demo/2026-12-09-legacy.md");
+    assert!(legacy.iter().all(|(sev, _)| sev != "ERROR"), "{legacy:?}");
+    assert!(legacy.contains(&("INFO".into(), "codex-agent-unknown".into())));
+    assert!(codes("plain.md").contains(&("ERROR".into(), "bad-value".into())));
+
+    std::fs::write(&note, text.replace("agent: unknown", "agent: claude")).unwrap();
+    assert!(codes("codices/demo/2026-12-09-legacy.md")
+        .contains(&("ERROR".into(), "codex-tampered".into())));
+    let _ = std::fs::remove_dir_all(&vault);
+}
+
 #[test]
 fn test_context_section_filters_by_file_overlap() {
     let tmp = std::env::temp_dir().join(format!("hive-codex-ctx-{}", std::process::id()));
