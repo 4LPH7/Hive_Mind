@@ -13,7 +13,7 @@ contents and frozen before any change was measured), fresh index each run:
 
 | Mode | Recall@5 | MRR | nDCG@5 |
 |---|---|---|---|
-| 2.10 BM25, query only | 0.94 | 0.807 | 0.768 |
+| 2.10.0 release, query only | 0.94 | 0.798 | 0.761 |
 | 2.11 query only | 0.92 | 0.831 | 0.790 |
 | 2.11 query + agent rewrites | 1.00 | 0.967 | 0.939 |
 
