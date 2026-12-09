@@ -1,8 +1,8 @@
 //! MCP tool descriptors (`tools/list`) and protocol constants.
 
 use super::validate::{
-    DEFAULT_BUDGET, MAX_BUDGET, MAX_ID_CHARS, MAX_PATH_CHARS, MAX_TEXT_CHARS, MIN_BUDGET,
-    MIN_BUDGET_ARG, MIN_LIMIT,
+    DEFAULT_BUDGET, MAX_BUDGET, MAX_ID_CHARS, MAX_PATH_CHARS, MAX_REWRITES, MAX_TEXT_CHARS,
+    MIN_BUDGET, MIN_BUDGET_ARG, MIN_LIMIT,
 };
 use crate::index::MAX_SEARCH_LIMIT;
 use serde_json::{json, Value};
@@ -54,12 +54,13 @@ pub fn tool_list() -> Value {
         }),
         json!({
             "name": "hive_search",
-            "description": "BM25 search over vault notes. Returns one row per hit: concise `path:line (type) title`; detailed adds status, updated date and a snippet. scope='all' for cross-project.",
+            "description": "BM25 search over vault notes. Returns one row per hit: concise `path:line (type) title`; detailed adds status, updated date and a snippet. scope='all' for cross-project. Plain questions: add 2-3 keyword `rewrites`.",
             "inputSchema": {
                 "type": "object",
                 "required": ["query"],
                 "properties": {
                     "query": {"type": "string", "maxLength": MAX_TEXT_CHARS, "description": "Keywords"},
+                    "rewrites": {"type": "array", "maxItems": MAX_REWRITES, "items": {"type": "string", "maxLength": MAX_TEXT_CHARS}},
                     "project": {"type": "string", "maxLength": MAX_ID_CHARS, "description": "Project slug to filter/boost (optional)"},
                     "scope": {"type": "string", "maxLength": MAX_ID_CHARS, "description": "'project' (default, project + global) or 'all' (cross-project)"},
                     "limit": limit_prop(8),

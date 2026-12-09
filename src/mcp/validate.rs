@@ -66,6 +66,37 @@ fn check_str(k: &str, v: &Value, max: usize) -> Result<(), String> {
     Ok(())
 }
 
+/// Most `rewrites` one hive_search call may carry (the query is the fourth phrasing).
+pub const MAX_REWRITES: usize = crate::fusion::MAX_QUERIES - 1;
+
+/// hive_search `rewrites`: up to MAX_REWRITES strings, each within MAX_TEXT_CHARS.
+fn check_rewrites(v: &Value) -> Result<(), String> {
+    let items = v
+        .as_array()
+        .ok_or_else(|| "argument 'rewrites' must be an array of strings".to_string())?;
+    if items.len() > MAX_REWRITES {
+        return Err(format!(
+            "argument 'rewrites' has {} items; max {MAX_REWRITES}",
+            items.len()
+        ));
+    }
+    items
+        .iter()
+        .try_for_each(|s| check_str("rewrites[]", s, MAX_TEXT_CHARS))
+}
+
+/// hive_search `rewrites` from validated MCP args (empty when absent).
+pub fn rewrites_arg(args: &Value) -> Vec<String> {
+    args.get("rewrites")
+        .and_then(|v| v.as_array())
+        .map(|a| {
+            a.iter()
+                .filter_map(|s| s.as_str().map(str::to_string))
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
 /// An integer >= `min`. There is no upper bound: callers clamp large values.
 fn check_int(k: &str, v: &Value, min: i64) -> Result<(), String> {
     if !v.is_i64() && !v.is_u64() {
@@ -114,9 +145,10 @@ pub fn validate_tool_args(name: &str, args: &Value) -> Result<(), String> {
                     "project" | "scope" => check_str(k, v, MAX_ID_CHARS)?,
                     "limit" => check_int(k, v, MIN_LIMIT)?,
                     "detail" => check_detail(v)?,
+                    "rewrites" => check_rewrites(v)?,
                     other => {
                         return Err(format!(
-                            "unexpected argument {:?}; allowed: [\"detail\", \"limit\", \"project\", \"query\", \"scope\"]",
+                            "unexpected argument {:?}; allowed: [\"detail\", \"limit\", \"project\", \"query\", \"rewrites\", \"scope\"]",
                             other
                         ));
                     }

@@ -102,6 +102,34 @@ mod tests {
     }
 
     #[test]
+    fn search_multi_finds_what_only_a_rewrite_names() {
+        let dir = std::env::temp_dir().join(format!("hive_fusion_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(
+            dir.join("milk.md"),
+            "# Milk ledger\ndairy calendar and monthly bill",
+        )
+        .unwrap();
+        std::fs::write(dir.join("boat.md"), "# Boats\nferry timetable").unwrap();
+        let mut idx = Index::new(Some(dir.clone()), Some(dir.join("t.sqlite"))).unwrap();
+        let q = "household delivery tracker";
+        assert!(idx.search(q, "", 5, "all").unwrap().is_empty());
+        let rewrites = vec![
+            " ".to_string(),
+            "dairy bill".to_string(),
+            "dairy bill".to_string(),
+        ];
+        let hits = search_multi(&mut idx, q, &rewrites, "", 5, "all").unwrap();
+        assert_eq!(paths(&hits), ["milk.md"]);
+        // no usable rewrite: exactly a plain search
+        let plain = search_multi(&mut idx, "ferry", &[], "", 5, "all").unwrap();
+        assert_eq!(paths(&plain), ["boat.md"]);
+        drop(idx);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
     fn rrf_truncates_to_limit_and_handles_empty_lists() {
         assert!(rrf(vec![], 5).is_empty());
         assert!(rrf(vec![vec![], vec![]], 5).is_empty());
