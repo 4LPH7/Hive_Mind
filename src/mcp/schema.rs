@@ -36,13 +36,14 @@ pub fn tool_list() -> Value {
     let tools = vec![
         json!({
             "name": "hive_context",
-            "description": "Call first on any task. Token-budgeted pack for a project: active-work row; _memory.md with status, open problems, next steps first and dropped headings listed; ADR ids and titles; playbook bullets; with a task, matching notes and code-graph symbols.",
+            "description": "Call first on any task. Token-budgeted project pack: active-work row, _memory.md (open problems and next steps first, dropped headings listed), ADRs, playbook; with a task, matching notes and code symbols.",
             "inputSchema": {
                 "type": "object",
                 "required": ["project"],
                 "properties": {
-                    "project": {"type": "string", "maxLength": MAX_ID_CHARS, "description": "Project slug: folder name under projects root, lowercased, spaces to hyphens"},
-                    "task": {"type": "string", "maxLength": MAX_TEXT_CHARS, "description": "What you are about to do (optional, improves ranking)"},
+                    "project": {"type": "string", "maxLength": MAX_ID_CHARS, "description": "Project folder name, lowercased, spaces to hyphens"},
+                    "task": {"type": "string", "maxLength": MAX_TEXT_CHARS, "description": "What you will do; add keyword `rewrites`"},
+                    "rewrites": {"type": "array", "maxItems": MAX_REWRITES, "items": {"type": "string", "maxLength": MAX_TEXT_CHARS}},
                     "budget": {"type": "integer", "minimum": MIN_BUDGET_ARG,
                         "description": format!("Max tokens (default {DEFAULT_BUDGET}), clamped to {MIN_BUDGET}..{MAX_BUDGET}")},
                     "handoff": {"type": "string", "maxLength": MAX_ID_CHARS, "description": "Handoff id from `hive handoff write`; returns only that envelope"}

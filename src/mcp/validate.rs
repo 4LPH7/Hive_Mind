@@ -126,9 +126,10 @@ pub fn validate_tool_args(name: &str, args: &Value) -> Result<(), String> {
                     "project" | "handoff" => check_str(k, v, MAX_ID_CHARS)?,
                     "task" => check_str(k, v, MAX_TEXT_CHARS)?,
                     "budget" => check_int(k, v, MIN_BUDGET_ARG)?,
+                    "rewrites" => check_rewrites(v)?,
                     other => {
                         return Err(format!(
-                            "unexpected argument {:?}; allowed: [\"budget\", \"handoff\", \"project\", \"task\"]",
+                            "unexpected argument {:?}; allowed: [\"budget\", \"handoff\", \"project\", \"rewrites\", \"task\"]",
                             other
                         ));
                     }

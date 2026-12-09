@@ -107,7 +107,8 @@ pub fn handle_rpc(idx: &mut Index, req: &Value) -> Option<Value> {
                         .get("handoff")
                         .and_then(|v| v.as_str())
                         .unwrap_or("");
-                    tool_context(idx, project, task, budget, handoff)
+                    let rewrites = rewrites_arg(tool_args);
+                    tool_context(idx, project, task, &rewrites, budget, handoff)
                 }
                 "hive_search" => {
                     let query = tool_args
@@ -474,6 +475,9 @@ mod tests {
                 "rewrites {rewrites}"
             );
         }
+        let ctx = |rw: Value| json!({"project": "p", "rewrites": rw});
+        assert!(validate_tool_args("hive_context", &ctx(json!(["a", "b"]))).is_ok());
+        assert!(validate_tool_args("hive_context", &ctx(json!(["a", "b", "c", "d"]))).is_err());
         assert_eq!(
             rewrites_arg(&json!({"rewrites": ["x y", "z"]})),
             ["x y", "z"]
