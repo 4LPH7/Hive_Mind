@@ -1,6 +1,7 @@
 //! The `hive` subcommand groups below the top-level `Commands` (split out of main.rs to keep it short).
 
-use clap::Subcommand;
+use ai_hive::VERSION;
+use clap::{Parser, Subcommand};
 use std::path::PathBuf;
 
 /// `hive status`: config source and ledger path, notes indexed, then graph freshness per active project.
@@ -131,4 +132,183 @@ pub enum AceCommands {
     HookStart { scope: Option<String> },
     /// Stop hook: hot-file traces and the ACE checkpoint decision (hook JSON on stdin)
     HookStop { scope: Option<String> },
+}
+
+#[derive(Parser)]
+#[command(
+    name = "hive",
+    version = VERSION,
+    about = "High-performance shared memory for AI coding agents"
+)]
+pub struct Cli {
+    #[arg(long, global = true)]
+    pub vault: Option<PathBuf>,
+    #[arg(long, global = true)]
+    pub projects: Option<PathBuf>,
+    #[arg(long, global = true)]
+    pub db: Option<PathBuf>,
+    #[arg(long, global = true)]
+    pub config: Option<PathBuf>,
+
+    #[command(subcommand)]
+    pub command: Option<Commands>,
+}
+
+#[derive(Subcommand)]
+pub enum Commands {
+    /// Launch MCP stdio server (default)
+    Serve {
+        #[arg(long)]
+        vault: Option<PathBuf>,
+        #[arg(long)]
+        db: Option<PathBuf>,
+    },
+    /// BM25 search over vault notes
+    Search {
+        query: String,
+        project: Option<String>,
+        #[arg(long, default_value = "project")]
+        scope: String,
+        #[arg(long, default_value = "8")]
+        limit: usize,
+    },
+    /// Ranked code-graph neighbourhood from graphify
+    Graph {
+        repo: String,
+        query: String,
+        #[arg(long, default_value = "15")]
+        limit: usize,
+    },
+    /// Token-budgeted memory pack for a project
+    Context {
+        project: String,
+        task: Option<String>,
+        #[arg(long, default_value = "1500")]
+        budget: usize,
+        /// Return only this handoff envelope (id from `hive handoff write`)
+        #[arg(long)]
+        handoff: Option<String>,
+    },
+    /// Report index and graph freshness
+    Status,
+    /// Vault health against AGENTS.md rules
+    Lint {
+        vault: Option<PathBuf>,
+        #[arg(long)]
+        staged: bool,
+    },
+    /// Commit only these vault paths ("chore(vault): snapshot <n> notes"); never .obsidian, never other changes
+    Snapshot {
+        #[arg(long, num_args = 1.., required = true)]
+        paths: Vec<PathBuf>,
+    },
+    /// Run golden retrieval evaluation suite (vault from the global --vault)
+    Eval {
+        golden: Option<PathBuf>,
+        /// Golden file (same as the positional argument)
+        #[arg(long = "golden")]
+        golden_flag: Option<PathBuf>,
+        #[arg(short, default_value = "5")]
+        k: usize,
+        /// Previous --json result to diff per-query ranks against
+        #[arg(long)]
+        baseline: Option<PathBuf>,
+        /// Write the full result as JSON to this file
+        #[arg(long)]
+        json: Option<PathBuf>,
+    },
+    /// Run index, search and graph benchmarks
+    Bench,
+    /// Replay the ledger and vault through select, credit and staleness; print the ADR 0011 targets.
+    /// Read-only, but point HIVE_LEDGER and HIVE_VAULT at copies.
+    Replay {
+        #[arg(long, default_value = "14")]
+        days: i64,
+        /// Window end, YYYY-MM-DD (default: the last ledger day)
+        #[arg(long)]
+        today: Option<String>,
+    },
+    /// Show recent session telemetry events or score session outcome
+    Ledger {
+        #[command(subcommand)]
+        command: Option<LedgerCommands>,
+        #[arg(long)]
+        tail: Option<usize>,
+        #[arg(long)]
+        project: Option<String>,
+        /// Print provenance coverage (session id + agent) instead of events
+        #[arg(long)]
+        coverage: bool,
+    },
+    /// Auto-select best skill for task, or discover and install from remote registry
+    Skill {
+        task: String,
+        #[arg(long, default_value = "true", action = clap::ArgAction::Set)]
+        auto_install: bool,
+        #[arg(long, default_value = "all")]
+        scope: String,
+    },
+    /// Run cross-platform pre-commit quality gate (lint + tests)
+    PreCommit,
+    /// Mine recurring zero-hit queries and skill misses into inbox proposals
+    Mine {
+        #[arg(long, default_value = "2")]
+        min_count: usize,
+        #[arg(long)]
+        dry_run: bool,
+    },
+    /// ACE playbook curator operations
+    Ace {
+        #[command(subcommand)]
+        cmd: AceCommands,
+    },
+    /// Stigmergic traces: short decaying signals agents leave for each other (writes only hive.sqlite)
+    Trace {
+        #[command(subcommand)]
+        cmd: TraceCommands,
+    },
+    /// GOV-03: provenance chain of a bullet id, trace:<n> or codex file stem
+    Audit { target: String },
+    /// GOV-01: reversible quarantine of everything from a session or agent (rules only; items never edited)
+    Quarantine {
+        #[arg(long, default_value = "")]
+        session: String,
+        #[arg(long, default_value = "")]
+        agent: String,
+        /// YYYY-MM-DD, ISO datetime or epoch seconds
+        #[arg(long, default_value = "")]
+        since: String,
+        #[arg(long, default_value = "")]
+        reason: String,
+        /// Remove the rule with this id
+        #[arg(long)]
+        release: Option<String>,
+        /// Show active rules
+        #[arg(long)]
+        list: bool,
+    },
+    /// Session codices: immutable vault notes from hive-ace checkpoint records
+    Codex {
+        #[command(subcommand)]
+        cmd: CodexCommands,
+    },
+    /// Handoff envelopes: a codex plus status, role, completed items and artifact paths (HAND-01)
+    Handoff {
+        #[command(subcommand)]
+        cmd: CodexCommands,
+    },
+    /// QUOR-06: record a cross-agent verification of a lesson, backed by an artifact file
+    Verify {
+        scope: String,
+        bullet_id: String,
+        artifact: PathBuf,
+    },
+    /// RATCHET-02: draft lint rules from canonical lessons that ban a `token`; accept ships one
+    #[command(args_conflicts_with_subcommands = true)]
+    Ratchet {
+        #[command(subcommand)]
+        cmd: Option<RatchetCommands>,
+        /// Playbook scope to scan (default: global and every project playbook)
+        scope: Option<String>,
+    },
 }
