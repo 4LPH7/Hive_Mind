@@ -786,7 +786,11 @@ impl Index {
 fn autocut_len(scores: &[f64]) -> usize {
     let Some(&top) = scores.first() else { return 0 };
     let floor = AUTOCUT_RATIO * top;
-    scores.iter().enumerate().take_while(|&(i, &s)| i < AUTOCUT_MIN_KEEP || s >= floor).count()
+    scores
+        .iter()
+        .enumerate()
+        .take_while(|&(i, &s)| i < AUTOCUT_MIN_KEEP || s >= floor)
+        .count()
 }
 
 #[cfg(test)]
