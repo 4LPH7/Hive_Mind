@@ -1,0 +1,171 @@
+use super::*;
+
+/// A throwaway indexed vault holding `files` (relative path, text).
+fn vault_with(tag: &str, files: &[(String, String)]) -> (Index, std::path::PathBuf) {
+    let dir = std::env::temp_dir().join(format!("hive_tools_{tag}_{}", std::process::id()));
+    let _ = fs::remove_dir_all(&dir);
+    for (rel, text) in files {
+        let p = dir.join(rel);
+        fs::create_dir_all(p.parent().unwrap()).unwrap();
+        fs::write(p, text).unwrap();
+    }
+    let mut idx = Index::new(Some(dir.clone()), Some(dir.join("t.sqlite"))).unwrap();
+    idx.refresh(true).unwrap();
+    (idx, dir)
+}
+
+#[test]
+fn test_adr_line_does_not_repeat_id() {
+    let p = "projects/x/adrs/0007-pick.md";
+    assert_eq!(adr_line(p, "0007 - Pick gears"), "- 0007 Pick gears");
+    assert_eq!(adr_line(p, "Pick gears"), "- 0007 Pick gears");
+}
+
+/// `hive status` reports each active-work repo's graph as current, stale vs HEAD or missing.
+#[test]
+fn test_graph_coverage_lines() {
+    let aw = "# Active work\n\n| Project | Status |\n|---|---|\n| alpha | x |\n| [[projects/beta]] | y |\n| Gamma Repo | z |\n| vault-only | w |\n";
+    let lines = graph_coverage(aw, |slug| match slug {
+        "alpha" => Some(("Alpha".into(), Some("abc1234def".into()), "abc1234".into())),
+        "beta" => Some(("beta".into(), Some("0000000".into()), "fff1111".into())),
+        "gamma-repo" => Some(("Gamma Repo".into(), None, "1".into())),
+        _ => None,
+    });
+    assert_eq!(
+        lines,
+        vec![
+            "graph Alpha: current (built at abc1234d = HEAD)",
+            "graph beta: STALE (built at 0000000, HEAD fff1111)",
+            "graph Gamma Repo: missing (run `graphify update .` there)",
+        ]
+    );
+}
+
+/// Concise search rows point at the first body line holding a query content word.
+#[test]
+fn test_search_concise_rows_carry_path_line() {
+    let text = "---\ntitle: kettle\n---\n# Brew\nnotes\nthe Kettles boil\nkettle again\n";
+    assert_eq!(hit_line(text, "the kettle"), 6);
+    assert_eq!(hit_line(text, "zebra"), 1);
+    assert_eq!(hit_line("# Kettle\n", "kettle"), 1);
+    let (mut idx, dir) = vault_with(
+        "line",
+        &[(
+            "n.md".to_string(),
+            "---\ntype: note\n---\n# Brew\nintro\nzebracache rule\n".to_string(),
+        )],
+    );
+    let hits = idx.search("zebracache", "", 5, "").unwrap();
+    assert_eq!(
+        search_concise(&idx, &hits, "zebracache"),
+        "- n.md:6 (note) Brew"
+    );
+    let _ = fs::remove_dir_all(&dir);
+}
+
+/// The context pack's graph part is one hint line, never the task text, when no seed or no graph exists.
+#[test]
+fn test_graph_section_hint_when_no_seeds_or_graph() {
+    let (mut idx, dir) = vault_with("graphsec", &[]);
+    let g = || {
+        Graph::from_json_str(
+            r#"{"built_at_commit": "abc", "nodes": [
+            {"id": "p", "label": "parse_tree", "file_type": "code", "source_file": "src/parser.rs"},
+            {"id": "l", "label": "parser", "file_type": "code", "source_file": "Cargo.lock"}]}"#,
+        )
+        .map(|g| (dir.clone(), std::sync::Arc::new(g)))
+    };
+    let hint = graph_section(&mut idx, g(), "what is the lock for");
+    assert_eq!(hint, "code graph: no symbol matches this task");
+    let none = graph_section(&mut idx, Err("no repo".into()), "parser");
+    assert!(
+        none.starts_with("code graph: none") && !none.contains('\n'),
+        "{none}"
+    );
+    let hit = graph_section(&mut idx, g(), "parser");
+    assert!(hit.starts_with("## code graph for this task\n"), "{hit}");
+    assert!(
+        hit.contains("parse_tree") && !hit.contains("Cargo.lock"),
+        "{hit}"
+    );
+    let _ = fs::remove_dir_all(&dir);
+}
+
+/// At the default budget a long _memory.md loses whole low-priority blocks, never its open problems,
+/// next steps or any ADR line.
+#[test]
+fn test_context_pack_keeps_priority_blocks_and_every_adr() {
+    let slug = "packdemo-zq7";
+    let fm = |t: &str| {
+        format!("---\ntype: {t}\nproject: {slug}\nagent: claude\nstatus: active\nupdated: 2026-11-30\nsource: test\n---\n")
+    };
+    let history: String = (0..300)
+        .map(|i| format!("- step {i}: tuned the widget gearbox and logged the sprocket result\n"))
+        .collect();
+    let memory = format!(
+        "{}# demo - project memory\n\n## What it is\nA widget.\n\n## History\n{history}\n## Current status\nGearbox works.\n\n## How to run and test\ncargo test\n\n## Key decisions\n- gearbox over belt\n\n## Open problems\n- OPENMARK sprocket slips\n\n## Next steps\n1. NEXTMARK fit a new sprocket\n",
+        fm("project-memory")
+    );
+    let mut files = vec![(format!("projects/{slug}/_memory.md"), memory)];
+    for i in 1..=12 {
+        files.push((
+            format!("projects/{slug}/adrs/{i:04}-choice-{i}.md"),
+            format!("{}# Choice number {i}\n\nBody.\n", fm("adr")),
+        ));
+    }
+    let (mut idx, dir) = vault_with("pack", &files);
+    for task in ["", "sprocket gearbox choice"] {
+        let out = tool_context(
+            &mut idx,
+            slug,
+            task,
+            crate::mcp::validate::DEFAULT_BUDGET,
+            "",
+        )
+        .unwrap();
+        assert_pack(&out);
+    }
+    let _ = fs::remove_dir_all(&dir);
+}
+
+fn assert_pack(out: &str) {
+    assert!(
+        out.contains("OPENMARK") && out.contains("NEXTMARK"),
+        "{out}"
+    );
+    for i in 1..=12 {
+        assert!(
+            out.contains(&format!("- {i:04} Choice number {i}\n"))
+                || out.ends_with(&format!("- {i:04} Choice number {i}")),
+            "ADR {i}: {out}"
+        );
+    }
+    assert!(
+        out.contains("[dropped: ") && out.contains("History"),
+        "{out}"
+    );
+    assert!(!out.contains("step 299"), "{out}");
+    let at = |s: &str| out.find(s).unwrap();
+    assert!(
+        at("## Current status") < at("## Open problems")
+            && at("## Open problems") < at("## Next steps")
+    );
+    assert!(at("## Next steps") < at("## Key decisions"));
+    assert!(!out.contains("[truncated"), "{out}");
+}
+
+#[test]
+fn test_remote_hint_never_contains_task() {
+    let c = crate::skill::RemoteSkillCandidate {
+        package_name: "pkg".to_string(),
+        description: "d".to_string(),
+        author: String::new(),
+        stars: 1,
+        downloads: 0,
+        source_url: String::new(),
+    };
+    let text = remote_candidates_text(&[c]);
+    assert!(text.contains("`pkg` (1 stars): d"), "{text}");
+    assert!(text.ends_with(REMOTE_INSTALL_HINT), "{text}");
+    assert!(!REMOTE_INSTALL_HINT.contains('{'));
+}
