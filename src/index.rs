@@ -17,6 +17,8 @@ pub const STATUS_PRIOR: &[(&str, f64)] = &[("superseded", 0.3), ("archived", 0.4
 
 pub const PROJECT_BOOST: f64 = 2.0;
 pub const AUTOCUT_RATIO: f64 = 0.30;
+/// Hits always kept before the ratio cut, so one dominant hub note cannot hide the rest of the top k.
+pub const AUTOCUT_MIN_KEEP: usize = 5;
 pub const REFRESH_EVERY_S: f64 = 2.0;
 /// A refresh waits this many times the last vault walk (if that exceeds REFRESH_EVERY_S): listing a 20k-note
 /// vault takes ~3 s on Windows, and walking it before every search made each one cost that much.
@@ -663,10 +665,8 @@ impl Index {
                 .unwrap_or(std::cmp::Ordering::Equal)
         });
 
-        if !hits.is_empty() {
-            let floor = AUTOCUT_RATIO * hits[0].score;
-            hits.retain(|h| h.score >= floor);
-        }
+        let keep = autocut_len(&hits.iter().map(|h| h.score).collect::<Vec<_>>());
+        hits.truncate(keep);
 
         // ADR 0012: the model is consulted only when BM25 is weak (no hit, or the best hit covers too little of
         // the query); confident keyword queries never load it.
@@ -780,6 +780,13 @@ impl Index {
         }
         Ok(out)
     }
+}
+
+/// How many score-sorted hits survive autocut: the first `AUTOCUT_MIN_KEEP`, then those within `AUTOCUT_RATIO` of the best.
+fn autocut_len(scores: &[f64]) -> usize {
+    let Some(&top) = scores.first() else { return 0 };
+    let floor = AUTOCUT_RATIO * top;
+    scores.iter().enumerate().take_while(|&(i, &s)| i < AUTOCUT_MIN_KEEP || s >= floor).count()
 }
 
 #[cfg(test)]

@@ -152,6 +152,16 @@ fn vault_with(tag: &str, files: &[(&str, &str)]) -> (Index, PathBuf) {
     (idx, dir)
 }
 
+/// One dominant hub hit must not cut a relevant hit inside the top five (offmesh ADR 0002 regression:
+/// raw scores 8.7 / 5.1 / 4.2 / 2.4, the ADR at 0.27 of the top fell under the 0.30 ratio).
+#[test]
+fn test_autocut_keeps_top_five_then_applies_ratio() {
+    assert_eq!(autocut_len(&[8.7, 5.1, 4.2, 2.4, 2.2, 2.0]), 5);
+    assert_eq!(autocut_len(&[10.0, 9.0, 8.0, 7.0, 6.0, 5.0, 1.0]), 6);
+    assert_eq!(autocut_len(&[1.0, 0.1]), 2);
+    assert_eq!(autocut_len(&[]), 0);
+}
+
 /// A note matching every query word beats one that repeats a single word in its title and body.
 #[test]
 fn test_query_coverage_outranks_single_term_repetition() {
