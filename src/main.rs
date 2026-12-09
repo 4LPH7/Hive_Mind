@@ -131,12 +131,13 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 k,
                 baseline,
                 json,
+                multi,
             } => {
                 let mut idx = Index::new(Some(cfg.vault), Some(cfg.db))?;
                 let golden_p = golden_flag
                     .or(golden)
                     .unwrap_or_else(|| PathBuf::from("eval_golden.json"));
-                let report = evaluate(&mut idx, &load_cases(&golden_p)?, k)?;
+                let report = evaluate(&mut idx, &load_cases(&golden_p)?, k, multi)?;
                 let base = baseline.as_deref().map(load_report).transpose()?;
                 println!("{}", format_eval(&report, base.as_ref()));
                 if let Some(out) = json {

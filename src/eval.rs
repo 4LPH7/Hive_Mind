@@ -41,6 +41,9 @@ pub struct EvalCase {
     pub scope: Option<String>,
     #[serde(default)]
     pub category: Option<String>,
+    /// Keyword rewordings a calling agent would pass alongside the query; used by `--multi`.
+    #[serde(default)]
+    pub rewrites: Vec<String>,
     pub expect: Vec<Expect>,
 }
 
@@ -207,13 +210,20 @@ pub fn build_report(k: usize, cases: Vec<CaseResult>) -> EvalReport {
     }
 }
 
-pub fn evaluate(idx: &mut Index, cases: &[EvalCase], k: usize) -> Result<EvalReport, String> {
+/// `multi`: search each case's query with its rewrites through `fusion::search_multi`.
+pub fn evaluate(
+    idx: &mut Index,
+    cases: &[EvalCase],
+    k: usize,
+    multi: bool,
+) -> Result<EvalReport, String> {
     let depth = k.max(NDCG_DEPTH);
     let mut results = Vec::with_capacity(cases.len());
     for case in cases {
         let proj = case.project.as_deref().unwrap_or("");
         let scope = case.scope.as_deref().unwrap_or("project");
-        let hits = idx.search(&case.q, proj, depth, scope)?;
+        let rewrites: &[String] = if multi { &case.rewrites } else { &[] };
+        let hits = crate::fusion::search_multi(idx, &case.q, rewrites, proj, depth, scope)?;
         let mut ranked: Vec<String> = Vec::new();
         for h in &hits {
             let p = base_path(&h.path).to_string();

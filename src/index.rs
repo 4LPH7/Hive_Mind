@@ -53,21 +53,17 @@ pub fn skip_dir(name: &str, at_vault_root: bool) -> bool {
 }
 
 pub fn type_prior(t: &str) -> f64 {
-    for &(k, v) in TYPE_PRIOR {
-        if k == t {
-            return v;
-        }
-    }
-    1.0
+    TYPE_PRIOR
+        .iter()
+        .find(|(k, _)| *k == t)
+        .map_or(1.0, |(_, v)| *v)
 }
 
 pub fn status_prior(s: &str) -> f64 {
-    for &(k, v) in STATUS_PRIOR {
-        if k == s {
-            return v;
-        }
-    }
-    1.0
+    STATUS_PRIOR
+        .iter()
+        .find(|(k, _)| *k == s)
+        .map_or(1.0, |(_, v)| *v)
 }
 
 pub use crate::note::parse_note;
@@ -206,7 +202,8 @@ impl Index {
     }
 
     fn init_schema(conn: &Connection) -> Result<(), String> {
-        db::init_schema(conn, SCHEMA)
+        db::init_schema(conn, SCHEMA)?;
+        db::ensure_chunker(conn, crate::chunk::CHUNKER_VERSION)
     }
 
     pub fn in_memory() -> Result<Self, String> {
@@ -416,11 +413,14 @@ impl Index {
                 .collect();
             let meta_text = format!("{} {} {}", project, ntype, rel_words.join(" "));
 
-            tx.execute(
-                "INSERT INTO notes_fts VALUES(?,?,?,?)",
-                params![&rel, &title, &meta_text, &body],
-            )
-            .map_err(|e| e.to_string())?;
+            for c in crate::chunk::chunks(&body) {
+                let chunk_meta = format!("{meta_text} {}", c.heading);
+                tx.execute(
+                    "INSERT INTO notes_fts VALUES(?,?,?,?)",
+                    params![&rel, &title, chunk_meta.trim_end(), &c.text],
+                )
+                .map_err(|e| e.to_string())?;
+            }
 
             changed += 1;
         }
@@ -478,8 +478,10 @@ impl Index {
                         ))
                     })
                     .map_err(e)?;
+                let mut seen = HashSet::new();
                 for (path, title, body) in rows.flatten() {
-                    if missing.contains_key(&path) {
+                    // a chunked note has several rows; its first chunk stands for it
+                    if missing.contains_key(&path) && seen.insert(path.clone()) {
                         todo.push((path, title, body));
                     }
                 }
@@ -629,9 +631,12 @@ impl Index {
                     },
                 )
                 .map_err(|e| e.to_string())?;
+            // rows come best-first; a long note has one row per chunk, so keep its best chunk only
             for (c, rowid) in rows.flatten() {
-                rowids.insert(c.path.clone(), rowid);
-                cands.push(c);
+                if !rowids.contains_key(&c.path) {
+                    rowids.insert(c.path.clone(), rowid);
+                    cands.push(c);
+                }
             }
         }
         let coverage: HashMap<String, f64> = rowids
@@ -773,12 +778,7 @@ impl Index {
                 ))
             })
             .map_err(|e| e.to_string())?;
-
-        let mut out = Vec::new();
-        for r in rows.flatten() {
-            out.push(r);
-        }
-        Ok(out)
+        Ok(rows.flatten().collect())
     }
 }
 

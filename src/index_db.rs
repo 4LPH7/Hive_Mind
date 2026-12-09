@@ -124,6 +124,51 @@ pub(crate) fn init_schema(conn: &Connection, schema: &str) -> Result<(), String>
     done.map_err(|e| e.to_string())
 }
 
+/// An index built by another chunker version (or before chunking) is emptied once so the next refresh
+/// re-indexes every note with the current chunk boundaries. The version lives in its own table instead of
+/// `user_version`: an older binary sharing the DB would drop the tables on an unknown version, and the two
+/// would rebuild in turn. The older binary still searches the chunked rows (it does not merge chunks).
+pub(crate) fn ensure_chunker(conn: &Connection, version: &str) -> Result<(), String> {
+    let e = |e: rusqlite::Error| e.to_string();
+    let current = || -> rusqlite::Result<bool> {
+        let has_table: i64 = conn.query_row(
+            "SELECT count(*) FROM sqlite_master WHERE name = 'index_meta'",
+            [],
+            |r| r.get(0),
+        )?;
+        if has_table == 0 {
+            return Ok(false);
+        }
+        let v: Option<String> = conn
+            .query_row(
+                "SELECT value FROM index_meta WHERE key = 'chunker'",
+                [],
+                |r| r.get(0),
+            )
+            .ok();
+        Ok(v.as_deref() == Some(version))
+    };
+    if current().map_err(e)? {
+        return Ok(());
+    }
+    conn.execute_batch("BEGIN IMMEDIATE").map_err(e)?;
+    let done = (|| -> rusqlite::Result<()> {
+        conn.execute_batch(
+            "CREATE TABLE IF NOT EXISTS index_meta(key TEXT PRIMARY KEY, value TEXT);
+             DELETE FROM notes; DELETE FROM notes_fts;",
+        )?;
+        conn.execute(
+            "INSERT OR REPLACE INTO index_meta VALUES('chunker', ?1)",
+            [version],
+        )?;
+        conn.execute_batch("COMMIT")
+    })();
+    if done.is_err() {
+        let _ = conn.execute_batch("ROLLBACK");
+    }
+    done.map_err(e)
+}
+
 /// Errors SQLite raises for a damaged file (not for a busy or locked one).
 pub(crate) fn is_corruption(err: &str) -> bool {
     err.contains("malformed") || err.contains("not a database")

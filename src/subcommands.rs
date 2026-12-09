@@ -216,6 +216,9 @@ pub enum Commands {
         /// Write the full result as JSON to this file
         #[arg(long)]
         json: Option<PathBuf>,
+        /// Search each case's query together with its `rewrites` (multi-query fusion, as agents call it)
+        #[arg(long)]
+        multi: bool,
     },
     /// Run index, search and graph benchmarks
     Bench,
