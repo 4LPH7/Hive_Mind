@@ -53,7 +53,7 @@ before it repeats the mistake:
 
 | Layer | What it does | Where it lives |
 |---|---|---|
-| **Retrieval** | BM25 over SQLite FTS5 (titles weighted x5, ADRs and memory boosted, weak tail cut), Personalized PageRank over [graphify](https://docs.graphify.com) code graphs, packed to a token budget | `src/index.rs`, `src/graph.rs`, `src/packer.rs` |
+| **Retrieval** | BM25 over SQLite FTS5 (titles weighted x5, ADRs and memory boosted, long notes indexed per section, weak tail cut), multi-query reciprocal rank fusion of agent rewrites, Personalized PageRank over [graphify](https://docs.graphify.com) code graphs, packed to a token budget | `src/index.rs`, `src/chunk.rs`, `src/fusion.rs`, `src/graph.rs`, `src/packer.rs` |
 | **Stigmergy** | Agents leave `DEAD_END`, `RECENT_FIX` and `HOT_FILE` traces that decay by half-life. Only a *different* real session can reinforce one | `src/trace.rs` |
 | **Codices** | Session checkpoints become immutable notes sealed with `content_sha256`. Editing one is a lint `ERROR` | `src/codex.rs` |
 | **Handoffs** | Role-aware, token-bounded transfer of outcomes, completed steps, files, dead ends and open threads | `hive handoff`, `src/codex.rs` |
@@ -246,7 +246,7 @@ over MCP only reads local skills: it never starts a process, so registry search 
 | Tool | Returns |
 |---|---|
 | `hive_context(project, task?, budget=1500, handoff?)` | **Call first.** Active-work row, `_memory.md` (framed as untrusted), ADRs, canonical playbook lessons, live traces, codex dead ends, matching notes and ranked code symbols. `handoff` selects one bounded, untrusted handoff envelope |
-| `hive_search(query, project?, scope?, limit=8, detail?)` | BM25 over every note, project-isolated by default; quarantined items never appear |
+| `hive_search(query, project?, scope?, rewrites?, limit=8, detail?)` | BM25 over every note (long notes per section), project-isolated by default; quarantined items never appear. `rewrites`: up to 3 keyword rewordings of a plain-language question, fused with the query by reciprocal rank |
 | `hive_graph(repo, query, limit=15, detail?)` | Code-graph neighbourhood with `file:line`, edges, related notes and staleness |
 | `hive_skill(task)` | Best-matching local skill instructions (remote search and install: CLI only) |
 | `hive_status()` | Notes indexed and the index path (CLI `hive status` adds the config file, the ledger path and graph freshness per active project) |
@@ -330,6 +330,7 @@ guarantees; see [Setup](docs/setup.md#large-and-messy-projects) for the limits.
 - [x] **v2.9:** learning loop with cited credit, real test outcomes, exploration and staleness; commit-only lesson sources; bounded MCP arguments; CLI-only skill installs; SHA-stamped builds
 - [x] **v2.9.1-2.9.2:** state out of AppData, fail-closed vault, MCP version fixed, snapshot secret check; bundled SQLite security update
 - [x] **v2.10:** big vaults and monorepo graphs (bulk index updates, walk throttle, graph cache, hub cap), multi-process SQLite locking, config lookup fixes
+- [x] **v2.11:** section chunks for long notes, multi-query search with agent rewrites (held-out v2 Recall@5 1.00), no unfixable lint errors, every source file under 800 lines
 - [ ] Learned retrieval weights from scored sessions
 
 ## Documentation

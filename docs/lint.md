@@ -26,7 +26,7 @@ New checks start as WARN and move to ERROR after triage.
 | Code | Fires when | Fix |
 |------|-----------|-----|
 | `frontmatter-missing` | A note has no frontmatter, or a required key (`type`, `project`, `agent`, `status`, `updated`) is missing or empty. Root `AGENTS.md`, `CLAUDE.md`, `GEMINI.md` are exempt | Add the block from the matching template |
-| `bad-value` | `type` is not `project-memory`, `adr`, `journal`, `note` or `codex`; `status` is not `active`, `superseded` or `archived`; `agent` is not `claude`, `codex`, `antigravity` or `user` | Use a listed value |
+| `bad-value` | `type` is not `project-memory`, `adr`, `journal`, `note` or `codex`; `status` is not `active`, `superseded` or `archived`; `agent` is not `claude`, `codex`, `antigravity` or `user` (an intact codex is INFO instead, see below) | Use a listed value |
 | `line-cap` | A `_memory.md` exceeds 150 lines or `_meta/active-work.md` exceeds 40 | Rewrite it shorter; these are state, not logs |
 | `memory-missing-what-it-is` | A `_memory.md` has no `## What it is` section. Without it, search cannot match the project by what it is | Add one or two sentences saying what the project is |
 | `superseded-adr-missing-link` | An ADR has `status: superseded` but links to no other ADR | Link the ADR that replaced it |
@@ -59,6 +59,7 @@ New checks start as WARN and move to ERROR after triage.
 | Code | Fires when | Fix |
 |------|-----------|-----|
 | `projects-index-missing` | `_meta/projects-index.md` does not exist, so `project-unindexed` cannot run | Create it (slug, path, tracked) |
+| `codex-agent-unknown` | An intact codex carries an `agent` outside the list (written before 2.11, when `hive codex write` still accepted any agent). Its provenance hash covers `agent`, so editing it would be `codex-tampered` | Nothing; lint never raises an ERROR nobody can clear |
 
 ## Why `source:`
 

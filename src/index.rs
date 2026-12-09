@@ -464,8 +464,7 @@ impl Index {
         .map_err(e)?;
         if !missing.is_empty() {
             // One pass over the FTS table (its path column has no index).
-            let mut todo: Vec<(String, String, String)> = Vec::new();
-            {
+            let todo: Vec<(String, String, String)> = {
                 let mut stmt = tx
                     .prepare("SELECT path, title, body FROM notes_fts")
                     .map_err(e)?;
@@ -478,14 +477,14 @@ impl Index {
                         ))
                     })
                     .map_err(e)?;
-                let mut seen = HashSet::new();
-                for (path, title, body) in rows.flatten() {
-                    // a chunked note has several rows; its first chunk stands for it
-                    if missing.contains_key(&path) && seen.insert(path.clone()) {
-                        todo.push((path, title, body));
-                    }
+                let mut by_path: HashMap<String, (String, String)> = HashMap::new();
+                for (path, title, body) in rows.flatten().filter(|r| missing.contains_key(&r.0)) {
+                    // a chunked note has several rows: embed them rejoined
+                    let note = by_path.entry(path).or_insert((title, String::new()));
+                    note.1.push_str(&body);
                 }
-            }
+                by_path.into_iter().map(|(p, (t, b))| (p, t, b)).collect()
+            };
             let texts: Vec<String> = todo.iter().map(|(_, t, b)| format!("{t}\n{b}")).collect();
             let vecs = crate::semantic::embed(&texts);
             for ((path, _, body), v) in todo.iter().zip(vecs) {

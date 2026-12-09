@@ -51,7 +51,7 @@ there to a private store that other clients cannot see.
 
 ## Search and context
 
-`hive_search` uses SQLite FTS5 and project-aware ranking. `hive_graph` loads graphify output and ranks a bounded code neighborhood with Personalized PageRank. `hive_context` combines the active-work row, project memory, ADRs, playbook lessons, task-matched notes, traces, codex threads, and graph symbols within a token budget.
+`hive_search` uses SQLite FTS5 and project-aware ranking. Notes over 3 KB are indexed as one row per `##` section (pieces near 1.2 KB, `src/chunk.rs`) and search keeps each note's best row. With `rewrites`, the query and each rewording are searched separately and merged by reciprocal rank fusion, `sum 1/(60 + rank)` (`src/fusion.rs`). `hive_graph` loads graphify output and ranks a bounded code neighborhood with Personalized PageRank. `hive_context` combines the active-work row, project memory, ADRs, playbook lessons, task-matched notes, traces, codex threads, and graph symbols within a token budget.
 
 Vault text is framed as untrusted data with source and age metadata. Quarantined sessions and agents are excluded from read paths. MCP serves six tools over stdio; over MCP `hive_skill` only reads local skills and never starts a process (registry search and audited installs are CLI-only).
 
