@@ -245,7 +245,7 @@ over MCP only reads local skills: it never starts a process, so registry search 
 
 | Tool | Returns |
 |---|---|
-| `hive_context(project, task?, budget=1500, handoff?)` | **Call first.** Active-work row, `_memory.md` (framed as untrusted), ADRs, canonical playbook lessons, live traces, codex dead ends, matching notes and ranked code symbols. `handoff` selects one bounded, untrusted handoff envelope |
+| `hive_context(project, task?, rewrites?, budget=1500, handoff?)` | **Call first.** Active-work row, `_memory.md` (framed as untrusted), ADRs, canonical playbook lessons, live traces, codex dead ends, matching notes and ranked code symbols. `rewrites` (up to 3 keyword rewordings of `task`) are fused into the task-notes search like `hive_search`. `handoff` selects one bounded, untrusted handoff envelope |
 | `hive_search(query, project?, scope?, rewrites?, limit=8, detail?)` | BM25 over every note (long notes per section), project-isolated by default; quarantined items never appear. `rewrites`: up to 3 keyword rewordings of a plain-language question, fused with the query by reciprocal rank |
 | `hive_graph(repo, query, limit=15, detail?)` | Code-graph neighbourhood with `file:line`, edges, related notes and staleness |
 | `hive_skill(task)` | Best-matching local skill instructions (remote search and install: CLI only) |

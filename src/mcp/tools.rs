@@ -214,10 +214,12 @@ fn render_graph(
     lines.join("\n")
 }
 
+/// `rewrites`: keyword rewordings of `task`, fused with it for the task-notes search (as in `hive_search`).
 pub fn tool_context(
     idx: &mut Index,
     project: &str,
     task: &str,
+    rewrites: &[String],
     budget: usize,
     handoff: &str,
 ) -> Result<String, String> {
@@ -308,7 +310,7 @@ pub fn tool_context(
     let mut code_graph_section = String::new();
 
     if !task.is_empty() {
-        if let Ok(hits) = idx.search(task, &slug, 6, "project") {
+        if let Ok(hits) = crate::fusion::search_multi(idx, task, rewrites, &slug, 6, "project") {
             let filtered: Vec<_> = hits
                 .into_iter()
                 .filter(|h| {

@@ -5,6 +5,14 @@ All notable changes to `ai-hive` will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [2.11.1] - 2026-12-09
+
+### Added
+- `hive_context` takes `rewrites` too. Agents call it first with a plain-language `task`, and its task-notes
+  search ran query-only, the mode that misses reworded questions (held-out v3: query only Recall@5 0.88, with
+  rewrites 1.00). The task and its rewrites are now fused by reciprocal rank, as in `hive_search`. The schema
+  stays under its token budget.
+
 ## [2.11.0] - 2026-12-09
 
 Retrieval that answers plain-language questions, and a quality bar every area is measured against

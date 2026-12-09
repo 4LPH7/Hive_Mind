@@ -100,7 +100,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 let mut idx = Index::new(Some(cfg.vault), Some(cfg.db))?;
                 let t = task.as_deref().unwrap_or("");
                 let h = handoff.as_deref().unwrap_or("");
-                let res = tool_context(&mut idx, &project, t, budget, h)?;
+                let res = tool_context(&mut idx, &project, t, &[], budget, h)?;
                 println!("{}", res);
             }
             Commands::Status => status(cfg)?,

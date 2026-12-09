@@ -91,6 +91,31 @@ fn test_graph_section_hint_when_no_seeds_or_graph() {
     let _ = fs::remove_dir_all(&dir);
 }
 
+/// A plain-language task that shares no word with the answer finds it once the agent adds a keyword rewrite.
+#[test]
+fn test_context_task_notes_use_rewrites() {
+    let fm = "---\ntype: note\nproject: demo\nagent: claude\nstatus: active\nupdated: 2026-12-09\nsource: test\n---\n";
+    let files = vec![
+        (
+            "projects/demo/_memory.md".to_string(),
+            format!("{fm}# demo - project memory\n\n## What it is\nA widget.\n"),
+        ),
+        (
+            "projects/demo/belt.md".to_string(),
+            format!("{fm}# Belt tensioner\nzanzibar belt tensioner: 40 N.\n"),
+        ),
+    ];
+    let (mut idx, dir) = vault_with("ctxrw", &files);
+    let budget = crate::mcp::validate::DEFAULT_BUDGET;
+    let task = "how tight should the drive strap be";
+    let plain = tool_context(&mut idx, "demo", task, &[], budget, "").unwrap();
+    assert!(!plain.contains("belt.md"), "{plain}");
+    let rw = vec!["belt tensioner".to_string()];
+    let fused = tool_context(&mut idx, "demo", task, &rw, budget, "").unwrap();
+    assert!(fused.contains("projects/demo/belt.md"), "{fused}");
+    let _ = fs::remove_dir_all(&dir);
+}
+
 /// At the default budget a long _memory.md loses whole low-priority blocks, never its open problems,
 /// next steps or any ADR line.
 #[test]
@@ -119,6 +144,7 @@ fn test_context_pack_keeps_priority_blocks_and_every_adr() {
             &mut idx,
             slug,
             task,
+            &[],
             crate::mcp::validate::DEFAULT_BUDGET,
             "",
         )
