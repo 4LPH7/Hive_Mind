@@ -18,6 +18,8 @@ contents and frozen before any change was measured), fresh index each run:
 | 2.11 query + agent rewrites | 1.00 | 0.967 | 0.939 |
 
 Dev set: Recall@5 0.97 (unchanged), nDCG@5 0.830 -> 0.872. The spent v1 held-out set: nDCG@5 0.641 -> 0.701.
+A second fresh set (v3, 32 cases, frozen before its single look): query only 0.84 / 0.679 (2.10.0) -> 0.88 / 0.741;
+with rewrites 1.00 / 0.930.
 
 ### Added
 - `hive_search` takes `rewrites`: up to 3 keyword rewordings of a plain-language question. Each phrasing is
