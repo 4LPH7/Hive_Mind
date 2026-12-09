@@ -46,10 +46,61 @@ fn test_rejects_bad_records() {
     let conn = Connection::open_in_memory().unwrap();
     let tmp = std::env::temp_dir().join(format!("hive-codex-bad-{}", std::process::id()));
     let mut rec = parse(REC).unwrap();
-    assert!(write(&tmp, &conn, "../x", &rec, "a", "s", "2026-11-25", 0).is_err());
+    assert!(write(&tmp, &conn, "../x", &rec, "claude", "s", "2026-11-25", 0).is_err());
     rec.open_threads = vec!["x".to_string(); 40];
-    assert!(write(&tmp, &conn, "demo", &rec, "a", "s", "2026-11-25", 0).is_err());
+    assert!(write(&tmp, &conn, "demo", &rec, "claude", "s", "2026-11-25", 0).is_err());
     assert!(!tmp.join("codices").exists());
+}
+
+#[test]
+fn test_refuses_an_agent_that_lint_rejects() {
+    // the note's `agent:` must pass hive lint; "unknown" used to be written and then flagged as an ERROR
+    let conn = Connection::open_in_memory().unwrap();
+    let tmp = std::env::temp_dir().join(format!("hive-codex-agent-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&tmp);
+    let rec = parse(REC).unwrap();
+    for bad in ["unknown", "cursor", ""] {
+        let err = write(&tmp, &conn, "demo", &rec, bad, "s", "2026-11-25", 0).unwrap_err();
+        assert!(err.contains("HIVE_AGENT"), "{err}");
+    }
+    assert!(!tmp.join("codices").exists());
+    assert!(crate::trace::active(&conn, "demo", 0).unwrap().is_empty());
+}
+
+/// A codex written before the agent guard may carry `agent: unknown`. Its provenance hash covers `agent`, so
+/// nobody can fix the value without tampering: lint reports INFO, never an ERROR no one can clear. Editing the
+/// agent is still `codex-tampered`, and the same value on an ordinary note is still `bad-value`.
+#[test]
+fn test_lint_tolerates_unknown_agent_only_on_untampered_codices() {
+    let vault = std::env::temp_dir().join(format!("hive-codex-legacy-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&vault);
+    let dir = vault.join("codices").join("demo");
+    std::fs::create_dir_all(&dir).unwrap();
+    let rec = parse(REC).unwrap();
+    let (_, text) = render("demo", &rec, "unknown", "s1", "2026-12-09");
+    let note = dir.join("2026-12-09-legacy.md");
+    std::fs::write(&note, &text).unwrap();
+    std::fs::write(
+        vault.join("plain.md"),
+        "---\ntype: note\nproject: demo\nagent: unknown\nstatus: active\nupdated: 2026-12-09\nsource: test\n---\n# Plain\n",
+    )
+    .unwrap();
+    let codes = |path: &str| -> Vec<(String, String)> {
+        crate::lint::lint(&vault, None)
+            .into_iter()
+            .filter(|f| f.path == path)
+            .map(|f| (f.severity, f.code))
+            .collect()
+    };
+    let legacy = codes("codices/demo/2026-12-09-legacy.md");
+    assert!(legacy.iter().all(|(sev, _)| sev != "ERROR"), "{legacy:?}");
+    assert!(legacy.contains(&("INFO".into(), "codex-agent-unknown".into())));
+    assert!(codes("plain.md").contains(&("ERROR".into(), "bad-value".into())));
+
+    std::fs::write(&note, text.replace("agent: unknown", "agent: claude")).unwrap();
+    assert!(codes("codices/demo/2026-12-09-legacy.md")
+        .contains(&("ERROR".into(), "codex-tampered".into())));
+    let _ = std::fs::remove_dir_all(&vault);
 }
 
 #[test]

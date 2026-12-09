@@ -126,7 +126,9 @@ pub fn handle_rpc(idx: &mut Index, req: &Value) -> Option<Value> {
                         }
                     });
                     let limit = limit_arg(tool_args, 8);
-                    match idx.search(query, project, limit, scope) {
+                    let rewrites = rewrites_arg(tool_args);
+                    match crate::fusion::search_multi(idx, query, &rewrites, project, limit, scope)
+                    {
                         Ok(hits) => {
                             if hits.is_empty() {
                                 Ok("no matching notes".to_string())
@@ -455,6 +457,28 @@ mod tests {
             }
         }
         assert!(validate_tool_args("hive_context", &json!({"project": "p", "budget": 0})).is_ok());
+
+        // rewrites: an array of at most 3 strings, each within the text cap
+        for (rewrites, ok) in [
+            (json!([]), true),
+            (json!(["a", "b", "c"]), true),
+            (json!(["a", "b", "c", "d"]), false),
+            (json!("a"), false),
+            (json!([1]), false),
+            (json!([long_text.clone()]), false),
+        ] {
+            let args = json!({"query": "q", "rewrites": rewrites.clone()});
+            assert_eq!(
+                validate_tool_args("hive_search", &args).is_ok(),
+                ok,
+                "rewrites {rewrites}"
+            );
+        }
+        assert_eq!(
+            rewrites_arg(&json!({"rewrites": ["x y", "z"]})),
+            ["x y", "z"]
+        );
+        assert!(rewrites_arg(&json!({})).is_empty());
 
         assert_eq!(budget_arg(&json!({"budget": 1_000_000})), 20_000);
         assert_eq!(budget_arg(&json!({"budget": 5})), 100);

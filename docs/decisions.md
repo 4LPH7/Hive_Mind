@@ -9,6 +9,9 @@ trade-offs remain in the [changelog](../CHANGELOG.md).
 | Native Rust binary is the engine; Python files are compatibility launchers | Maintain two engines | One implementation keeps behavior and fixes consistent |
 | MCP uses stdio and exposes read-only vault tools | Run a daemon or expose a network port | No service needs to stay running and MCP cannot directly edit vault notes |
 | SQLite FTS5 BM25 searches notes; graphify JSON provides code relationships | Embeddings by default, or duplicate graph data in SQLite | BM25 met the retrieval targets; embeddings exist only as the opt-in `semantic` cargo feature, used as a rescue when BM25 is weak, because the held-out gain stayed below the bar |
+| Plain-language questions are answered by multi-query fusion: the calling agent passes 2-3 keyword rewrites, each is searched and the lists are merged by reciprocal rank | Embeddings to bridge wording | The caller is already a language model; its rewrites lifted held-out v2 nDCG@5 from 0.79 to 0.94, where static embeddings never cleared the +0.10 paraphrase bar |
+| Long notes are indexed per `##` section (pieces near 1.2 KB); search keeps the best chunk per note | Index whole files, or chunk every note | BM25 length normalisation buried one section of a journal day or the 20 KB global playbook; short notes stay whole |
+| Lint never raises an ERROR nobody can clear | Flag every bad value as ERROR | An immutable codex with a legacy `agent:` can only be fixed by tampering, so it is INFO |
 | PPR ranks graph neighborhoods; BM25 handles note search | Apply graph ranking to every note query | Code structure and note retrieval are different signals |
 | ACE merges small deltas deterministically; only canonical lessons are injected | Rewrite the full playbook after each task | Itemized edits preserve evidence and are reviewable |
 | A lesson's source must be a commit in the vault or the scope's project repo | Accept error strings, session ids or PR numbers as sources | A commit can be checked by anyone; free-text sources could be forged to push a lesson through quorum |
@@ -32,3 +35,12 @@ trade-offs remain in the [changelog](../CHANGELOG.md).
 | Linux and macOS release binaries | Users need downloads beyond the current Windows x64 release |
 | Clients that call the release binary directly instead of the Python launchers | A broken development checkout takes every client down |
 | Interned graph ids to cut memory | A real repository's graph passes about 100k symbols (a 300k-node graph holds ~550 MB per server) |
+| A failure-loop guard (redirect a turn that keeps failing), as in [TokenEconomizer](https://github.com/microsoft/TokenEconomizer) | A transcript replay shows real loops in at least ~1 of 100 turns. On 2,958 real Claude Code turns (12,183 shell calls, 907 failures) the same command failed the same way 3 times in a turn 0 times, and a looser rule found 1 real loop; a guard would need a hook on every shell call |
+
+## Rejected integrations
+
+| Tool | Why not in hive |
+|---|---|
+| TokenEconomizer micro-skills | Same job as the ACE playbook; a second fact set at session start, learned through model calls |
+| [rtk](https://github.com/rtk-ai/rtk) | Shell-output compression belongs to the shell hook layer (lean-ctx or rtk, never both); hive's artifact offload already keeps head, signal lines, tail and a pointer for its own large results |
+| [pxpipe](https://github.com/teamchong/pxpipe) | Renders context as images through a local API proxy; by its own measurements the Claude 5.5 family reads dense rendered text poorly (0-3 of 15 exact), and hive does not proxy model traffic |

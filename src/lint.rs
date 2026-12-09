@@ -324,14 +324,17 @@ pub fn lint(vault: &Path, files_filter: Option<&HashSet<String>>) -> Vec<Finding
         }
 
         // CODEX-04: codices are immutable; a body hash mismatch means someone edited one
-        if meta.get("type").map(|t| t.as_str()) == Some("codex") {
-            if let Some(problem) = crate::codex::verify(&content) {
-                findings.push(Finding {
+        let is_codex = meta.get("type").map(|t| t.as_str()) == Some("codex");
+        let mut intact_codex = false;
+        if is_codex {
+            match crate::codex::verify(&content) {
+                Some(problem) => findings.push(Finding {
                     severity: "ERROR".to_string(),
                     code: "codex-tampered".to_string(),
                     path: rel.clone(),
                     message: problem,
-                });
+                }),
+                None => intact_codex = true,
             }
         }
 
@@ -376,7 +379,18 @@ pub fn lint(vault: &Path, files_filter: Option<&HashSet<String>>) -> Vec<Finding
                     }
                 }
                 if let Some(a) = meta.get("agent") {
-                    if !ALLOWED_AGENT.contains(&a.as_str()) {
+                    if !ALLOWED_AGENT.contains(&a.as_str()) && intact_codex {
+                        // written before 2.11 refused such agents; the provenance hash covers `agent`,
+                        // so the value cannot be corrected without breaking the codex
+                        findings.push(Finding {
+                            severity: "INFO".to_string(),
+                            code: "codex-agent-unknown".to_string(),
+                            path: rel.clone(),
+                            message: format!(
+                                "agent: {a:?} in an immutable codex written before the agent check; nothing to fix"
+                            ),
+                        });
+                    } else if !ALLOWED_AGENT.contains(&a.as_str()) {
                         findings.push(Finding {
                             severity: "ERROR".to_string(),
                             code: "bad-value".to_string(),

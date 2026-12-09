@@ -5,7 +5,45 @@ All notable changes to `ai-hive` will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [Unreleased]
+## [2.11.0] - 2026-12-09
+
+Retrieval that answers plain-language questions, and a quality bar every area is measured against
+(vault `projects/ai-hive/quality-bar.md`). Held-out v2 (`_meta/eval/heldout-v2.json`, 51 cases written from note
+contents and frozen before any change was measured), fresh index each run:
+
+| Mode | Recall@5 | MRR | nDCG@5 |
+|---|---|---|---|
+| 2.10.0 release, query only | 0.94 | 0.798 | 0.761 |
+| 2.11 query only | 0.92 | 0.831 | 0.790 |
+| 2.11 query + agent rewrites | 1.00 | 0.967 | 0.939 |
+
+Dev set: Recall@5 0.97 (unchanged), nDCG@5 0.830 -> 0.872. The spent v1 held-out set: nDCG@5 0.641 -> 0.701.
+A second fresh set (v3, 32 cases, frozen before its single look): query only 0.84 / 0.679 (2.10.0) -> 0.88 / 0.741;
+with rewrites 1.00 / 0.930.
+
+### Added
+- `hive_search` takes `rewrites`: up to 3 keyword rewordings of a plain-language question. Each phrasing is
+  searched and the lists are merged by reciprocal rank fusion (`src/fusion.rs`). The tool description tells
+  agents to pass them. `hive eval --multi` measures it with a case's `rewrites`.
+- Long notes (over 3 KB) are indexed per `##` section, long sections cut near 1.2 KB at item boundaries
+  (`src/chunk.rs`). Search keeps the best chunk per note, so one section of a journal day or of the 20 KB global
+  playbook is no longer buried by BM25 length normalisation. An existing index is rebuilt once (an `index_meta`
+  marker, so older binaries sharing the DB do not drop and rebuild the tables in turn).
+
+### Fixed
+- `hive codex write` / `hive handoff write` no longer write `agent: unknown`, which `hive lint` rejects as an
+  ERROR. Claude Code is now also detected from `CLAUDECODE` and `CLAUDE_CODE_SESSION_ID` (some of its shells have
+  no `CLAUDE_PROJECT_DIR`), and a record whose agent is not one of lint's allowed values is refused before
+  anything is written, with a hint to set `HIVE_AGENT`.
+- Lint no longer raises an ERROR nobody can clear: an intact codex written with a legacy `agent:` value is INFO
+  `codex-agent-unknown` (its provenance hash covers `agent`, so editing it is `codex-tampered`).
+- `serde_json` 1.0.157 for RUSTSEC-2026-0649, -0650 and -0659 (`cargo audit`: 0 vulnerabilities).
+- With `--features semantic`, a chunked note is embedded whole (its chunks are rejoined).
+
+### Changed
+- Every source file is under 800 lines and the file-length allowlist is empty: `ace.rs` (1413) is split into
+  `src/ace/{lock,playbook,delta,source,select}.rs`, `Cli`/`Commands` moved from `main.rs` (849) to
+  `subcommands.rs`, and the `mcp/tools.rs` tests moved to `tools_tests.rs`. No behaviour change.
 
 ### Documentation
 - `docs/lint.md` lists all 26 checks with their real codes and severities (several were missing or renamed:

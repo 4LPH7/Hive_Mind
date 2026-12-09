@@ -138,6 +138,15 @@ Review and trust changed Codex hooks in Codex's `/hooks` screen before relying o
 
 SessionStart adds relevant playbook lessons. Stop asks for an ACE checkpoint after enough tool calls and edits; `HIVE_ACE_DISABLE=1` turns off that prompt.
 
+## Frontend skill (optional)
+
+Copy `skills/polish/` to `~/.claude/skills/`, `~/.codex/skills/` and `~/.gemini/antigravity/skills/`.
+Agents load it for any UI work. Its gate needs no install:
+
+```bash
+python -I ~/.claude/skills/polish/scripts/slopcheck.py src/
+```
+
 ## Maintenance
 
 | When | Command |

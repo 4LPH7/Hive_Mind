@@ -5,10 +5,12 @@ pub const VERSION: &str = concat!(env!("CARGO_PKG_VERSION"), "+", env!("HIVE_GIT
 pub mod ace;
 pub mod artifact;
 pub mod bench;
+pub mod chunk;
 pub mod codex;
 pub mod common;
 pub mod eval;
 pub mod exposure;
+pub mod fusion;
 pub mod governance;
 pub mod graph;
 pub mod hooks;

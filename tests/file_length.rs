@@ -9,11 +9,7 @@ const MAX_LINES: usize = 800;
 
 /// Over-limit files and the line count each may not exceed. Never raise a count; delete an entry once its
 /// file is at or under `MAX_LINES`.
-const ALLOWLIST: &[(&str, usize)] = &[
-    ("src/ace.rs", 1413),
-    ("src/main.rs", 849),
-    ("src/mcp/tools.rs", 817),
-];
+const ALLOWLIST: &[(&str, usize)] = &[];
 
 fn collect_rs(dir: &Path, out: &mut Vec<PathBuf>) {
     for entry in fs::read_dir(dir).expect("read src directory") {

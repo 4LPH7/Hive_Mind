@@ -152,6 +152,73 @@ fn vault_with(tag: &str, files: &[(&str, &str)]) -> (Index, PathBuf) {
     (idx, dir)
 }
 
+/// A long multi-topic note is indexed per section: the one section that answers ranks the note first (indexed
+/// whole, its length buried it), it comes back once, and an index from before the chunker is rebuilt once.
+#[test]
+fn test_long_note_sections_are_found_once_and_old_index_is_rechunked() {
+    let mut journal = String::from("# 2026-12-01\n");
+    for i in 0..30 {
+        journal.push_str(&format!(
+            "## 10:{i:02} claude - demo | build\nroutine work on the parser and the build scripts today, tests pass, nothing else\n"
+        ));
+    }
+    journal.push_str("## 11:00 claude - demo | fix\nzanzibar ferry timetable parser fixed\n");
+    let (mut idx, dir) = vault_with(
+        "chunks",
+        &[
+            ("journal.md", journal.as_str()),
+            (
+                "ferry.md",
+                "# Boats\nferry ferry notes about boats and ferry docks",
+            ),
+        ],
+    );
+    let rows_of = |idx: &Index, p: &str| -> i64 {
+        idx.conn
+            .query_row("SELECT count(*) FROM notes_fts WHERE path = ?1", [p], |r| {
+                r.get(0)
+            })
+            .unwrap()
+    };
+    assert!(rows_of(&idx, "journal.md") > 1, "a long note is chunked");
+    let hits = idx.search("zanzibar ferry", "", 5, "all").unwrap();
+    let paths: Vec<&str> = hits.iter().map(|h| h.path.as_str()).collect();
+    assert_eq!(
+        paths,
+        ["journal.md", "ferry.md"],
+        "best chunk wins, one row per note"
+    );
+    assert!(
+        hits[0].snippet.contains("zanzibar"),
+        "snippet from the matching chunk"
+    );
+
+    // simulate an index built before chunking: one whole row, no marker
+    idx.conn
+        .execute_batch(
+            "DELETE FROM notes_fts WHERE path = 'journal.md';
+             INSERT INTO notes_fts VALUES('journal.md', 'whole', '', 'whole note');
+             DELETE FROM index_meta;",
+        )
+        .unwrap();
+    drop(idx);
+    let mut idx = Index::new(Some(dir.clone()), Some(dir.join("t.sqlite"))).unwrap();
+    idx.refresh(true).unwrap();
+    assert!(rows_of(&idx, "journal.md") > 1, "rebuilt with chunks");
+    drop(idx);
+    let _ = fs::remove_dir_all(&dir);
+}
+
+/// One dominant hub hit must not cut a relevant hit inside the top five (offmesh ADR 0002 regression:
+/// raw scores 8.7 / 5.1 / 4.2 / 2.4, the ADR at 0.27 of the top fell under the 0.30 ratio).
+#[test]
+fn test_autocut_keeps_top_five_then_applies_ratio() {
+    assert_eq!(autocut_len(&[8.7, 5.1, 4.2, 2.4, 2.2, 2.0]), 5);
+    assert_eq!(autocut_len(&[10.0, 9.0, 8.0, 7.0, 6.0, 5.0, 1.0]), 6);
+    assert_eq!(autocut_len(&[1.0, 0.1]), 2);
+    assert_eq!(autocut_len(&[]), 0);
+}
+
 /// A note matching every query word beats one that repeats a single word in its title and body.
 #[test]
 fn test_query_coverage_outranks_single_term_repetition() {

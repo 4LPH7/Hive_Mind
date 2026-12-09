@@ -17,6 +17,8 @@ pub const STATUS_PRIOR: &[(&str, f64)] = &[("superseded", 0.3), ("archived", 0.4
 
 pub const PROJECT_BOOST: f64 = 2.0;
 pub const AUTOCUT_RATIO: f64 = 0.30;
+/// Hits always kept before the ratio cut, so one dominant hub note cannot hide the rest of the top k.
+pub const AUTOCUT_MIN_KEEP: usize = 5;
 pub const REFRESH_EVERY_S: f64 = 2.0;
 /// A refresh waits this many times the last vault walk (if that exceeds REFRESH_EVERY_S): listing a 20k-note
 /// vault takes ~3 s on Windows, and walking it before every search made each one cost that much.
@@ -51,21 +53,17 @@ pub fn skip_dir(name: &str, at_vault_root: bool) -> bool {
 }
 
 pub fn type_prior(t: &str) -> f64 {
-    for &(k, v) in TYPE_PRIOR {
-        if k == t {
-            return v;
-        }
-    }
-    1.0
+    TYPE_PRIOR
+        .iter()
+        .find(|(k, _)| *k == t)
+        .map_or(1.0, |(_, v)| *v)
 }
 
 pub fn status_prior(s: &str) -> f64 {
-    for &(k, v) in STATUS_PRIOR {
-        if k == s {
-            return v;
-        }
-    }
-    1.0
+    STATUS_PRIOR
+        .iter()
+        .find(|(k, _)| *k == s)
+        .map_or(1.0, |(_, v)| *v)
 }
 
 pub use crate::note::parse_note;
@@ -204,7 +202,8 @@ impl Index {
     }
 
     fn init_schema(conn: &Connection) -> Result<(), String> {
-        db::init_schema(conn, SCHEMA)
+        db::init_schema(conn, SCHEMA)?;
+        db::ensure_chunker(conn, crate::chunk::CHUNKER_VERSION)
     }
 
     pub fn in_memory() -> Result<Self, String> {
@@ -414,11 +413,14 @@ impl Index {
                 .collect();
             let meta_text = format!("{} {} {}", project, ntype, rel_words.join(" "));
 
-            tx.execute(
-                "INSERT INTO notes_fts VALUES(?,?,?,?)",
-                params![&rel, &title, &meta_text, &body],
-            )
-            .map_err(|e| e.to_string())?;
+            for c in crate::chunk::chunks(&body) {
+                let chunk_meta = format!("{meta_text} {}", c.heading);
+                tx.execute(
+                    "INSERT INTO notes_fts VALUES(?,?,?,?)",
+                    params![&rel, &title, chunk_meta.trim_end(), &c.text],
+                )
+                .map_err(|e| e.to_string())?;
+            }
 
             changed += 1;
         }
@@ -462,8 +464,7 @@ impl Index {
         .map_err(e)?;
         if !missing.is_empty() {
             // One pass over the FTS table (its path column has no index).
-            let mut todo: Vec<(String, String, String)> = Vec::new();
-            {
+            let todo: Vec<(String, String, String)> = {
                 let mut stmt = tx
                     .prepare("SELECT path, title, body FROM notes_fts")
                     .map_err(e)?;
@@ -476,12 +477,14 @@ impl Index {
                         ))
                     })
                     .map_err(e)?;
-                for (path, title, body) in rows.flatten() {
-                    if missing.contains_key(&path) {
-                        todo.push((path, title, body));
-                    }
+                let mut by_path: HashMap<String, (String, String)> = HashMap::new();
+                for (path, title, body) in rows.flatten().filter(|r| missing.contains_key(&r.0)) {
+                    // a chunked note has several rows: embed them rejoined
+                    let note = by_path.entry(path).or_insert((title, String::new()));
+                    note.1.push_str(&body);
                 }
-            }
+                by_path.into_iter().map(|(p, (t, b))| (p, t, b)).collect()
+            };
             let texts: Vec<String> = todo.iter().map(|(_, t, b)| format!("{t}\n{b}")).collect();
             let vecs = crate::semantic::embed(&texts);
             for ((path, _, body), v) in todo.iter().zip(vecs) {
@@ -627,9 +630,12 @@ impl Index {
                     },
                 )
                 .map_err(|e| e.to_string())?;
+            // rows come best-first; a long note has one row per chunk, so keep its best chunk only
             for (c, rowid) in rows.flatten() {
-                rowids.insert(c.path.clone(), rowid);
-                cands.push(c);
+                if !rowids.contains_key(&c.path) {
+                    rowids.insert(c.path.clone(), rowid);
+                    cands.push(c);
+                }
             }
         }
         let coverage: HashMap<String, f64> = rowids
@@ -663,10 +669,8 @@ impl Index {
                 .unwrap_or(std::cmp::Ordering::Equal)
         });
 
-        if !hits.is_empty() {
-            let floor = AUTOCUT_RATIO * hits[0].score;
-            hits.retain(|h| h.score >= floor);
-        }
+        let keep = autocut_len(&hits.iter().map(|h| h.score).collect::<Vec<_>>());
+        hits.truncate(keep);
 
         // ADR 0012: the model is consulted only when BM25 is weak (no hit, or the best hit covers too little of
         // the query); confident keyword queries never load it.
@@ -773,13 +777,19 @@ impl Index {
                 ))
             })
             .map_err(|e| e.to_string())?;
-
-        let mut out = Vec::new();
-        for r in rows.flatten() {
-            out.push(r);
-        }
-        Ok(out)
+        Ok(rows.flatten().collect())
     }
+}
+
+/// How many score-sorted hits survive autocut: the first `AUTOCUT_MIN_KEEP`, then those within `AUTOCUT_RATIO` of the best.
+fn autocut_len(scores: &[f64]) -> usize {
+    let Some(&top) = scores.first() else { return 0 };
+    let floor = AUTOCUT_RATIO * top;
+    scores
+        .iter()
+        .enumerate()
+        .take_while(|&(i, &s)| i < AUTOCUT_MIN_KEEP || s >= floor)
+        .count()
 }
 
 #[cfg(test)]
