@@ -26,6 +26,14 @@ GENERIC_FONTS = {"serif", "sans-serif", "monospace", "cursive", "fantasy", "syst
                  "inherit", "initial", "unset", "emoji", "math", "fangsong", "segoe ui", "helvetica neue",
                  "helvetica", "arial", "roboto", "apple color emoji", "segoe ui emoji", "noto color emoji"}
 
+# Unslop: marketing phrasing models default to; visible copy only, never code or attributes.
+AI_PHRASES = re.compile(
+    r"\b(unlock\w*|seamless(?:ly)?|elevate[sd]?|supercharg\w*|game[- ]chang\w*|revolutioni[sz]\w*|delve\w*|"
+    r"leverag\w*|empower\w*|cutting[- ]edge|next[- ]level|effortless(?:ly)?|world[- ]class|unleash\w*|"
+    r"harness the power|in today's fast[- ]paced|streamlin\w*|synerg\w*|transform your)\b", re.I)
+VISIBLE_TEXT = re.compile(r">([^<>{}]+)<")
+GRID_OF_3 = re.compile(r"\b(?:\w+:)?grid-cols-3\b|repeat\(\s*3\s*,")
+CARD_CLASS = re.compile(r"""(?:class|className)\s*=\s*["'`{][^"'`]*\bcard\b""")
 EMOJI = re.compile("[\U0001F300-\U0001FAFF\U00002600-\U000026FF\U00002700-\U000027BF\U0001F000-\U0001F2FF]")
 CSS_BLOCK = re.compile(r"([^{}]+)\{([^{}]*)\}")
 
@@ -55,7 +63,8 @@ def scan_file(path: Path, text: str) -> list[Finding]:
         add("FC01", "ERROR", m.start(), "gradient-clipped text; use weight, size or a solid colour")
 
     if ext in MARKUP:
-        body = re.sub(r"<style\b.*?</style>|<script\b.*?</script>", lambda m: "\n" * m.group().count("\n"),
+        # Blank style/script blocks to same-length spaces so positions (and line numbers) match `text`.
+        body = re.sub(r"<style\b.*?</style>|<script\b.*?</script>", lambda m: re.sub(r"[^\n]", " ", m.group()),
                       text, flags=re.S | re.I) if ext in {".html", ".htm"} else text
         for m in EMOJI.finditer(body):
             add("FC02", "ERROR", m.start(), f"emoji/glyph {m.group()!r} used in UI; use a real icon or none")
@@ -115,6 +124,15 @@ def scan_file(path: Path, text: str) -> list[Finding]:
         arrows = list(re.finditer(r"→|↗|&rarr;|&nearr;", text))
         if len(arrows) >= 3:
             add("FC15", "WARN", arrows[0].start(), f"{len(arrows)} decorative arrows; keep one where direction matters")
+        phrases = [(seg.start(1) + m.start(), m.group().lower())
+                   for seg in VISIBLE_TEXT.finditer(body) for m in AI_PHRASES.finditer(seg.group(1))]
+        if phrases:
+            words = ", ".join(dict.fromkeys(w for _, w in phrases))
+            add("FC18", "WARN", phrases[0][0], f"AI marketing phrasing ({words}); say what it does in plain words")
+        cards = list(CARD_CLASS.finditer(text))
+        if len(cards) >= 3 and GRID_OF_3.search(text):
+            add("FC19", "WARN", cards[0].start(), f"{len(cards)} cards in a 3-column grid; the stock feature row, "
+                "give each claim its own composition")
     return out
 
 

@@ -7,7 +7,8 @@ description: >-
   redesign), Anthropic frontend-design (subject-grounded plan, generic-default check), tasteskill v2
   (inventory, argument, idea sentence, look-and-fix loop), Hallmark (pre-flight scan, 8 component states,
   honest content, pre-emit critique), antislop-ui and UI UX Pro Max (tells, a11y, touch) and
-  make-interfaces-feel-better (polish details, review format). Use whenever you write or change HTML, CSS,
+  make-interfaces-feel-better (polish details, review format), and queries the installed ui-ux-pro-max data
+  (palettes, font pairings, styles, UX guidelines, 22 stacks) through scripts/uiux.py. Use whenever you write or change HTML, CSS,
   JSX/TSX, Vue, Svelte or Astro UI, or the user says a page looks generic, AI-made, off, bland, cluttered, or
   asks to make it look good, premium, polished, or to critique/audit a UI. Also triggers when the user says
   just "polish" or "/polish": run this skill's full workflow on the UI in scope (formerly frontend-craft).
@@ -33,7 +34,8 @@ Three ideas carry the whole skill:
 Files: [references/rules.md](references/rules.md) (every rule, by tier) ·
 [references/workflow.md](references/workflow.md) (step detail, examples) ·
 [references/review.md](references/review.md) (critique rubric and report format) ·
-`scripts/slopcheck.py` (deterministic gate, stdlib Python, no install).
+`scripts/slopcheck.py` (deterministic gate, stdlib Python, no install) ·
+`scripts/uiux.py` (stack detection and ui-ux-pro-max data lookups; finds that skill in any agent's folder).
 
 ## 0. Route the request (always first)
 
@@ -44,7 +46,7 @@ Decide scope and mode in one line before anything else, and say it: *"Scope: pag
 | **New page** | landing, site, portfolio, one-pager, "build me a page" | Full run, steps 1-10 |
 | **App screen** | dashboard, admin, settings, inbox, editor, table views | Full run with Operate rules (see Modes) |
 | **Component** | one element: button, card, modal, input, nav, a single section | Steps 1, 3, 6, 7, 8 only; all 8 states required |
-| **Refine** | polish, fix spacing, make bolder/quieter, feels off | Refinement rules below, then 7-8 |
+| **Refine** | polish, fix spacing, make bolder/quieter, distill (cut to what carries a claim), feels off | Refinement rules below, then 7-8 |
 | **Redesign** | restyle, redo, "looks generic" on existing UI | Record before, then full run inside existing stack |
 | **Review / audit** | critique, audit, review this UI | Steps 1, 7, 8 only; **do not edit**; report per review.md |
 
@@ -65,7 +67,9 @@ Decide scope and mode in one line before anything else, and say it: *"Scope: pag
 Read the project before asking anything: existing `DESIGN.md` / `PRODUCT.md` / `tokens.css` / Tailwind
 theme / `:root` tokens, font loading, motion libraries in `package.json`, framework, and what imagery truly
 exists. **An existing design system or brand wins over everything in this skill** except the bans. Report
-findings in 3-6 lines with file citations, and what you will preserve.
+findings in 3-6 lines with file citations, and what you will preserve. Detect the stack with
+`python -I <skill>/scripts/uiux.py --detect-stack <project root>`; on `unknown`, name the stack from the
+files or ask, never assume one.
 
 Then settle three facts: **audience**, **the one action** the surface must drive, **tone** as an extreme
 (editorial, brutalist, soft, utilitarian, luxury, playful, technical, austere; "clean and modern" is not a
@@ -83,6 +87,22 @@ delete any section without one. This kills the stock hero-logos-3 features-testi
 
 ### 3. Plan the system (before code)
 
+**Pull candidates from data first** (new pages, redesigns, app screens), with 2-5 terms from the inventory
+and tone, never private project data:
+
+```bash
+python -I <skill>/scripts/uiux.py "<product> <industry> <tone>" --design-system --project-name "<Name>"
+python -I <skill>/scripts/uiux.py "<tone> <material>" --domain color     # or typography, style
+```
+
+Treat the output as a shortlist, not the answer: it returns category-typical picks (the average this skill
+exists to beat), so each palette, font pair and style still passes step 4's generic-default and competitor
+tests, and its landing-section order never replaces step 2's argument. Keep its anti-patterns and contrast
+notes. An existing design system or `design-system/*/MASTER.md` wins; persist only with the user's yes
+(`--persist --output-dir <root>`); `--force` is refused. Spell flags long (`--project-name`, not `-p`): shell guards read `python ... -p` as
+inline code. If uiux.py exits 2 (not installed), continue and
+say so in the report.
+
 A compact token plan, written down:
 
 - **Colour:** 4-6 named values (OKLCH or hex) as roles: one ground, one ink, one accent, at most one or two
@@ -92,6 +112,12 @@ A compact token plan, written down:
 - **Layout:** one-sentence concept plus an ASCII wireframe of the hero and each section; alignment decided
   (left by default, centre at most one moment).
 - **Principles:** 2-3 sentences on what makes this surface unmistakably this subject's.
+
+**Save the context (Impeccable `init`)** so the next run and every other agent start from decisions, not
+defaults: when the project has no `PRODUCT.md` / `DESIGN.md`, write them at its root (`PRODUCT.md`:
+audience, the one action, tone, inventory, argument, sample content still to replace; `DESIGN.md`: the
+token plan, type scale, layout concept, principles, idea sentence, rejected defaults). Update them on a
+redesign; on refine, read them and keep to them. Never overwrite one you did not write without saying so.
 
 ### 4. Generic-default check and the idea
 
@@ -132,6 +158,9 @@ Motion off in your head; a page that needs animation to look finished is not fin
 6. **Polish details** from [rules.md § Polish](references/rules.md#tier-3-polish-details): concentric
    radii, tabular numbers, `text-wrap: balance`, press scale 0.96, exact transition properties, 44px hit
    areas, themed selection/focus/scrollbars.
+7. **Look it up, don't guess:** for each tricky component or interaction, query the outcome first, then the
+   stack: `uiux.py "error summary validation" --domain ux`, then `uiux.py "<component> <issue>" --stack
+   <detected>`. One intent and 2-5 terms per query; retry once narrower; on a miss say no match was found.
 
 **Refine** keeps the incumbent identity, copy, behaviour and everything outside scope. **Redesign** keeps
 product truth, content, function and the stack, and replaces the look; never polish a look you were asked
@@ -144,7 +173,9 @@ python -I <skill>/scripts/slopcheck.py <files or folder>          # exit 1 = err
 python -I <skill>/scripts/slopcheck.py <path> --json              # machine-readable
 ```
 
-Fix every `ERROR`. Treat each `WARN` as wrong unless you can defend it to a designer in one sentence (the
+It covers 19 rules, including FC18 (AI marketing phrasing such as "unlock", "seamless", "elevate" in visible
+copy: rewrite it as what the thing does) and FC19 (three cards in a 3-column grid). Fix every `ERROR`.
+Treat each `WARN` as wrong unless you can defend it to a designer in one sentence (the
 brief asked for it, or it carries real information). Then render the real page in a browser at **1440, 768
 and 390 px** (and 320 for components) and check: no horizontal scroll, headlines within 2 lines, body text
 16px+ at full ink, contrast 4.5:1 body / 3:1 large, focus visible, nothing overlapping a headline.
@@ -154,7 +185,8 @@ and 390 px** (and 320 for components) and check: no horizontal scroll, headlines
 Open the screenshots. Score with [review.md](references/review.md) (hierarchy, specificity, execution,
 restraint, states, accessibility, 1-5 each); anything under 3 forces a fix. Fix the top three problems,
 render again, look again. Three rounds at most. **If a problem is visible in a screenshot it is real,
-whatever the code says.**
+whatever the code says.** For app screens and native/mobile UI, also walk ui-ux-pro-max's
+`references/pro-rules.md` pre-delivery checklist (path from `uiux.py --where`).
 
 ### 9. Motion last
 
@@ -171,8 +203,8 @@ script; every move collapses under `prefers-reduced-motion: reduce`. Render once
 Before saying done, all of these must be true: slopcheck shows 0 errors on the final files; you looked at
 every width after the last change; the critique of the last round is written down. Then tell the user in a
 few lines: scope and mode, the idea sentence, palette and type picked and why, scores from the last round
-and what still falls short, sample content to replace, credits for found images, and **any check you did
-not run, named as not run**.
+and what still falls short, sample content to replace, credits for found images, the data lookups you ran
+(or that ui-ux-pro-max was missing), and **any check you did not run, named as not run**.
 
 ## Hard bans (no brief earns these back)
 
@@ -193,4 +225,6 @@ dosed (rules.md gives each dose cap).
 Deeper single-purpose skills remain available and agree with this one: `impeccable` sub-commands
 (`critique`, `audit`, `polish`, `bolder`, `quieter`, `animate`) for a focused pass, `design-taste-frontend`
 when its Node scripts are available for direction dealing and the browser inspector, and
-`make-interfaces-feel-better` for a detail review. Use them as tools inside this run, not as a second run.
+`make-interfaces-feel-better` for a detail review, and `ui-ux-pro-max` only through `scripts/uiux.py`
+(its own SKILL.md paths break outside a plugin install). Use them as tools inside this run, not as a second
+run.
