@@ -19,6 +19,13 @@ pub fn write(
     now: i64,
 ) -> Result<PathBuf, String> {
     let project = crate::common::validate_slug(project)?;
+    if !crate::lint::ALLOWED_AGENT.contains(&agent) {
+        return Err(format!(
+            "codex: agent {agent:?} is not one of {:?}, so hive lint would reject the note; \
+             set HIVE_AGENT to the agent writing it",
+            crate::lint::ALLOWED_AGENT
+        ));
+    }
     let (sha, text) = render(&project, rec, agent, session, date);
     let lines = text.lines().count();
     let (kind, max_lines) = if rec.status.is_some() {

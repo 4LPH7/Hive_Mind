@@ -46,10 +46,25 @@ fn test_rejects_bad_records() {
     let conn = Connection::open_in_memory().unwrap();
     let tmp = std::env::temp_dir().join(format!("hive-codex-bad-{}", std::process::id()));
     let mut rec = parse(REC).unwrap();
-    assert!(write(&tmp, &conn, "../x", &rec, "a", "s", "2026-11-25", 0).is_err());
+    assert!(write(&tmp, &conn, "../x", &rec, "claude", "s", "2026-11-25", 0).is_err());
     rec.open_threads = vec!["x".to_string(); 40];
-    assert!(write(&tmp, &conn, "demo", &rec, "a", "s", "2026-11-25", 0).is_err());
+    assert!(write(&tmp, &conn, "demo", &rec, "claude", "s", "2026-11-25", 0).is_err());
     assert!(!tmp.join("codices").exists());
+}
+
+#[test]
+fn test_refuses_an_agent_that_lint_rejects() {
+    // the note's `agent:` must pass hive lint; "unknown" used to be written and then flagged as an ERROR
+    let conn = Connection::open_in_memory().unwrap();
+    let tmp = std::env::temp_dir().join(format!("hive-codex-agent-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&tmp);
+    let rec = parse(REC).unwrap();
+    for bad in ["unknown", "cursor", ""] {
+        let err = write(&tmp, &conn, "demo", &rec, bad, "s", "2026-11-25", 0).unwrap_err();
+        assert!(err.contains("HIVE_AGENT"), "{err}");
+    }
+    assert!(!tmp.join("codices").exists());
+    assert!(crate::trace::active(&conn, "demo", 0).unwrap().is_empty());
 }
 
 #[test]

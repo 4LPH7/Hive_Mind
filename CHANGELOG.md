@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+- `hive codex write` / `hive handoff write` no longer write `agent: unknown`, which `hive lint` rejects as an
+  ERROR. Claude Code is now also detected from `CLAUDECODE` and `CLAUDE_CODE_SESSION_ID` (some of its shells have
+  no `CLAUDE_PROJECT_DIR`), and a record whose agent is not one of lint's allowed values is refused before
+  anything is written, with a hint to set `HIVE_AGENT`.
+
 ### Documentation
 - `docs/lint.md` lists all 26 checks with their real codes and severities (several were missing or renamed:
   `memory-missing-what-it-is` is ERROR, `stale-memory`, `duplicate-basename`, `superseded-adr-missing-link`, plus

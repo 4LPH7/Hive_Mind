@@ -132,17 +132,32 @@ pub fn detect_agent() -> String {
     if let Ok(a) = std::env::var("HIVE_AGENT") {
         return a;
     }
-    if std::env::var("CLAUDE_PROJECT_DIR").is_ok() || std::env::var("CLAUDE_ENV_FILE").is_ok() {
-        return "claude".to_string();
-    }
-    if std::env::var("CODEX_HOME").is_ok() || std::env::var("CODEX_SESSION").is_ok() {
-        return "codex".to_string();
-    }
-    if std::env::var("ANTIGRAVITY_CONFIG_DIR").is_ok() || std::env::var("GEMINI_CONFIG_DIR").is_ok()
-    {
-        return "antigravity".to_string();
-    }
-    "unknown".to_string()
+    env_agent(|k| std::env::var_os(k).is_some()).to_string()
+}
+
+/// The agent whose environment markers are set. Every Claude Code shell sets `CLAUDECODE` and
+/// `CLAUDE_CODE_SESSION_ID`; `CLAUDE_PROJECT_DIR` is missing in some of them.
+fn env_agent(is_set: impl Fn(&str) -> bool) -> &'static str {
+    const MARKERS: &[(&str, &[&str])] = &[
+        (
+            "claude",
+            &[
+                "CLAUDECODE",
+                "CLAUDE_CODE_SESSION_ID",
+                "CLAUDE_PROJECT_DIR",
+                "CLAUDE_ENV_FILE",
+            ],
+        ),
+        ("codex", &["CODEX_HOME", "CODEX_SESSION"]),
+        (
+            "antigravity",
+            &["ANTIGRAVITY_CONFIG_DIR", "GEMINI_CONFIG_DIR"],
+        ),
+    ];
+    MARKERS
+        .iter()
+        .find(|(_, keys)| keys.iter().any(|k| is_set(k)))
+        .map_or("unknown", |(agent, _)| agent)
 }
 
 /// ADR 0011: bullet ids are scope-local, so inject/context/cite rows store `scope:id`.
@@ -563,6 +578,17 @@ mod tests {
         assert_eq!(entries[0].duration_ms, 12.34);
 
         let _ = fs::remove_file(tmp);
+    }
+
+    #[test]
+    fn test_env_agent_reads_every_claude_code_marker() {
+        // a Claude Code shell without CLAUDE_PROJECT_DIR still sets CLAUDECODE and CLAUDE_CODE_SESSION_ID
+        for key in ["CLAUDECODE", "CLAUDE_CODE_SESSION_ID", "CLAUDE_PROJECT_DIR"] {
+            assert_eq!(env_agent(|k| k == key), "claude", "{key}");
+        }
+        assert_eq!(env_agent(|k| k == "CODEX_HOME"), "codex");
+        assert_eq!(env_agent(|k| k == "GEMINI_CONFIG_DIR"), "antigravity");
+        assert_eq!(env_agent(|_| false), "unknown");
     }
 
     #[test]
