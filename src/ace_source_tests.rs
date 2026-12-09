@@ -125,13 +125,21 @@ fn test_linked_worktree_is_not_a_repo_root() {
     let _ = std::fs::remove_dir_all(&base);
 }
 
-/// A lookup that does not finish in time is an error that names the timeout, never a silent pass.
+/// A git lookup that does not finish in time is an error that names the timeout, never a silent pass. The
+/// child waits on a stdin that stays open, so it cannot finish first (a zero timeout raced a fast git on CI).
 #[test]
 fn test_repo_root_timeout_is_an_error() {
     let base = fresh_base("timeout");
     let dir = base.join("repo");
     init_repo(&dir);
-    let err = repo_root_within(&dir, std::time::Duration::ZERO).unwrap_err();
+    let mut child = crate::ledger::git_command(&dir)
+        .args(["hash-object", "--stdin"])
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::null())
+        .spawn()
+        .unwrap();
+    let wait = std::time::Duration::from_millis(50);
+    let err = crate::ledger::wait_bounded(&mut child, wait, &dir).unwrap_err();
     assert!(err.contains("timed out"), "{err}");
     let _ = std::fs::remove_dir_all(&base);
 }
