@@ -55,7 +55,7 @@ before it repeats the mistake:
 |---|---|---|
 | **Retrieval** | BM25 over SQLite FTS5 (titles weighted x5, ADRs and memory boosted, long notes indexed per section, weak tail cut), multi-query reciprocal rank fusion of agent rewrites, Personalized PageRank over [graphify](https://docs.graphify.com) code graphs, packed to a token budget | `src/index.rs`, `src/chunk.rs`, `src/fusion.rs`, `src/graph.rs`, `src/packer.rs` |
 | **Stigmergy** | Agents leave `DEAD_END`, `RECENT_FIX` and `HOT_FILE` traces that decay by half-life. Only a *different* real session can reinforce one | `src/trace.rs` |
-| **Codices** | Session checkpoints become immutable notes sealed with `content_sha256`. Editing one is a lint `ERROR` | `src/codex.rs` |
+| **Codices** | Session checkpoints become immutable notes sealed with `content_sha256`. Editing one is a lint `ERROR`, and only intact, sealed codices with `status: active` feed `hive_context` (set `status: archived` to close one) | `src/codex.rs` |
 | **Handoffs** | Role-aware, token-bounded transfer of outcomes, completed steps, files, dead ends and open threads | `hive handoff`, `src/codex.rs` |
 | **Concise output** | Search, graph and lint return short results by default; full detail on request | `src/mcp/tools.rs` |
 | **Artifact offload** | Large MCP results are secret-scrubbed and cached outside the vault and project repositories; files older than 7 days are purged on write | `src/artifact.rs` |
@@ -245,7 +245,7 @@ over MCP only reads local skills: it never starts a process, so registry search 
 
 | Tool | Returns |
 |---|---|
-| `hive_context(project, task?, rewrites?, budget=1500, handoff?)` | **Call first.** Active-work row, `_memory.md` (framed as untrusted), ADRs, canonical playbook lessons, live traces, codex dead ends, matching notes and ranked code symbols. `rewrites` (up to 3 keyword rewordings of `task`) are fused into the task-notes search like `hive_search`. `handoff` selects one bounded, untrusted handoff envelope |
+| `hive_context(project, task?, rewrites?, budget=1500, handoff?)` | **Call first.** Active-work row, `_memory.md`, ADRs, canonical playbook lessons, live traces, codex dead ends, matching notes and ranked code symbols, every vault-derived part quoted as untrusted text. `rewrites` (up to 3 keyword rewordings of `task`) are fused into the task-notes search like `hive_search`. `handoff` selects one bounded, untrusted handoff envelope |
 | `hive_search(query, project?, scope?, rewrites?, limit=8, detail?)` | BM25 over every note (long notes per section), project-isolated by default; quarantined items never appear. `rewrites`: up to 3 keyword rewordings of a plain-language question, fused with the query by reciprocal rank |
 | `hive_graph(repo, query, limit=15, detail?)` | Code-graph neighbourhood with `file:line`, edges, related notes and staleness |
 | `hive_skill(task)` | Best-matching local skill instructions (remote search and install: CLI only) |
