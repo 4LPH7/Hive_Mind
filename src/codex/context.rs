@@ -25,7 +25,7 @@ pub(super) fn sections(text: &str) -> std::collections::HashMap<String, Vec<Stri
     out
 }
 
-/// CODEX-03: Dead ends + Open threads from the newest codices whose Files overlap the task.
+/// CODEX-03: Dead ends + Open threads from the newest readable codices whose Files overlap the task.
 pub fn context_section(vault: &Path, project: &str, task: &str) -> String {
     let want = crate::trace::words(task);
     let folder = vault.join("codices").join(project);
@@ -49,6 +49,10 @@ pub fn context_section(vault: &Path, project: &str, task: &str) -> String {
         let Ok(text) = std::fs::read_to_string(note) else {
             continue;
         };
+        // F2: a hand-written, edited, unsealed or archived codex never reaches agents
+        if !super::note::readable(&text) {
+            continue;
+        }
         let secs = sections(&text);
         let files = secs.get("Files").map(|f| f.join(" ")).unwrap_or_default();
         if crate::trace::words(&files).is_disjoint(&want) {

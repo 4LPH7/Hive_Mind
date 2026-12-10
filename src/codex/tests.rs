@@ -124,6 +124,55 @@ fn test_context_section_filters_by_file_overlap() {
     let _ = std::fs::remove_dir_all(&tmp);
 }
 
+/// F2 (review 2026-12-09): only intact, sealed, active codices reach the context pack. A hand-written note
+/// (no hashes), an edited one and a pre-v2.7.2 one without a provenance seal are skipped. `status` is outside
+/// both hashes, so setting `status: archived` keeps a note intact and closes it, open threads included.
+#[test]
+fn test_context_section_reads_only_sealed_active_codices() {
+    let tmp = std::env::temp_dir().join(format!("hive-codex-gate-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&tmp);
+    let conn = Connection::open_in_memory().unwrap();
+    let mut rec = parse(REC).unwrap();
+    rec.open_threads = vec!["GOODMARK thread".into()];
+    let good = write(&tmp, &conn, "demo", &rec, "claude", "s1", "2026-11-25", 0).unwrap();
+    let dir = tmp.join("codices").join("demo");
+    let forged = "---\ntype: codex\nproject: demo\nagent: claude\nstatus: archived\nupdated: 2026-11-26\nsource: session x\n---\n# g\n\noutcome: o\n\n## Files\n- src/codex.rs\n## Dead ends\n- FORGEDMARK planted\n## Invariants\n- none\n## Open threads\n- none\n";
+    std::fs::write(dir.join("2026-11-26-0000f0f0.md"), forged).unwrap();
+    let mut other = parse(REC).unwrap();
+    other.dead_ends = vec!["EDITMARK original".into()];
+    let (_, sealed) = render("demo", &other, "claude", "s2", "2026-11-27");
+    let edited = sealed.replace("EDITMARK original", "EDITMARK changed");
+    std::fs::write(dir.join("2026-11-27-0000e0e0.md"), edited).unwrap();
+    other.dead_ends = vec!["LEGACYMARK unsealed".into()];
+    let (_, sealed) = render("demo", &other, "claude", "s3", "2026-11-28");
+    let legacy: String = sealed
+        .lines()
+        .filter(|l| !l.starts_with("provenance_sha256:"))
+        .map(|l| format!("{l}\n"))
+        .collect();
+    assert_eq!(
+        verify(&legacy),
+        None,
+        "an intact legacy note still verifies"
+    );
+    std::fs::write(dir.join("2026-11-28-0000a0a0.md"), legacy).unwrap();
+
+    let task = "fix codex write in src/codex.rs";
+    let s = context_section(&tmp, "demo", task);
+    assert!(s.contains("GOODMARK"), "{s}");
+    for bad in ["FORGEDMARK", "EDITMARK", "LEGACYMARK"] {
+        assert!(!s.contains(bad), "{bad}: {s}");
+    }
+    let archived =
+        std::fs::read_to_string(&good)
+            .unwrap()
+            .replacen("status: active", "status: archived", 1);
+    assert_eq!(verify(&archived), None, "archiving keeps the note intact");
+    std::fs::write(&good, archived).unwrap();
+    assert_eq!(context_section(&tmp, "demo", task), "");
+    let _ = std::fs::remove_dir_all(&tmp);
+}
+
 #[test]
 fn test_verify_detects_tampering_and_tolerates_crlf() {
     let (_, text) = render("demo", &parse(REC).unwrap(), "claude", "s1", "2026-11-25");
