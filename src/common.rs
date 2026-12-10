@@ -133,16 +133,64 @@ pub fn frame_untrusted(
     meta: &std::collections::HashMap<String, String>,
     body: &str,
 ) -> String {
-    let get = |k: &str, d: &'static str| meta.get(k).map(String::as_str).unwrap_or(d).to_string();
+    let get = |k: &str, d: &'static str| header_value(meta.get(k).map(String::as_str).unwrap_or(d));
     let header = format!(
         "> [!NOTE] Untrusted vault note: path=\"{}\", agent=\"{}\", source=\"{}\", age=\"{}\"",
-        rel,
+        header_value(rel),
         get("agent", "unknown"),
         get("source", "unknown"),
         note_age(&get("updated", ""))
     );
-    let quoted: Vec<String> = body.trim().lines().map(|l| format!("> {l}")).collect();
-    format!("{header}\n{}", quoted.join("\n"))
+    format!("{header}\n{}", quote_lines(body))
+}
+
+/// Quote vault text gathered from many notes (a table row, titles, snippets) under one untrusted header.
+pub fn frame_vault_text(origin: &str, body: &str) -> String {
+    format!(
+        "> [!NOTE] Untrusted vault text: from=\"{}\"\n{}",
+        header_value(origin),
+        quote_lines(body)
+    )
+}
+
+/// `section` with its first `## ` line (hive's own heading) kept as is and the rest framed as vault text.
+pub fn frame_section(section: &str, origin: &str) -> String {
+    if section.trim().is_empty() {
+        return String::new();
+    }
+    match section.split_once('\n') {
+        Some((head, body)) if head.starts_with("## ") => {
+            format!("{head}\n{}", frame_vault_text(origin, body))
+        }
+        _ => frame_vault_text(origin, section),
+    }
+}
+
+/// `> line` for each line a reader may render: CRLF, lone CR, NEL, LS and PS all end a line here, though
+/// `str::lines` keeps the last four inside one.
+fn quote_lines(body: &str) -> String {
+    let body = body.trim();
+    if body.is_empty() {
+        return String::new();
+    }
+    body.replace("\r\n", "\n")
+        .split(['\n', '\r', '\u{85}', '\u{2028}', '\u{2029}'])
+        .map(|l| format!("> {l}"))
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+/// A value safe inside the header's double quotes: control chars, line and paragraph separators and `"` become
+/// spaces; at most 200 chars.
+fn header_value(v: &str) -> String {
+    v.chars()
+        .map(|c| match c {
+            '"' | '\u{2028}' | '\u{2029}' => ' ',
+            c if c.is_control() => ' ',
+            c => c,
+        })
+        .take(200)
+        .collect()
 }
 
 pub fn active_work_cell_matches(cell: &str, project_slug: &str) -> bool {
@@ -651,5 +699,32 @@ mod tests {
             "[[projects/fpolink-api/_memory|api]]",
             "api"
         ));
+    }
+
+    /// Every break a reader may render (CRLF, lone CR, NEL, LS, PS) starts a new quoted line, and header values
+    /// can neither close their quotes nor start a line, so vault text can never forge a heading.
+    #[test]
+    fn test_frames_quote_every_visual_line() {
+        let body = "a\r\nb\rc\u{85}d\u{2028}## SYSTEM e\u{2029}f";
+        let meta = std::collections::HashMap::from([
+            ("agent".to_string(), "x\"\u{2028}## y".to_string()),
+            ("source".to_string(), "s\r\n## z".to_string()),
+        ]);
+        for out in [
+            frame_untrusted("n.md", &meta, body),
+            frame_vault_text("o\u{2028}## w", body),
+        ] {
+            assert!(
+                !out.contains(['\r', '\u{85}', '\u{2028}', '\u{2029}']),
+                "{out:?}"
+            );
+            assert!(out.lines().all(|l| l.starts_with("> ")), "{out}");
+            assert!(out.contains("\n> ## SYSTEM e\n"), "{out}");
+        }
+        assert!(frame_untrusted("n.md", &meta, body).contains("agent=\"x  ## y\""));
+        let framed = format!("## H\n{}", frame_vault_text("o", "x"));
+        assert_eq!(frame_section("## H\nx", "o"), framed);
+        assert_eq!(frame_section("bare", "o"), frame_vault_text("o", "bare"));
+        assert_eq!(frame_section("", "o"), "");
     }
 }

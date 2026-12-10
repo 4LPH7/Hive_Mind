@@ -1,4 +1,7 @@
-use crate::common::{active_work_cell_matches, default_projects, note_age, slugify, validate_slug};
+use crate::common::{
+    active_work_cell_matches, default_projects, frame_section, frame_vault_text, note_age, slugify,
+    validate_slug,
+};
 use crate::graph::{fmt_node, repo_dir, Graph};
 use crate::index::{parse_note, Index};
 use crate::packer::{default_section_weight, pack, Section};
@@ -121,7 +124,10 @@ fn graph_section(
         }
         Ok((d, g)) => format!(
             "## code graph for this task\n{}",
-            render_graph(idx, &d, &g, task, 12, false)
+            frame_vault_text(
+                "graphify graph",
+                &render_graph(idx, &d, &g, task, 12, false)
+            )
         ),
     }
 }
@@ -254,10 +260,14 @@ pub fn tool_context(
             }
         }
     }
+    // F1: every vault-derived part is quoted under an untrusted header; hive's own headings stay outside
     let active_part = if active_row.is_empty() {
         String::new()
     } else {
-        format!("active-work: {}", active_row)
+        format!(
+            "active-work:\n{}",
+            frame_vault_text("_meta/active-work.md", &active_row)
+        )
     };
     let adr_part = match idx.by_project(&slug, "adr") {
         Ok(adrs) if !adrs.is_empty() => {
@@ -265,13 +275,16 @@ pub fn tool_context(
                 .into_iter()
                 .map(|(p, t, _, _)| adr_line(&p, &t))
                 .collect();
-            format!("## ADRs\n{}", adr_lines.join("\n"))
+            let origin = format!("projects/{slug}/adrs");
+            format!(
+                "## ADRs\n{}",
+                frame_vault_text(&origin, &adr_lines.join("\n"))
+            )
         }
         _ => String::new(),
     };
 
     // 2. Playbook Section
-    let mut playbook_section = String::new();
     let mut scopes = vec!["global".to_string()];
     if slug != "global" {
         scopes.push(slug.clone());
@@ -299,11 +312,8 @@ pub fn tool_context(
             None,
             None,
         );
-        playbook_section = format!(
-            "## Playbook (ACE; note ids you use, run skill hive-ace after substantial work)\n{}",
-            crate::ace::format_rows(&rows)
-        );
     }
+    let playbook_section = playbook_part(&rows);
 
     // 3. Task notes & code graph
     let mut task_notes_section = String::new();
@@ -331,7 +341,10 @@ pub fn tool_context(
                         )
                     })
                     .collect();
-                task_notes_section = format!("## notes for this task\n{}", note_lines.join("\n"));
+                task_notes_section = format!(
+                    "## notes for this task\n{}",
+                    frame_vault_text("vault search", &note_lines.join("\n"))
+                );
             }
         }
 
@@ -355,11 +368,14 @@ pub fn tool_context(
     };
     // CODEX-03: codex dead ends / open threads share the traces slice
     let codex_notes = crate::codex::context_section(&idx.vault, &slug, task);
-    let traces_section = [traces_section, codex_notes]
-        .into_iter()
-        .filter(|s| !s.is_empty())
-        .collect::<Vec<_>>()
-        .join("\n\n");
+    let traces_section = [
+        frame_section(&traces_section, "trace log"),
+        frame_section(&codex_notes, &format!("codices/{slug}")),
+    ]
+    .into_iter()
+    .filter(|s| !s.is_empty())
+    .collect::<Vec<_>>()
+    .join("\n\n");
 
     let others = [
         Section {
@@ -416,6 +432,17 @@ pub fn tool_context(
         budget.saturating_sub(crate::common::est_tokens(&memory_section)),
     );
     Ok(join(&[&memory_section, &rest]))
+}
+
+/// The context pack's playbook part: selected bullets under hive's heading; empty when none were selected.
+fn playbook_part(rows: &[(String, String, crate::ace::Bullet)]) -> String {
+    if rows.is_empty() {
+        return String::new();
+    }
+    format!(
+        "## Playbook (ACE; note ids you use, run skill hive-ace after substantial work)\n{}",
+        frame_vault_text("playbooks", &crate::ace::format_rows(rows))
+    )
 }
 
 /// A repo's folder name, its graph's built-at commit (None when it has no graph) and its HEAD sha.
