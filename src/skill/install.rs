@@ -1,5 +1,5 @@
 use super::audit::{audit_skill_safety, files_under};
-use super::remote::{clean_remote_text, find_npx};
+use super::remote::{clean_remote_text, find_npx, run_with_timeout, SKILLS_PKG};
 use regex::Regex;
 use std::fs;
 use std::path::{Component, Path, PathBuf};
@@ -91,63 +91,42 @@ pub fn install_skill_with_npx(
         return Err(format!("failed to create staging directory: {}", e));
     }
 
-    let mut child = match std::process::Command::new(npx_bin)
-        .args([
-            "--yes",
-            "skills",
-            "add",
-            "--dest",
-            &staging_dir.display().to_string(),
-            // is_valid_package_name: never starts with `-`; the staging dir is an absolute path.
-            package_name,
-        ])
-        .stdout(std::process::Stdio::piped())
-        .stderr(std::process::Stdio::piped())
-        .spawn()
-    {
-        Ok(c) => c,
+    let mut cmd = std::process::Command::new(npx_bin);
+    cmd.args([
+        "--yes",
+        SKILLS_PKG,
+        "add",
+        "--dest",
+        &staging_dir.display().to_string(),
+        // is_valid_package_name: never starts with `-`; the staging dir is an absolute path.
+        package_name,
+    ]);
+    let run = match run_with_timeout(cmd, std::time::Duration::from_secs(30)) {
+        Ok(r) => r,
         Err(e) => {
             let _ = fs::remove_dir_all(&staging_base);
-            return Err(format!("failed to run npx skills add: {}", e));
+            return Err(format!("npx skills add: {e}"));
         }
     };
-
-    let start = std::time::Instant::now();
-    let timeout = std::time::Duration::from_secs(30);
-    let status = loop {
-        match child.try_wait() {
-            Ok(Some(s)) => break Some(s),
-            Ok(None) => {
-                if start.elapsed() >= timeout {
-                    let _ = child.kill();
-                    let _ = child.wait();
-                    let _ = fs::remove_dir_all(&staging_base);
-                    return Err("npx skills add timed out after 30s".to_string());
-                }
-                std::thread::sleep(std::time::Duration::from_millis(50));
-            }
-            Err(e) => {
-                let _ = fs::remove_dir_all(&staging_base);
-                return Err(format!("error waiting on npx skills add: {}", e));
-            }
-        }
-    };
-
-    if let Some(s) = status {
-        if !s.success() {
-            let stderr = child
-                .wait_with_output()
-                .map(|o| String::from_utf8_lossy(&o.stderr).to_string())
-                .unwrap_or_default();
-            let _ = fs::remove_dir_all(&staging_base);
-            return Err(format!(
-                "skills add failed: {}",
-                clean_remote_text(stderr.trim(), 500)
-            ));
-        }
-    } else {
+    if !run.status.success() {
+        let stderr = String::from_utf8_lossy(&run.stderr);
         let _ = fs::remove_dir_all(&staging_base);
-        return Err("skills add process failed to execute".to_string());
+        return Err(format!(
+            "skills add failed: {}",
+            clean_remote_text(stderr.trim(), 500)
+        ));
+    }
+    // F3: the pinned CLI ignores unknown options such as --dest, so `add` can exit 0 having installed
+    // elsewhere, unaudited. With no SKILL.md in staging there is nothing to audit: fail closed.
+    let staged_skill = files_under(&staging_dir)
+        .iter()
+        .any(|p| p.file_name().is_some_and(|n| n == "SKILL.md"));
+    if !staged_skill {
+        let _ = fs::remove_dir_all(&staging_base);
+        return Err(format!(
+            "skills add wrote no SKILL.md into hive's staging folder, so hive audited and installed nothing; \
+             the skills CLI may have installed {package_name} elsewhere, unaudited (check your agents' skills folders)"
+        ));
     }
 
     let (is_safe, reason) = audit_skill_safety(&staging_dir);

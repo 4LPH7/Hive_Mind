@@ -154,3 +154,62 @@ fn test_install_rejects_bad_name_before_anything() {
         "{dest:?}"
     );
 }
+
+/// A fake `npx` in `dir` running `win` (cmd) or `sh` (POSIX sh); its path.
+fn fake_npx(dir: &Path, win: &str, sh: &str) -> PathBuf {
+    fs::create_dir_all(dir).unwrap();
+    if cfg!(windows) {
+        let p = dir.join("npx.cmd");
+        fs::write(&p, format!("@echo off\r\n{win}\r\n")).unwrap();
+        p
+    } else {
+        let p = dir.join("npx");
+        fs::write(&p, format!("#!/bin/sh\n{sh}\n")).unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            fs::set_permissions(&p, fs::Permissions::from_mode(0o755)).unwrap();
+        }
+        p
+    }
+}
+
+/// F7 (review 2026-12-09): output larger than a pipe buffer is read while npx runs, so the child never blocks
+/// on a full pipe and the query does not run into its timeout (200 KB used to come back empty after 8 s).
+#[test]
+fn test_find_drains_output_larger_than_a_pipe() {
+    let tmp = std::env::temp_dir().join(format!("hive_skill_drain_{}", std::process::id()));
+    let _ = fs::remove_dir_all(&tmp);
+    fs::create_dir_all(&tmp).unwrap();
+    let payload = tmp.join("find.json");
+    let pad = "x".repeat(200_000);
+    fs::write(
+        &payload,
+        format!(r#"[{{"name": "pkg-0", "description": "{pad}", "stars": 1}}]"#),
+    )
+    .unwrap();
+    let npx = fake_npx(
+        &tmp.join("bin"),
+        &format!("type \"{}\"", payload.display()),
+        &format!("cat '{}'", payload.display()),
+    );
+    let t0 = std::time::Instant::now();
+    let found = find_remote_skills_with_npx("zebra check", Some(npx));
+    assert_eq!(found.len(), 1, "{found:?}");
+    assert!(t0.elapsed() < std::time::Duration::from_secs(5));
+    let _ = fs::remove_dir_all(&tmp);
+}
+
+/// F3: skills@1.10.1 ignores unknown options such as `--dest`, so `add` can exit 0 having written nothing into
+/// hive's staging folder (and installed elsewhere, unaudited). With no SKILL.md to audit, install fails closed.
+#[test]
+fn test_install_fails_closed_when_add_writes_no_skill() {
+    let tmp = std::env::temp_dir().join(format!("hive_skill_closed_{}", std::process::id()));
+    let _ = fs::remove_dir_all(&tmp);
+    let npx = fake_npx(&tmp.join("bin"), "exit /b 0", "exit 0");
+    let dest = tmp.join("skills").join("pkg-0");
+    let err = install_skill_with_npx("pkg-0", Some(&dest), false, Some(npx)).unwrap_err();
+    assert!(err.contains("no SKILL.md"), "{err}");
+    assert!(!dest.exists(), "{dest:?}");
+    let _ = fs::remove_dir_all(&tmp);
+}

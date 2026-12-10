@@ -1623,6 +1623,92 @@ fn test_mcp_hive_skill_default_spawns_nothing() {
     let _ = std::fs::remove_dir_all(&tmp);
 }
 
+/// F3 (review 2026-12-09): a bare CLI `hive skill <task>` lists remote candidates but never installs one, and
+/// every npx call names the pinned `skills` package. The fake npx logs its argv and answers `find`.
+#[test]
+fn test_cli_hive_skill_never_installs_by_default() {
+    let tmp = std::env::temp_dir().join(format!("hive_skill_default_{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&tmp);
+    let bin = tmp.join("bin");
+    std::fs::create_dir_all(&bin).unwrap();
+    std::fs::create_dir_all(tmp.join("vault")).unwrap();
+    let log = tmp.join("npx-argv.log");
+    let payload = tmp.join("find.json");
+    std::fs::write(
+        &payload,
+        r#"[{"name": "pkg-0", "description": "d", "stars": 1}]"#,
+    )
+    .unwrap();
+    if cfg!(windows) {
+        std::fs::write(
+            bin.join("npx.cmd"),
+            format!(
+                "@echo off\r\necho %*>> \"{}\"\r\nif \"%3\"==\"find\" type \"{}\"\r\n",
+                log.display(),
+                payload.display()
+            ),
+        )
+        .unwrap();
+    } else {
+        let script = bin.join("npx");
+        std::fs::write(
+            &script,
+            format!(
+                "#!/bin/sh\necho \"$@\" >> '{}'\nif [ \"$3\" = find ]; then cat '{}'; fi\n",
+                log.display(),
+                payload.display()
+            ),
+        )
+        .unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
+        }
+    }
+    let fwd = |p: &std::path::Path| p.display().to_string().replace('\\', "/");
+    let cfg = tmp.join("hive.toml");
+    std::fs::write(
+        &cfg,
+        format!(
+            "vault = \"{}\"\ndb = \"{}\"\nledger = \"{}\"\n",
+            fwd(&tmp.join("vault")),
+            fwd(&tmp.join("hive.sqlite")),
+            fwd(&tmp.join("ledger.jsonl"))
+        ),
+    )
+    .unwrap();
+    let cli = std::process::Command::new(env!("CARGO_BIN_EXE_hive"))
+        .args([
+            "--config",
+            cfg.to_str().unwrap(),
+            "skill",
+            "zebra quantum ledger check",
+        ])
+        .current_dir(&tmp)
+        .env("PATH", &bin)
+        .env("HIVE_SESSION_ID", "skill-default-test")
+        .output()
+        .unwrap();
+    let out = format!(
+        "{}{}",
+        String::from_utf8_lossy(&cli.stdout),
+        String::from_utf8_lossy(&cli.stderr)
+    );
+    let argv = std::fs::read_to_string(&log).unwrap_or_default();
+    assert!(argv.contains("skills@1.10.1 find"), "{argv}\n{out}");
+    assert!(
+        !argv.contains(" add "),
+        "installed by default: {argv}\n{out}"
+    );
+    assert!(
+        out.contains("Top remote candidates") && out.contains("`pkg-0`"),
+        "{out}"
+    );
+    assert!(!tmp.join(".agent").exists(), "{out}");
+    let _ = std::fs::remove_dir_all(&tmp);
+}
+
 /// EVAL CI gate: `hive eval` on the synthetic fixture vault must not drop below the pinned baseline.
 #[test]
 fn test_eval_fixture_meets_pinned_baseline() {

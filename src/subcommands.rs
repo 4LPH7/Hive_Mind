@@ -243,10 +243,10 @@ pub enum Commands {
         #[arg(long)]
         coverage: bool,
     },
-    /// Auto-select best skill for task, or discover and install from remote registry
+    /// Auto-select best skill for task, or list remote registry candidates (install only with --auto-install true)
     Skill {
         task: String,
-        #[arg(long, default_value = "true", action = clap::ArgAction::Set)]
+        #[arg(long, default_value = "false", action = clap::ArgAction::Set)]
         auto_install: bool,
         #[arg(long, default_value = "all")]
         scope: String,
