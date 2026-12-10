@@ -30,8 +30,13 @@ fn starts_item(line: &str) -> bool {
             .is_some_and(|(n, _)| !n.is_empty() && n.chars().all(|c| c.is_ascii_digit()))
 }
 
+/// True when a note of `len` bytes may be split into more than one row.
+pub fn may_split(len: usize) -> bool {
+    len > LONG_NOTE_BYTES
+}
+
 pub fn chunks(body: &str) -> Vec<Chunk> {
-    if body.len() <= LONG_NOTE_BYTES {
+    if !may_split(body.len()) {
         return vec![Chunk {
             heading: String::new(),
             text: body.to_string(),

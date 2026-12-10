@@ -203,13 +203,17 @@ impl Index {
 
     fn init_schema(conn: &Connection) -> Result<(), String> {
         db::init_schema(conn, SCHEMA)?;
+        db::ensure_chunk_marks(conn)?;
         db::ensure_chunker(conn, crate::chunk::CHUNKER_VERSION)
     }
 
     pub fn in_memory() -> Result<Self, String> {
         let conn = Connection::open_in_memory().map_err(|e| e.to_string())?;
-        conn.execute_batch(&format!("PRAGMA user_version=4; {SCHEMA}"))
-            .map_err(|e| e.to_string())?;
+        conn.execute_batch(&format!(
+            "PRAGMA user_version=4; {SCHEMA} {}",
+            db::CHUNK_MARKS
+        ))
+        .map_err(|e| e.to_string())?;
 
         Ok(Self {
             vault: PathBuf::from("."),
@@ -265,26 +269,9 @@ impl Index {
         }
         self.last_refresh = Some(now);
 
-        let mut known: HashMap<String, (f64, i64, String)> = HashMap::new();
-        {
-            let mut stmt = self
-                .conn
-                .prepare("SELECT path, mtime, size, sha256 FROM notes")
-                .map_err(|e| e.to_string())?;
-            let rows = stmt
-                .query_map([], |row| {
-                    Ok((
-                        row.get::<_, String>(0)?,
-                        row.get::<_, f64>(1)?,
-                        row.get::<_, i64>(2)?,
-                        row.get::<_, String>(3)?,
-                    ))
-                })
-                .map_err(|e| e.to_string())?;
-            for r in rows.flatten() {
-                known.insert(r.0, (r.1, r.2, r.3));
-            }
-        }
+        let known = db::known_notes(&self.conn)?;
+        // F5: a long note counts as indexed only with this chunker's mark for its sha (2.10 rewrites it whole)
+        let marks = db::chunk_marks(&self.conn)?;
 
         let mut seen = HashSet::new();
         let mut changed = 0usize;
@@ -313,8 +300,9 @@ impl Index {
             let (mtime, size) = (dur.as_secs_f64(), m.len() as i64);
 
             if !force {
-                if let Some((k_mtime, k_size, _)) = known.get(&rel) {
-                    if (k_mtime - mtime).abs() < 1e-4 && *k_size == size {
+                if let Some((k_mtime, k_size, k_hash)) = known.get(&rel) {
+                    let same = (k_mtime - mtime).abs() < 1e-4 && *k_size == size;
+                    if same && db::chunked(&marks, &rel, k_hash, size) {
                         continue;
                     }
                 }
@@ -328,7 +316,7 @@ impl Index {
             let hash = sha256(text.as_bytes());
 
             if let Some((_, _, k_hash)) = known.get(&rel) {
-                if k_hash == &hash {
+                if k_hash == &hash && db::chunked(&marks, &rel, &hash, size) {
                     tx.execute(
                         "UPDATE notes SET mtime = ?, size = ? WHERE path = ?",
                         params![mtime, size, &rel],
@@ -421,6 +409,7 @@ impl Index {
                 )
                 .map_err(|e| e.to_string())?;
             }
+            db::mark_chunked(&tx, &rel, &hash, size)?;
 
             changed += 1;
         }

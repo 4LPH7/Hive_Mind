@@ -209,6 +209,66 @@ fn test_long_note_sections_are_found_once_and_old_index_is_rechunked() {
     let _ = fs::remove_dir_all(&dir);
 }
 
+/// F5 (review 2026-12-09): a 2.10 binary sharing the index re-inserts a changed long note as one whole row and
+/// brings `notes` up to date, so mtime, size and sha all look current and 2.11 never split it again. A fresh
+/// process must re-chunk it on its first plain refresh.
+#[test]
+fn test_refresh_rechunks_a_long_note_an_older_binary_rewrote_whole() {
+    let long = |tag: &str| -> String {
+        let mut t = String::from("# Long\n");
+        for i in 0..6 {
+            let words = format!("{tag} topic{i} ").repeat(120);
+            t.push_str(&format!("## Part {i}\n{words}\n"));
+        }
+        t
+    };
+    let first = long("alpha");
+    let (idx, dir) = vault_with("mixed", &[("n.md", first.as_str())]);
+    let rows = |idx: &Index| -> i64 {
+        idx.conn
+            .query_row(
+                "SELECT count(*) FROM notes_fts WHERE path = 'n.md'",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap()
+    };
+    assert!(rows(&idx) > 1, "a long note is chunked");
+    // what a 2.10 refresh does once the note changes: one whole row, and `notes` brought up to date
+    let text = long("beta");
+    fs::write(dir.join("n.md"), &text).unwrap();
+    let meta = fs::metadata(dir.join("n.md")).unwrap();
+    let mtime = meta
+        .modified()
+        .unwrap()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_secs_f64();
+    let (_, title, body) = parse_note(&text);
+    idx.conn
+        .execute("DELETE FROM notes_fts WHERE path = 'n.md'", [])
+        .unwrap();
+    idx.conn
+        .execute(
+            "INSERT INTO notes_fts VALUES('n.md', ?1, 'note n', ?2)",
+            params![title, body],
+        )
+        .unwrap();
+    idx.conn
+        .execute(
+            "UPDATE notes SET mtime = ?1, size = ?2, sha256 = ?3 WHERE path = 'n.md'",
+            params![mtime, meta.len() as i64, sha256(text.as_bytes())],
+        )
+        .unwrap();
+    assert_eq!(rows(&idx), 1);
+    drop(idx);
+    let mut fresh = Index::new(Some(dir.clone()), Some(dir.join("t.sqlite"))).unwrap();
+    fresh.refresh(false).unwrap();
+    assert!(rows(&fresh) > 1, "the whole row was re-chunked");
+    drop(fresh);
+    let _ = fs::remove_dir_all(&dir);
+}
+
 /// One dominant hub hit must not cut a relevant hit inside the top five (offmesh ADR 0002 regression:
 /// raw scores 8.7 / 5.1 / 4.2 / 2.4, the ADR at 0.27 of the top fell under the 0.30 ratio).
 #[test]

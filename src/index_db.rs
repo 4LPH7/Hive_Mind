@@ -2,6 +2,7 @@
 
 use super::RECOVERED_SUFFIX;
 use rusqlite::Connection;
+use std::collections::HashMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -155,7 +156,7 @@ pub(crate) fn ensure_chunker(conn: &Connection, version: &str) -> Result<(), Str
     let done = (|| -> rusqlite::Result<()> {
         conn.execute_batch(
             "CREATE TABLE IF NOT EXISTS index_meta(key TEXT PRIMARY KEY, value TEXT);
-             DELETE FROM notes; DELETE FROM notes_fts;",
+             DELETE FROM notes; DELETE FROM notes_fts; DELETE FROM note_chunked;",
         )?;
         conn.execute(
             "INSERT OR REPLACE INTO index_meta VALUES('chunker', ?1)",
@@ -167,6 +168,80 @@ pub(crate) fn ensure_chunker(conn: &Connection, version: &str) -> Result<(), Str
         let _ = conn.execute_batch("ROLLBACK");
     }
     done.map_err(e)
+}
+
+/// Every indexed note: path -> (mtime, size, sha256).
+pub(crate) fn known_notes(
+    conn: &Connection,
+) -> Result<HashMap<String, (f64, i64, String)>, String> {
+    let e = |e: rusqlite::Error| e.to_string();
+    let mut stmt = conn
+        .prepare("SELECT path, mtime, size, sha256 FROM notes")
+        .map_err(e)?;
+    let rows = stmt
+        .query_map([], |r| Ok((r.get(0)?, (r.get(1)?, r.get(2)?, r.get(3)?))))
+        .map_err(e)?;
+    Ok(rows.flatten().collect())
+}
+
+/// F5: `note_chunked` maps each long note this chunker split to the sha256 of the text it split. A 2.10 binary
+/// sharing the DB re-inserts a changed long note as one whole row and updates `notes`, never this table, so a
+/// long note without a mark for its sha is split again on the next refresh. A table of its own: a column on
+/// `notes` breaks 2.10's positional INSERT, and a new user_version makes the two binaries rebuild in turn.
+/// Created only when missing, so opening a current index stays read-only.
+pub(crate) fn ensure_chunk_marks(conn: &Connection) -> Result<(), String> {
+    let e = |e: rusqlite::Error| e.to_string();
+    let exists: i64 = conn
+        .query_row(
+            "SELECT count(*) FROM sqlite_master WHERE name = 'note_chunked'",
+            [],
+            |r| r.get(0),
+        )
+        .map_err(e)?;
+    if exists == 0 {
+        conn.execute_batch(CHUNK_MARKS).map_err(e)?;
+    }
+    Ok(())
+}
+
+pub(crate) const CHUNK_MARKS: &str =
+    "CREATE TABLE IF NOT EXISTS note_chunked(path TEXT PRIMARY KEY, sha256 TEXT);";
+
+/// path -> sha256 of the text this chunker split.
+pub(crate) fn chunk_marks(conn: &Connection) -> Result<HashMap<String, String>, String> {
+    let e = |e: rusqlite::Error| e.to_string();
+    let mut stmt = conn
+        .prepare("SELECT path, sha256 FROM note_chunked")
+        .map_err(e)?;
+    let rows = stmt
+        .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))
+        .map_err(e)?;
+    Ok(rows.flatten().collect())
+}
+
+/// True when a note's rows already match its text: a short note is one row in every version; a long one
+/// needs this chunker's mark for `sha`. `size` is the file size, an upper bound on the body.
+pub(crate) fn chunked(marks: &HashMap<String, String>, rel: &str, sha: &str, size: i64) -> bool {
+    !crate::chunk::may_split(usize::try_from(size).unwrap_or(0))
+        || marks.get(rel).is_some_and(|m| m == sha)
+}
+
+/// Record that this chunker split `rel` at `sha` (long notes only; see `chunked`).
+pub(crate) fn mark_chunked(
+    conn: &Connection,
+    rel: &str,
+    sha: &str,
+    size: i64,
+) -> Result<(), String> {
+    if !crate::chunk::may_split(usize::try_from(size).unwrap_or(0)) {
+        return Ok(());
+    }
+    conn.execute(
+        "INSERT OR REPLACE INTO note_chunked VALUES(?1, ?2)",
+        rusqlite::params![rel, sha],
+    )
+    .map(|_| ())
+    .map_err(|e| e.to_string())
 }
 
 /// Errors SQLite raises for a damaged file (not for a busy or locked one).
