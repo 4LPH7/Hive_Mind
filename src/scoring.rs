@@ -1,7 +1,7 @@
 //! Outcome scoring (`hive ledger score`): credits or penalises the playbook lessons and skills a session used,
 //! from its test exit code. Lives outside `ledger` so the ledger stays a leaf module (it only records and reads).
 
-use crate::ledger::{read_ledger, scoped_ref, split_ref, LedgerEntry};
+use crate::ledger::{read_session, scoped_ref, split_ref, LedgerEntry};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
@@ -112,7 +112,7 @@ pub fn record_cites(
     if crate::ledger::is_anonymous(session) {
         return Vec::new();
     }
-    let entries = read_ledger(ledger_path, None, None);
+    let entries = read_session(ledger_path, session);
     let books = load_books(vault_path, &ledger_scopes(&entries, session, None));
     let plan = session_plan(&entries, session, None, &books);
     let mut new = Vec::new();
@@ -394,8 +394,8 @@ fn record_score(
         let why = format!("anonymous session {session}: pass --session or run inside an agent");
         return Ok(not_scored(&session, test_exit_code, project, why));
     }
-    let entries = read_ledger(ledger_path, None, None);
-    if !entries.iter().any(|e| e.session_id == session) {
+    let entries = read_session(ledger_path, &session);
+    if entries.is_empty() {
         let why = "no ledger rows for this session".to_string();
         return Ok(not_scored(&session, test_exit_code, project, why));
     }
@@ -558,7 +558,7 @@ pub fn credit_session(
     session: &str,
     project: Option<&str>,
 ) -> (Vec<String>, usize) {
-    let entries = read_ledger(ledger_path, None, None);
+    let entries = read_session(ledger_path, session);
     let books = load_books(vault_path, &ledger_scopes(&entries, session, project));
     let plan = session_plan(&entries, session, project, &books);
     let eligible = eligible(&plan);
