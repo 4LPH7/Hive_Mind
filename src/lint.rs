@@ -7,6 +7,12 @@ use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::path::Path;
 use std::process::Command;
+use std::sync::LazyLock;
+
+static INLINE_CODE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"`[^`\n]*`").unwrap());
+static WIKILINK: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"!?\[\[([^\]]+)\]\]").unwrap());
+static SYMBOL: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"`([A-Za-z_][A-Za-z0-9_:]*)`").unwrap());
 
 pub const ALLOWED_TYPE: &[&str] = &["project-memory", "adr", "journal", "note", "codex"];
 pub const ALLOWED_STATUS: &[&str] = &["active", "superseded", "archived"];
@@ -124,13 +130,11 @@ pub fn links_in(body: &str) -> Vec<String> {
         }
     }
     let text1 = clean_lines.join("\n");
-    let re_inline = Regex::new(r"`[^`\n]*`").unwrap();
-    let text = re_inline.replace_all(&text1, "");
+    let text = INLINE_CODE.replace_all(&text1, "");
 
-    let re_link = Regex::new(r"!?\[\[([^\]]+)\]\]").unwrap();
     let mut targets = Vec::new();
 
-    for cap in re_link.captures_iter(&text) {
+    for cap in WIKILINK.captures_iter(&text) {
         let raw = &cap[1];
         let unescaped = raw.replace(r"\|", "|");
         let pipe_part = unescaped.split('|').next().unwrap_or("");
@@ -201,7 +205,6 @@ pub fn check_adr_staleness(rel: &str, text: &str, projects_root: &Path) -> Vec<F
         return Vec::new();
     }
 
-    let sym_re = Regex::new(r"`([A-Za-z_][A-Za-z0-9_:]*)`").unwrap();
     let mut findings = Vec::new();
     let stopwords: HashSet<&str> = [
         "true", "false", "null", "none", "str", "int", "dict", "bool", "json", "path", "self",
@@ -211,7 +214,7 @@ pub fn check_adr_staleness(rel: &str, text: &str, projects_root: &Path) -> Vec<F
     .collect();
     let mut checked = HashSet::new();
 
-    for cap in sym_re.captures_iter(text) {
+    for cap in SYMBOL.captures_iter(text) {
         if let Some(m) = cap.get(1) {
             let sym = m.as_str();
             if stopwords.contains(&sym.to_lowercase().as_str())

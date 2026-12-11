@@ -14,17 +14,18 @@ const EXT_RE: &str = r"\.(rs|py|md|toml|json|jsonl|ps1|sh|ts|js)\b";
 
 pub use crate::ratchet_rules::*;
 
+static BAN: std::sync::LazyLock<Regex> = std::sync::LazyLock::new(|| Regex::new(BAN_RE).unwrap());
+static TICK: std::sync::LazyLock<Regex> = std::sync::LazyLock::new(|| Regex::new(TICK_RE).unwrap());
+static EXT: std::sync::LazyLock<Regex> = std::sync::LazyLock::new(|| Regex::new(EXT_RE).unwrap());
+
 /// A rule draft for a bullet that bans a backticked token, else None.
 pub fn detect(scope: &str, bullet_id: &str, content: &str) -> Option<Rule> {
-    let ban = Regex::new(BAN_RE).unwrap().find(content)?;
-    let tick = Regex::new(TICK_RE)
-        .unwrap()
-        .captures_at(content, ban.start())?;
+    let ban = BAN.find(content)?;
+    let tick = TICK.captures_at(content, ban.start())?;
     let token = tick.get(1)?.as_str();
-    let ext_re = Regex::new(EXT_RE).unwrap();
-    let ext = ext_re
+    let ext = EXT
         .captures(token)
-        .or_else(|| ext_re.captures(content))
+        .or_else(|| EXT.captures(content))
         .map(|c| c[1].to_string());
     let glob = ext
         .as_ref()

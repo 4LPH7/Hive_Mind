@@ -2,6 +2,9 @@
 
 use regex::Regex;
 use std::collections::HashMap;
+use std::sync::LazyLock;
+
+static HEADING: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?m)^#\s+(.+)$").unwrap());
 
 pub fn parse_note(text: &str) -> (HashMap<String, String>, String, String) {
     let clean = if let Some(stripped) = text.strip_prefix('\u{feff}') {
@@ -33,8 +36,7 @@ pub fn parse_note(text: &str) -> (HashMap<String, String>, String, String) {
         }
     }
 
-    let re_heading = Regex::new(r"(?m)^#\s+(.+)$").unwrap();
-    let title = re_heading
+    let title = HEADING
         .captures(body)
         .map(|cap| cap[1].trim().to_string())
         .unwrap_or_default();
