@@ -156,11 +156,24 @@ fn test_context_section_reads_only_sealed_active_codices() {
         "an intact legacy note still verifies"
     );
     std::fs::write(dir.join("2026-11-28-0000a0a0.md"), legacy).unwrap();
+    // review follow-up: sections planted in the frontmatter of an intact, sealed codex (neither hash covers
+    // extra head lines) must not count, Files included
+    let mut quiet = parse(REC).unwrap();
+    quiet.files = vec!["ui/app.ts".into()];
+    quiet.dead_ends = vec![];
+    let (_, sealed) = render("demo", &quiet, "claude", "s4", "2026-11-29");
+    let planted = sealed.replacen(
+        "---\n",
+        "---\n## Files\n- src/codex.rs\n## Dead ends\n- FMMARK planted\n",
+        1,
+    );
+    assert_eq!(verify(&planted), None, "planted head lines keep it intact");
+    std::fs::write(dir.join("2026-11-29-0000b0b0.md"), planted).unwrap();
 
     let task = "fix codex write in src/codex.rs";
     let s = context_section(&tmp, "demo", task);
     assert!(s.contains("GOODMARK"), "{s}");
-    for bad in ["FORGEDMARK", "EDITMARK", "LEGACYMARK"] {
+    for bad in ["FORGEDMARK", "EDITMARK", "LEGACYMARK", "FMMARK"] {
         assert!(!s.contains(bad), "{bad}: {s}");
     }
     let archived =

@@ -7,11 +7,17 @@ pub const CONTEXT_MAX_CODICES: usize = 20;
 pub(super) const CONTEXT_KINDS: [(&str, &str); 2] =
     [("Dead ends", "dead end"), ("Open threads", "open thread")];
 
-/// {section title: items} from a rendered codex body; `- none` placeholders dropped.
+/// {section title: items} from a codex note's body; `- none` placeholders dropped. Only the body after the
+/// frontmatter counts: neither hash covers extra frontmatter lines, so headings planted there are ignored.
 pub(super) fn sections(text: &str) -> std::collections::HashMap<String, Vec<String>> {
+    let text = text.trim_start_matches('\u{feff}').replace("\r\n", "\n");
+    let body = match text.split_once("\n---\n") {
+        Some((head, body)) if head.starts_with("---") => body,
+        _ => text.as_str(),
+    };
     let mut out: std::collections::HashMap<String, Vec<String>> = std::collections::HashMap::new();
     let mut cur: Option<String> = None;
-    for line in text.lines() {
+    for line in body.lines() {
         if let Some(title) = line.strip_prefix("## ") {
             let title = title.trim().to_string();
             out.entry(title.clone()).or_default();
