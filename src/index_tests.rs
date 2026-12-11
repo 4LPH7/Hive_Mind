@@ -84,6 +84,14 @@ fn test_refresh_bulk_delete_keeps_fts_in_step() {
     assert_eq!(hits.len(), 1);
     assert_eq!(hits[0].path, "a.md");
     assert!(hits[0].snippet.contains("[walrus]"), "{}", hits[0].snippet);
+    // the stored hash is the hash of the text that was indexed (one read per changed note)
+    let stored: String = idx
+        .conn
+        .query_row("SELECT sha256 FROM notes WHERE path='a.md'", [], |r| {
+            r.get(0)
+        })
+        .unwrap();
+    assert_eq!(stored, crate::common::sha256(b"# alpha\nwalrus only now"));
     let _ = fs::remove_dir_all(&dir);
 }
 

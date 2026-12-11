@@ -277,13 +277,13 @@ impl Index {
         let mut changed = 0usize;
         let files = self.walk();
         self.walk_cost_s = now.elapsed().as_secs_f64();
-        // Notes whose text changed, and their new hash: their FTS rows are dropped in one statement below.
-        let mut todo: Vec<(String, PathBuf, f64, i64, String)> = Vec::new();
-
-        let tx = self
-            .conn
-            .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
-            .map_err(|e| e.to_string())?;
+        // Notes whose text changed, with the text read once and its hash: their FTS rows are dropped in one
+        // statement below. Reading happens before the write lock, so other hive processes are not held up
+        // by a cold walk; the stored hash is always the hash of the text indexed.
+        // ponytail: a cold build holds the whole vault's text in memory (~60 MB at 20k notes); stream if it hurts.
+        let mut todo: Vec<(String, String, f64, i64, String)> = Vec::new();
+        // Same text, new mtime or size: only the row's stat columns change.
+        let mut touched: Vec<(String, f64, i64)> = Vec::new();
 
         for (full_path, m) in files {
             let rel = match full_path.strip_prefix(&self.vault) {
@@ -317,15 +317,23 @@ impl Index {
 
             if let Some((_, _, k_hash)) = known.get(&rel) {
                 if k_hash == &hash && db::chunked(&marks, &rel, &hash, mtime, size) {
-                    tx.execute(
-                        "UPDATE notes SET mtime = ?, size = ? WHERE path = ?",
-                        params![mtime, size, &rel],
-                    )
-                    .map_err(|e| e.to_string())?;
+                    touched.push((rel, mtime, size));
                     continue;
                 }
             }
-            todo.push((rel, full_path, mtime, size, hash));
+            todo.push((rel, text, mtime, size, hash));
+        }
+
+        let tx = self
+            .conn
+            .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
+            .map_err(|e| e.to_string())?;
+        for (rel, mtime, size) in &touched {
+            tx.execute(
+                "UPDATE notes SET mtime = ?, size = ? WHERE path = ?",
+                params![mtime, size, rel],
+            )
+            .map_err(|e| e.to_string())?;
         }
 
         // `path` is UNINDEXED in notes_fts, so every `DELETE ... WHERE path = ?` scans the whole FTS table: one
@@ -351,11 +359,7 @@ impl Index {
         }
         db::forget_marks(&tx, &vanished)?;
 
-        for (rel, full_path, mtime, size, hash) in todo {
-            let text = match fs::read_to_string(&full_path) {
-                Ok(t) => t,
-                Err(_) => continue,
-            };
+        for (rel, text, mtime, size, hash) in todo {
             let (meta, parsed_title, body) = parse_note(&text);
             let title = if !parsed_title.is_empty() {
                 parsed_title
