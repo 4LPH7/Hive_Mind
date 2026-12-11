@@ -268,3 +268,40 @@ pub(crate) fn forget_marks(conn: &Connection, gone: &[&String]) -> Result<(), St
 pub(crate) fn is_corruption(err: &str) -> bool {
     err.contains("malformed") || err.contains("not a database")
 }
+
+/// (mtime seconds, size) as stored in `notes`.
+pub(crate) fn stat_key(m: &fs::Metadata) -> (f64, i64) {
+    let dur = m
+        .modified()
+        .unwrap_or(std::time::SystemTime::UNIX_EPOCH)
+        .duration_since(std::time::SystemTime::UNIX_EPOCH)
+        .unwrap_or_default();
+    (dur.as_secs_f64(), m.len() as i64)
+}
+
+/// The note still has the mtime and size it had when refresh read it. If not, another process may already
+/// have indexed newer text, and the snapshot is skipped; the next refresh sees the new mtime and indexes it.
+pub(crate) fn unchanged(vault: &Path, rel: &str, mtime: f64, size: i64) -> bool {
+    fs::metadata(vault.join(rel))
+        .map(|m| stat_key(&m))
+        .is_ok_and(|(t, s)| (t - mtime).abs() < 1e-4 && s == size)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_unchanged_spots_an_edit_after_the_read() {
+        let dir = std::env::temp_dir().join(format!("hive-unchanged-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(dir.join("a.md"), "v1").unwrap();
+        let (t, s) = stat_key(&fs::metadata(dir.join("a.md")).unwrap());
+        assert!(unchanged(&dir, "a.md", t, s));
+        fs::write(dir.join("a.md"), "v2 newer").unwrap();
+        assert!(!unchanged(&dir, "a.md", t, s), "edited after the snapshot");
+        fs::remove_file(dir.join("a.md")).unwrap();
+        assert!(!unchanged(&dir, "a.md", t, s), "deleted after the snapshot");
+        let _ = fs::remove_dir_all(&dir);
+    }
+}

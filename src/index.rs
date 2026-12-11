@@ -292,12 +292,7 @@ impl Index {
             };
             seen.insert(rel.clone());
 
-            let dur = m
-                .modified()
-                .unwrap_or(std::time::SystemTime::UNIX_EPOCH)
-                .duration_since(std::time::SystemTime::UNIX_EPOCH)
-                .unwrap_or_default();
-            let (mtime, size) = (dur.as_secs_f64(), m.len() as i64);
+            let (mtime, size) = db::stat_key(&m);
 
             if !force {
                 if let Some((k_mtime, k_size, k_hash)) = known.get(&rel) {
@@ -328,6 +323,10 @@ impl Index {
             .conn
             .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
             .map_err(|e| e.to_string())?;
+        // Under the lock, drop snapshots of files that changed since they were read (`db::unchanged`), before
+        // the bulk delete below, so a stale snapshot never replaces rows another process indexed newer.
+        todo.retain(|t| db::unchanged(&self.vault, &t.0, t.2, t.3));
+        touched.retain(|t| db::unchanged(&self.vault, &t.0, t.1, t.2));
         for (rel, mtime, size) in &touched {
             tx.execute(
                 "UPDATE notes SET mtime = ?, size = ? WHERE path = ?",
@@ -338,7 +337,10 @@ impl Index {
 
         // `path` is UNINDEXED in notes_fts, so every `DELETE ... WHERE path = ?` scans the whole FTS table: one
         // statement per note made a cold build O(n^2) (20k notes took minutes). One bulk delete scans it once.
-        let vanished: Vec<&String> = known.keys().filter(|r| !seen.contains(*r)).collect();
+        let vanished: Vec<&String> = known
+            .keys()
+            .filter(|r| !seen.contains(*r) && !self.vault.join(r).exists())
+            .collect();
         let stale: Vec<&String> = todo
             .iter()
             .map(|t| &t.0)
