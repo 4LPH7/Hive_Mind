@@ -244,30 +244,71 @@ pub fn handle_rpc(idx: &mut Index, req: &Value) -> Option<Value> {
 
 pub fn serve(vault: Option<PathBuf>, db_path: Option<PathBuf>) -> Result<(), String> {
     let mut idx = Index::new(vault, db_path)?;
-    let stdin = io::stdin();
-    let mut stdout = io::stdout();
+    serve_io(&mut idx, io::stdin().lock(), io::stdout())
+}
 
-    for line_res in stdin.lock().lines() {
-        let line = match line_res {
-            Ok(l) => l,
-            Err(_) => break,
-        };
-        let trimmed = line.trim();
-        if trimmed.is_empty() {
+/// JSON-RPC 2.0 error codes `serve_io` answers with (F6).
+const PARSE_ERROR: i64 = -32700;
+const INVALID_REQUEST: i64 = -32600;
+
+fn rpc_error(id: Value, code: i64, message: &str) -> Value {
+    json!({"jsonrpc": "2.0", "id": id, "error": {"code": code, "message": message}})
+}
+
+/// The reply to one input line; None for a notification (no `id`, never answered, not even with an error) and
+/// for a response object (hive sends no requests). Malformed input gets an error instead of silence (F6).
+fn reply_to(idx: &mut Index, line: &str) -> Option<Value> {
+    let Ok(req) = serde_json::from_str::<Value>(line) else {
+        return Some(rpc_error(Value::Null, PARSE_ERROR, "Parse error"));
+    };
+    let Some(obj) = req.as_object() else {
+        let msg = "Invalid Request: send one JSON-RPC object per line (batches are not supported)";
+        return Some(rpc_error(Value::Null, INVALID_REQUEST, msg));
+    };
+    let id = obj.get("id").cloned();
+    if !obj.get("method").is_some_and(Value::is_string) {
+        if obj.contains_key("result") || obj.contains_key("error") {
+            return None;
+        }
+        let msg = "Invalid Request: method must be a string";
+        return Some(rpc_error(id.unwrap_or(Value::Null), INVALID_REQUEST, msg));
+    }
+    let resp = handle_rpc(idx, &req);
+    id.and(resp)
+}
+
+/// The stdio loop: one JSON-RPC message per line in, one reply per line out. Lines are read as bytes and
+/// decoded lossily, so invalid UTF-8 no longer ends the session (F4); only EOF or a read error does.
+pub fn serve_io(
+    idx: &mut Index,
+    mut input: impl BufRead,
+    mut out: impl Write,
+) -> Result<(), String> {
+    let mut buf = Vec::new();
+    loop {
+        buf.clear();
+        match input.read_until(b'\n', &mut buf) {
+            Ok(0) => return Ok(()),
+            Ok(_) => {}
+            Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
+            Err(e) => return Err(format!("reading stdin: {e}")),
+        }
+        let line = String::from_utf8_lossy(&buf);
+        let line = line.trim();
+        if line.is_empty() {
             continue;
         }
-
-        if let Ok(req) = serde_json::from_str::<Value>(trimmed) {
-            if let Some(resp) = handle_rpc(&mut idx, &req) {
-                let resp_str = serde_json::to_string(&resp).unwrap_or_default();
-                writeln!(stdout, "{}", resp_str).map_err(|e| e.to_string())?;
-                stdout.flush().map_err(|e| e.to_string())?;
-            }
+        if let Some(resp) = reply_to(idx, line) {
+            let text = serde_json::to_string(&resp).map_err(|e| e.to_string())?;
+            writeln!(out, "{text}").map_err(|e| e.to_string())?;
+            out.flush().map_err(|e| e.to_string())?;
         }
     }
-
-    Ok(())
 }
+
+#[cfg(test)]
+#[path = "mcp_serve_tests.rs"]
+mod serve_tests;
 
 #[cfg(test)]
 mod tests {

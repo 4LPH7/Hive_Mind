@@ -5,6 +5,35 @@ All notable changes to `ai-hive` will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [2.11.2] - 2026-12-11
+
+Fixes from the independent review of 2.11.0 (vault note `review-2026-12-09-hive-2-11-0`, findings F1-F7),
+plus the follow-ups a security review of this release found.
+
+### Security
+- `hive_context` quotes every vault-derived part as untrusted text: the active-work row, ADR titles, playbook
+  lessons, task-note snippets, live traces, codex lines and the code-graph part. Only `_memory.md` and handoffs
+  were framed, so a planted line reached every session as hive's own text. A quoted line now also ends at a
+  lone CR, VT, FF, NEL, LS, PS or an FS/GS/RS separator, header values cannot leave their quotes, and a note's
+  age in hive's own headings is a parsed date or "unknown age", never the raw `updated` value. (F1)
+- Codex dead ends and open threads reach `hive_context` only from intact, sealed codices with `status: active`,
+  and their sections are read from the body only (neither hash covers extra frontmatter lines). `status` is
+  covered by neither hash, so setting `status: archived` keeps a codex intact and closes it, open threads
+  included. (F2)
+- CLI `hive skill` never installs remote skills: candidates are listed, and `--auto-install true` is refused.
+  The pinned `skills@1.10.1` ignores unknown options such as `--dest`, so `skills add` would write into the
+  agents' skill folders before hive could audit anything. Registry calls run the pinned package from the temp
+  folder with stdin closed and `npm_config_registry` set to the public registry, so a repo's `.npmrc` cannot
+  swap it. (F3)
+
+### Fixed
+- `hive serve` no longer exits on a line of invalid UTF-8 (it decodes lossily). Malformed JSON-RPC gets `-32700`
+  or `-32600` instead of silence, and notifications are never answered. (F4, F6)
+- A long note that a 2.10 server rewrote as one whole row is split into sections again on the next refresh
+  (new side table `note_chunked`). The first refresh after the upgrade re-indexes each long note once. (F5)
+- Registry calls read npx output while it runs, so output larger than a pipe buffer no longer blocks until the
+  timeout. (F7)
+
 ## [2.11.1] - 2026-12-09
 
 ### Added

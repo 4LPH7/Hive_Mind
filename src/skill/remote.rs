@@ -15,6 +15,78 @@ pub(super) static ANSI_ESCAPE: LazyLock<Regex> = LazyLock::new(|| {
 });
 /// Max chars kept of each remote candidate text field (description, author, url).
 pub(super) const MAX_REMOTE_TEXT_CHARS: usize = 200;
+/// The registry CLI, pinned: `npx --yes skills` would fetch and run whatever version is latest (F3).
+pub const SKILLS_PKG: &str = "skills@1.10.1";
+/// The public npm registry SKILLS_PKG is fetched from.
+pub const NPM_REGISTRY: &str = "https://registry.npmjs.org/";
+
+/// `npx` run from the temp folder with stdin closed and the registry set by `npm_config_registry`, which
+/// outranks every .npmrc: a cloned repo's .npmrc cannot serve another `skills@1.10.1`, and a prompt reads
+/// EOF instead of hive's stdin.
+pub(super) fn npx_command(npx: &std::path::Path) -> std::process::Command {
+    let mut cmd = std::process::Command::new(npx);
+    cmd.current_dir(std::env::temp_dir())
+        .env("npm_config_registry", NPM_REGISTRY)
+        .stdin(std::process::Stdio::null());
+    cmd
+}
+
+/// A finished child's exit status and captured output.
+pub(super) struct Run {
+    pub status: std::process::ExitStatus,
+    pub stdout: Vec<u8>,
+    pub stderr: Vec<u8>,
+}
+
+/// Read `pipe` to its end on a thread; the bytes arrive on the returned channel.
+fn drain<R: std::io::Read + Send + 'static>(pipe: Option<R>) -> std::sync::mpsc::Receiver<Vec<u8>> {
+    let (tx, rx) = std::sync::mpsc::channel();
+    if let Some(mut p) = pipe {
+        std::thread::spawn(move || {
+            let mut buf = Vec::new();
+            let _ = p.read_to_end(&mut buf);
+            let _ = tx.send(buf);
+        });
+    }
+    rx
+}
+
+/// Run `cmd` with stdout and stderr captured, killing it after `timeout`. Both pipes are drained on threads
+/// while it runs, so a chatty child never blocks on a full pipe (F7). Readers are never joined: after a kill a
+/// grandchild (npx.cmd starts node) may keep a pipe open, so leftover output is awaited briefly only.
+pub(super) fn run_with_timeout(
+    mut cmd: std::process::Command,
+    timeout: std::time::Duration,
+) -> Result<Run, String> {
+    let mut child = cmd
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped())
+        .spawn()
+        .map_err(|e| format!("could not start: {e}"))?;
+    let (out, err) = (drain(child.stdout.take()), drain(child.stderr.take()));
+    let start = std::time::Instant::now();
+    let status = loop {
+        match child.try_wait() {
+            Ok(Some(s)) => break s,
+            Ok(None) if start.elapsed() >= timeout => {
+                let _ = child.kill();
+                let _ = child.wait();
+                return Err(format!("timed out after {}s", timeout.as_secs()));
+            }
+            Ok(None) => std::thread::sleep(std::time::Duration::from_millis(50)),
+            Err(e) => {
+                let _ = child.kill();
+                return Err(format!("error waiting on it: {e}"));
+            }
+        }
+    };
+    let grace = std::time::Duration::from_secs(2);
+    Ok(Run {
+        status,
+        stdout: out.recv_timeout(grace).unwrap_or_default(),
+        stderr: err.recv_timeout(grace).unwrap_or_default(),
+    })
+}
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct RemoteSkillCandidate {
@@ -63,11 +135,16 @@ pub(super) fn find_query(query: &str) -> Option<&str> {
 }
 
 pub fn find_remote_skills(query: &str) -> Vec<RemoteSkillCandidate> {
+    find_remote_skills_with_npx(query, find_npx())
+}
+
+/// `find_remote_skills` with the npx to run given explicitly (None: npx not found), so tests can use a fake.
+pub fn find_remote_skills_with_npx(query: &str, npx: Option<PathBuf>) -> Vec<RemoteSkillCandidate> {
     let Some(query) = find_query(query) else {
         return Vec::new();
     };
 
-    let npx_bin = match find_npx() {
+    let npx_bin = match npx {
         Some(b) => b,
         None => {
             eprintln!(
@@ -77,50 +154,16 @@ pub fn find_remote_skills(query: &str) -> Vec<RemoteSkillCandidate> {
         }
     };
 
-    let mut child = match std::process::Command::new(npx_bin)
-        // find_query guarantees the query does not start with `-`.
-        .args(["--yes", "skills", "find", "--json", query])
-        .stdout(std::process::Stdio::piped())
-        .stderr(std::process::Stdio::piped())
-        .spawn()
-    {
-        Ok(c) => c,
+    let mut cmd = npx_command(&npx_bin);
+    // find_query guarantees the query does not start with `-`.
+    cmd.args(["--yes", SKILLS_PKG, "find", "--json", query]);
+    match run_with_timeout(cmd, std::time::Duration::from_secs(8)) {
+        Ok(run) if run.status.success() => parse_candidates(&String::from_utf8_lossy(&run.stdout)),
+        Ok(_) => Vec::new(),
         Err(e) => {
-            eprintln!(
-                "find_remote_skills: diagnostic: remote query failed ({}); falling back cleanly",
-                e
-            );
-            return Vec::new();
+            eprintln!("find_remote_skills: diagnostic: remote query {e}; falling back cleanly");
+            Vec::new()
         }
-    };
-
-    let start = std::time::Instant::now();
-    let timeout = std::time::Duration::from_secs(8);
-    let status = loop {
-        match child.try_wait() {
-            Ok(Some(s)) => break Some(s),
-            Ok(None) => {
-                if start.elapsed() >= timeout {
-                    let _ = child.kill();
-                    let _ = child.wait();
-                    eprintln!("find_remote_skills: diagnostic: remote query timed out after 8s; falling back cleanly");
-                    break None;
-                }
-                std::thread::sleep(std::time::Duration::from_millis(50));
-            }
-            Err(e) => {
-                eprintln!("find_remote_skills: diagnostic: error waiting on npx ({}); falling back cleanly", e);
-                break None;
-            }
-        }
-    };
-
-    match status {
-        Some(s) if s.success() => child
-            .wait_with_output()
-            .map(|o| parse_candidates(&String::from_utf8_lossy(&o.stdout)))
-            .unwrap_or_default(),
-        _ => Vec::new(),
     }
 }
 

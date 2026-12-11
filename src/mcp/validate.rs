@@ -3,9 +3,9 @@
 use crate::index::MAX_SEARCH_LIMIT;
 use serde_json::Value;
 
-/// hive_skill never installs over MCP; installing runs third-party code and stays a CLI action.
-const MCP_NO_INSTALL: &str = "auto_install:true is not supported over MCP; \
-    install from the CLI: hive skill \"<task>\" --scope all";
+/// hive_skill never installs: installing runs third-party code that hive cannot audit first.
+const MCP_NO_INSTALL: &str = "auto_install:true is not supported; hive only lists remote \
+    candidates (run hive skill \"<task>\" --scope all in a terminal) and never installs them";
 /// Remote discovery spawns npx, so MCP hive_skill is local-only.
 const MCP_LOCAL_ONLY: &str = "scope over MCP accepts only \"local\"; \
     for remote skills run hive skill with --scope all in a terminal";

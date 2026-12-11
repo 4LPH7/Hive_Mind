@@ -1623,6 +1623,99 @@ fn test_mcp_hive_skill_default_spawns_nothing() {
     let _ = std::fs::remove_dir_all(&tmp);
 }
 
+/// F3 (review 2026-12-09): CLI `hive skill <task>` lists remote candidates but never installs one, not even with
+/// `--auto-install true` (the pinned skills@1.10.1 ignores `--dest`, so hive could not audit first). Every npx
+/// call names the pinned package, runs outside the caller's folder (whose .npmrc could swap the package) and
+/// gets the public registry through `npm_config_registry`. The fake npx logs argv, registry and cwd.
+#[test]
+fn test_cli_hive_skill_never_installs_by_default() {
+    let tmp = std::env::temp_dir().join(format!("hive_skill_default_{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&tmp);
+    let bin = tmp.join("bin");
+    std::fs::create_dir_all(&bin).unwrap();
+    std::fs::create_dir_all(tmp.join("vault")).unwrap();
+    let log = tmp.join("npx-argv.log");
+    let payload = tmp.join("find.json");
+    let found = r#"[{"name": "pkg-0", "description": "d", "stars": 1}]"#;
+    std::fs::write(&payload, found).unwrap();
+    if cfg!(windows) {
+        std::fs::write(
+            bin.join("npx.cmd"),
+            format!(
+                "@echo off\r\necho %*>> \"{0}\"\r\necho reg=%npm_config_registry%>> \"{0}\"\r\necho cwd=%CD%>> \"{0}\"\r\nif \"%3\"==\"find\" type \"{1}\"\r\n",
+                log.display(),
+                payload.display()
+            ),
+        )
+        .unwrap();
+    } else {
+        // shell builtins only: PATH holds just the fake's folder, so there is no `cat`
+        let script = bin.join("npx");
+        std::fs::write(
+            &script,
+            format!(
+                "#!/bin/sh\necho \"$@\" >> '{0}'\necho \"reg=$npm_config_registry\" >> '{0}'\necho \"cwd=$(pwd)\" >> '{0}'\nif [ \"$3\" = find ]; then echo '{1}'; fi\n",
+                log.display(),
+                found
+            ),
+        )
+        .unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
+        }
+    }
+    let fwd = |p: &std::path::Path| p.display().to_string().replace('\\', "/");
+    let cfg = tmp.join("hive.toml");
+    std::fs::write(
+        &cfg,
+        format!(
+            "vault = \"{}\"\ndb = \"{}\"\nledger = \"{}\"\n",
+            fwd(&tmp.join("vault")),
+            fwd(&tmp.join("hive.sqlite")),
+            fwd(&tmp.join("ledger.jsonl"))
+        ),
+    )
+    .unwrap();
+    let run = |extra: &[&str]| {
+        let cli = std::process::Command::new(env!("CARGO_BIN_EXE_hive"))
+            .args([
+                "--config",
+                cfg.to_str().unwrap(),
+                "skill",
+                "zebra quantum ledger check",
+            ])
+            .args(extra)
+            .current_dir(&tmp)
+            .env("PATH", &bin)
+            .env("HIVE_SESSION_ID", "skill-default-test")
+            .output()
+            .unwrap();
+        format!(
+            "{}{}",
+            String::from_utf8_lossy(&cli.stdout),
+            String::from_utf8_lossy(&cli.stderr)
+        )
+    };
+    let out = run(&[]);
+    let asked = run(&["--auto-install", "true"]);
+    let argv = std::fs::read_to_string(&log).unwrap_or_default();
+    assert!(argv.contains("skills@1.10.1 find"), "{argv}\n{out}");
+    assert!(!argv.contains(" add "), "installed: {argv}\n{out}\n{asked}");
+    assert!(argv.contains("reg=https://registry.npmjs.org/"), "{argv}");
+    assert!(!argv.contains(&format!("cwd={}", tmp.display())), "{argv}");
+    for o in [&out, &asked] {
+        assert!(
+            o.contains("Top remote candidates") && o.contains("`pkg-0`"),
+            "{o}"
+        );
+    }
+    assert!(asked.contains("--auto-install true is refused"), "{asked}");
+    assert!(!tmp.join(".agent").exists(), "{out}");
+    let _ = std::fs::remove_dir_all(&tmp);
+}
+
 /// EVAL CI gate: `hive eval` on the synthetic fixture vault must not drop below the pinned baseline.
 #[test]
 fn test_eval_fixture_meets_pinned_baseline() {

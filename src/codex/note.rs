@@ -89,11 +89,25 @@ pub(super) fn head_fields(head: &str) -> std::collections::HashMap<String, Strin
         .collect()
 }
 
-/// True when the note's frontmatter carries a provenance_sha256 seal.
-pub fn has_provenance(text: &str) -> bool {
+/// Frontmatter fields of a note, BOM and CRLF normalized; empty when it has none.
+pub(super) fn frontmatter(text: &str) -> std::collections::HashMap<String, String> {
     let text = text.trim_start_matches('\u{feff}').replace("\r\n", "\n");
     let head = text.split_once("\n---\n").map(|(h, _)| h).unwrap_or("");
-    head_fields(head).contains_key("provenance_sha256")
+    head_fields(head)
+}
+
+/// True when the note's frontmatter carries a provenance_sha256 seal.
+pub fn has_provenance(text: &str) -> bool {
+    frontmatter(text).contains_key("provenance_sha256")
+}
+
+/// F2: true for an intact, sealed codex whose `status` is `active`. Status is covered by neither hash, so
+/// setting `status: archived` keeps the note intact and retires it, open threads included.
+pub fn readable(text: &str) -> bool {
+    let fields = frontmatter(text);
+    verify(text).is_none()
+        && fields.contains_key("provenance_sha256")
+        && fields.get("status").map(String::as_str) == Some("active")
 }
 
 /// CODEX-04: None when the body matches its content_sha256 (and, when present, the frontmatter matches its
