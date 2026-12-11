@@ -17,6 +17,19 @@ pub(super) static ANSI_ESCAPE: LazyLock<Regex> = LazyLock::new(|| {
 pub(super) const MAX_REMOTE_TEXT_CHARS: usize = 200;
 /// The registry CLI, pinned: `npx --yes skills` would fetch and run whatever version is latest (F3).
 pub const SKILLS_PKG: &str = "skills@1.10.1";
+/// The public npm registry SKILLS_PKG is fetched from.
+pub const NPM_REGISTRY: &str = "https://registry.npmjs.org/";
+
+/// `npx` run from the temp folder with stdin closed and the registry set by `npm_config_registry`, which
+/// outranks every .npmrc: a cloned repo's .npmrc cannot serve another `skills@1.10.1`, and a prompt reads
+/// EOF instead of hive's stdin.
+pub(super) fn npx_command(npx: &std::path::Path) -> std::process::Command {
+    let mut cmd = std::process::Command::new(npx);
+    cmd.current_dir(std::env::temp_dir())
+        .env("npm_config_registry", NPM_REGISTRY)
+        .stdin(std::process::Stdio::null());
+    cmd
+}
 
 /// A finished child's exit status and captured output.
 pub(super) struct Run {
@@ -141,7 +154,7 @@ pub fn find_remote_skills_with_npx(query: &str, npx: Option<PathBuf>) -> Vec<Rem
         }
     };
 
-    let mut cmd = std::process::Command::new(npx_bin);
+    let mut cmd = npx_command(&npx_bin);
     // find_query guarantees the query does not start with `-`.
     cmd.args(["--yes", SKILLS_PKG, "find", "--json", query]);
     match run_with_timeout(cmd, std::time::Duration::from_secs(8)) {

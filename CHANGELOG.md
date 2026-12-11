@@ -5,22 +5,26 @@ All notable changes to `ai-hive` will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [2.11.2] - 2026-12-10
+## [2.11.2] - 2026-12-11
 
-Fixes from the independent review of 2.11.0 (vault note `review-2026-12-09-hive-2-11-0`, findings F1-F7).
+Fixes from the independent review of 2.11.0 (vault note `review-2026-12-09-hive-2-11-0`, findings F1-F7),
+plus the follow-ups a security review of this release found.
 
 ### Security
 - `hive_context` quotes every vault-derived part as untrusted text: the active-work row, ADR titles, playbook
   lessons, task-note snippets, live traces, codex lines and the code-graph part. Only `_memory.md` and handoffs
   were framed, so a planted line reached every session as hive's own text. A quoted line now also ends at a
-  lone CR, NEL, LS or PS, and header values cannot leave their quotes. (F1)
-- Codex dead ends and open threads reach `hive_context` only from intact, sealed codices with `status: active`.
-  `status` is covered by neither hash, so setting `status: archived` keeps a codex intact and closes it, open
-  threads included. (F2)
-- CLI `hive skill` no longer installs remote skills by default: `--auto-install` defaults to `false`, so remote
-  candidates are listed only. Registry calls run the pinned `skills@1.10.1`. That version ignores unknown
-  options such as `--dest`, so an install now fails closed when hive's staging folder holds no `SKILL.md` to
-  audit. (F3)
+  lone CR, VT, FF, NEL, LS, PS or an FS/GS/RS separator, header values cannot leave their quotes, and a note's
+  age in hive's own headings is a parsed date or "unknown age", never the raw `updated` value. (F1)
+- Codex dead ends and open threads reach `hive_context` only from intact, sealed codices with `status: active`,
+  and their sections are read from the body only (neither hash covers extra frontmatter lines). `status` is
+  covered by neither hash, so setting `status: archived` keeps a codex intact and closes it, open threads
+  included. (F2)
+- CLI `hive skill` never installs remote skills: candidates are listed, and `--auto-install true` is refused.
+  The pinned `skills@1.10.1` ignores unknown options such as `--dest`, so `skills add` would write into the
+  agents' skill folders before hive could audit anything. Registry calls run the pinned package from the temp
+  folder with stdin closed and `npm_config_registry` set to the public registry, so a repo's `.npmrc` cannot
+  swap it. (F3)
 
 ### Fixed
 - `hive serve` no longer exits on a line of invalid UTF-8 (it decodes lossily). Malformed JSON-RPC gets `-32700`

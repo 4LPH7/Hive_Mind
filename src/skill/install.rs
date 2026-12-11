@@ -1,5 +1,5 @@
 use super::audit::{audit_skill_safety, files_under};
-use super::remote::{clean_remote_text, find_npx, run_with_timeout, SKILLS_PKG};
+use super::remote::{clean_remote_text, find_npx, npx_command, run_with_timeout, SKILLS_PKG};
 use regex::Regex;
 use std::fs;
 use std::path::{Component, Path, PathBuf};
@@ -91,7 +91,7 @@ pub fn install_skill_with_npx(
         return Err(format!("failed to create staging directory: {}", e));
     }
 
-    let mut cmd = std::process::Command::new(npx_bin);
+    let mut cmd = npx_command(&npx_bin);
     cmd.args([
         "--yes",
         SKILLS_PKG,

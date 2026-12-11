@@ -1623,8 +1623,10 @@ fn test_mcp_hive_skill_default_spawns_nothing() {
     let _ = std::fs::remove_dir_all(&tmp);
 }
 
-/// F3 (review 2026-12-09): a bare CLI `hive skill <task>` lists remote candidates but never installs one, and
-/// every npx call names the pinned `skills` package. The fake npx logs its argv and answers `find`.
+/// F3 (review 2026-12-09): CLI `hive skill <task>` lists remote candidates but never installs one, not even with
+/// `--auto-install true` (the pinned skills@1.10.1 ignores `--dest`, so hive could not audit first). Every npx
+/// call names the pinned package, runs outside the caller's folder (whose .npmrc could swap the package) and
+/// gets the public registry through `npm_config_registry`. The fake npx logs argv, registry and cwd.
 #[test]
 fn test_cli_hive_skill_never_installs_by_default() {
     let tmp = std::env::temp_dir().join(format!("hive_skill_default_{}", std::process::id()));
@@ -1643,7 +1645,7 @@ fn test_cli_hive_skill_never_installs_by_default() {
         std::fs::write(
             bin.join("npx.cmd"),
             format!(
-                "@echo off\r\necho %*>> \"{}\"\r\nif \"%3\"==\"find\" type \"{}\"\r\n",
+                "@echo off\r\necho %*>> \"{0}\"\r\necho reg=%npm_config_registry%>> \"{0}\"\r\necho cwd=%CD%>> \"{0}\"\r\nif \"%3\"==\"find\" type \"{1}\"\r\n",
                 log.display(),
                 payload.display()
             ),
@@ -1654,7 +1656,7 @@ fn test_cli_hive_skill_never_installs_by_default() {
         std::fs::write(
             &script,
             format!(
-                "#!/bin/sh\necho \"$@\" >> '{}'\nif [ \"$3\" = find ]; then cat '{}'; fi\n",
+                "#!/bin/sh\necho \"$@\" >> '{0}'\necho \"reg=$npm_config_registry\" >> '{0}'\necho \"cwd=$(pwd)\" >> '{0}'\nif [ \"$3\" = find ]; then cat '{1}'; fi\n",
                 log.display(),
                 payload.display()
             ),
@@ -1678,33 +1680,40 @@ fn test_cli_hive_skill_never_installs_by_default() {
         ),
     )
     .unwrap();
-    let cli = std::process::Command::new(env!("CARGO_BIN_EXE_hive"))
-        .args([
-            "--config",
-            cfg.to_str().unwrap(),
-            "skill",
-            "zebra quantum ledger check",
-        ])
-        .current_dir(&tmp)
-        .env("PATH", &bin)
-        .env("HIVE_SESSION_ID", "skill-default-test")
-        .output()
-        .unwrap();
-    let out = format!(
-        "{}{}",
-        String::from_utf8_lossy(&cli.stdout),
-        String::from_utf8_lossy(&cli.stderr)
-    );
+    let run = |extra: &[&str]| {
+        let cli = std::process::Command::new(env!("CARGO_BIN_EXE_hive"))
+            .args([
+                "--config",
+                cfg.to_str().unwrap(),
+                "skill",
+                "zebra quantum ledger check",
+            ])
+            .args(extra)
+            .current_dir(&tmp)
+            .env("PATH", &bin)
+            .env("HIVE_SESSION_ID", "skill-default-test")
+            .output()
+            .unwrap();
+        format!(
+            "{}{}",
+            String::from_utf8_lossy(&cli.stdout),
+            String::from_utf8_lossy(&cli.stderr)
+        )
+    };
+    let out = run(&[]);
+    let asked = run(&["--auto-install", "true"]);
     let argv = std::fs::read_to_string(&log).unwrap_or_default();
     assert!(argv.contains("skills@1.10.1 find"), "{argv}\n{out}");
-    assert!(
-        !argv.contains(" add "),
-        "installed by default: {argv}\n{out}"
-    );
-    assert!(
-        out.contains("Top remote candidates") && out.contains("`pkg-0`"),
-        "{out}"
-    );
+    assert!(!argv.contains(" add "), "installed: {argv}\n{out}\n{asked}");
+    assert!(argv.contains("reg=https://registry.npmjs.org/"), "{argv}");
+    assert!(!argv.contains(&format!("cwd={}", tmp.display())), "{argv}");
+    for o in [&out, &asked] {
+        assert!(
+            o.contains("Top remote candidates") && o.contains("`pkg-0`"),
+            "{o}"
+        );
+    }
+    assert!(asked.contains("--auto-install true is refused"), "{asked}");
     assert!(!tmp.join(".agent").exists(), "{out}");
     let _ = std::fs::remove_dir_all(&tmp);
 }

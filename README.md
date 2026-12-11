@@ -279,7 +279,7 @@ repositories, except `hive_context` and errors. Set `HIVE_ARTIFACTS` to choose i
 | `hive ledger score-run -- <test command>` | Run a test command and record its real exit code as the session's outcome (what `scripts/testcache.py` calls) |
 | `hive replay [--days <n>]` | Replay a ledger and vault copy through lesson selection, credit and staleness |
 | `hive mine [--dry-run] [--min-count <n>]` | Cluster zero-hit queries into gap proposals |
-| `hive skill <task> [--scope <scope>] [--auto-install <bool>]` | Skill routing behind a Trojan Source and injection audit gate. `--auto-install` defaults to `false`: remote candidates are listed, never installed unless asked; registry calls run the pinned `skills@1.10.1` |
+| `hive skill <task> [--scope <scope>] [--auto-install <bool>]` | Skill routing behind a Trojan Source and injection audit gate. Remote candidates are listed, never installed (`--auto-install true` is refused: the pinned `skills@1.10.1` ignores `--dest`, so hive cannot audit first) |
 | `hive eval [golden-file]` / `hive bench` | Evaluate retrieval on a supplied question set; benchmark indexing, search and graph operations |
 | `hive ratchet [scope]` / `ratchet accept <id>` / `ratchet list` / `ratchet release [scope]` | Draft, ship, list and retire lint rules from canonical lessons |
 | `hive verify <scope> <bullet-id> <artifact-file>` | Record a cross-agent verification of a lesson, backed by an artifact |

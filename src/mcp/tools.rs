@@ -557,7 +557,12 @@ fn adr_id(path: &str) -> &str {
 
 /// Fixed install hint: the untrusted task is never interpolated into a command line.
 const REMOTE_INSTALL_HINT: &str =
-    "To install (audited): rerun the same hive skill command with --auto-install true in a terminal";
+    "hive does not install remote skills: review a candidate's source, then install it yourself";
+/// Why `--auto-install true` installs nothing (security review of 2.11.2): the pinned skills CLI ignores
+/// `--dest`, so `skills add` would write into the agents' skill folders before hive could audit anything.
+const INSTALL_REFUSED: &str =
+    "--auto-install true is refused: the pinned skills CLI ignores --dest, \
+    so hive cannot audit a skill before it is written";
 
 /// Top remote candidates and the install hint. The task is not echoed back.
 fn remote_candidates_text(candidates: &[crate::skill::RemoteSkillCandidate]) -> String {
@@ -604,36 +609,7 @@ pub fn tool_skill(task: &str, auto_install: bool, scope: &str) -> Result<String,
 
     if scope == "all" {
         let candidates = crate::skill::find_remote_skills(task_str);
-        if !candidates.is_empty() && auto_install {
-            let top = &candidates[0];
-            match crate::skill::install_skill(&top.package_name, None, false) {
-                Ok(installed_path) => {
-                    let ctx = crate::skill::load_skill_context(&installed_path);
-                    let dur_ms = t0.elapsed().as_secs_f64() * 1000.0;
-                    let _ = crate::ledger::record(
-                        &crate::ledger::default_ledger_path(),
-                        "skill",
-                        &top.package_name,
-                        task_str,
-                        &[installed_path.display().to_string()],
-                        &[],
-                        dur_ms,
-                        None,
-                        None,
-                    );
-                    return Ok(format!(
-                        "> [!NOTE] Automatically installed skill `{}` from registry\n\n{}",
-                        top.package_name, ctx
-                    ));
-                }
-                Err(err) => {
-                    return Ok(format!(
-                        "> [!WARNING] Auto-install failed for {}: {}",
-                        top.package_name, err
-                    ));
-                }
-            }
-        } else if !candidates.is_empty() && !auto_install {
+        if !candidates.is_empty() {
             let dur_ms = t0.elapsed().as_secs_f64() * 1000.0;
             let _ = crate::ledger::record(
                 &crate::ledger::default_ledger_path(),
@@ -646,7 +622,12 @@ pub fn tool_skill(task: &str, auto_install: bool, scope: &str) -> Result<String,
                 None,
                 None,
             );
-            return Ok(remote_candidates_text(&candidates));
+            let text = remote_candidates_text(&candidates);
+            return Ok(if auto_install {
+                format!("{text}\n{INSTALL_REFUSED}")
+            } else {
+                text
+            });
         }
     }
 
