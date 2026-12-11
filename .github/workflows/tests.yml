@@ -20,7 +20,7 @@ jobs:
       - name: Update pacman keyring and install dependencies
         run: |
           pacman -Sy --noconfirm archlinux-keyring
-          pacman -Syu --noconfirm --needed git rust python
+          pacman -Syu --noconfirm --needed git rust python cargo-audit
       - uses: actions/checkout@v4
       - name: Configure safe directory
         run: git config --global --add safe.directory "$GITHUB_WORKSPACE"
@@ -28,6 +28,10 @@ jobs:
         with:
           path: .git/hive-testcache.json
           key: testcache-${{ github.job }}-${{ github.sha }}
+      # Audits Cargo.lock, the same on every platform. It ran on Windows through taiki-e/install-action, which
+      # broke when the windows-latest image dropped unzip; Arch's cargo-audit package is signed by pacman.
+      - name: Audit dependencies (RustSec)
+        run: cargo audit
       - name: Run cargo clippy (unix cfg paths are linted only here)
         run: python scripts/testcache.py run $TESTCACHE_FORCE -- cargo clippy --all-targets -- -D warnings
       - name: Run Rust unit and integration tests
@@ -81,12 +85,6 @@ jobs:
         run: python scripts/testcache.py run $env:TESTCACHE_FORCE -- cargo clippy --all-targets -- -D warnings
       - name: Run Rust unit and integration tests
         run: python scripts/testcache.py run $env:TESTCACHE_FORCE -- cargo test --verbose
-      - name: Install cargo-audit (prebuilt, checksum-verified)
-        uses: taiki-e/install-action@43dc658ea8a4fa76c68a84c0acd17c34169b6e2a # v2.90.12
-        with:
-          tool: cargo-audit
-      - name: Audit dependencies (RustSec)
-        run: cargo audit
       - name: Build release binary
         run: cargo build --release
       - name: Launcher smoke test
