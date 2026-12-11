@@ -1636,11 +1636,8 @@ fn test_cli_hive_skill_never_installs_by_default() {
     std::fs::create_dir_all(tmp.join("vault")).unwrap();
     let log = tmp.join("npx-argv.log");
     let payload = tmp.join("find.json");
-    std::fs::write(
-        &payload,
-        r#"[{"name": "pkg-0", "description": "d", "stars": 1}]"#,
-    )
-    .unwrap();
+    let found = r#"[{"name": "pkg-0", "description": "d", "stars": 1}]"#;
+    std::fs::write(&payload, found).unwrap();
     if cfg!(windows) {
         std::fs::write(
             bin.join("npx.cmd"),
@@ -1652,13 +1649,14 @@ fn test_cli_hive_skill_never_installs_by_default() {
         )
         .unwrap();
     } else {
+        // shell builtins only: PATH holds just the fake's folder, so there is no `cat`
         let script = bin.join("npx");
         std::fs::write(
             &script,
             format!(
-                "#!/bin/sh\necho \"$@\" >> '{0}'\necho \"reg=$npm_config_registry\" >> '{0}'\necho \"cwd=$(pwd)\" >> '{0}'\nif [ \"$3\" = find ]; then cat '{1}'; fi\n",
+                "#!/bin/sh\necho \"$@\" >> '{0}'\necho \"reg=$npm_config_registry\" >> '{0}'\necho \"cwd=$(pwd)\" >> '{0}'\nif [ \"$3\" = find ]; then echo '{1}'; fi\n",
                 log.display(),
-                payload.display()
+                found
             ),
         )
         .unwrap();
