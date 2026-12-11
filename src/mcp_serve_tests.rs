@@ -74,3 +74,22 @@ fn test_serve_answers_malformed_requests() {
     ];
     assert_eq!(got, want, "{r:?}");
 }
+
+/// hive_status names the DB this server opened, not the default path (`serve --db X` printed the default).
+#[test]
+fn test_status_reports_opened_db() {
+    let dir = std::env::temp_dir().join(format!("hive-status-db-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let db = dir.join("custom.sqlite");
+    let mut idx = Index::new(Some(dir.clone()), Some(db.clone())).unwrap();
+    let req = json!({"jsonrpc": "2.0", "id": 1, "method": "tools/call",
+        "params": {"name": "hive_status", "arguments": {}}});
+    let resp = handle_rpc(&mut idx, &req).unwrap();
+    let text = resp["result"]["content"][0]["text"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    drop(idx);
+    let _ = std::fs::remove_dir_all(&dir);
+    assert!(text.contains(&db.display().to_string()), "{text}");
+}
