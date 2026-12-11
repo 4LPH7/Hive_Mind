@@ -1,4 +1,4 @@
-use crate::hygiene;
+use crate::hygiene::{self, finding};
 use crate::index::{parse_note, skip_dir};
 use crate::secrets::is_secret;
 use chrono::NaiveDate;
@@ -251,6 +251,152 @@ pub fn check_adr_staleness(rel: &str, text: &str, projects_root: &Path) -> Vec<F
     findings
 }
 
+static JOURNAL_HEADER: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"^## \d{2}:\d{2} [a-z]+ - \S.*?( \| [a-z-]+)?$").unwrap());
+static WHAT_IT_IS: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?m)^## What it is\b").unwrap());
+
+/// Shipped ratchet rules (RATCHET-02) and the secret scan, over the raw text.
+fn check_text(rel: &str, content: &str, rules: &[crate::ratchet::Rule]) -> Vec<Finding> {
+    let mut out: Vec<Finding> = crate::ratchet::check_text(rules, "vault", rel, content)
+        .into_iter()
+        .map(|(r, line)| {
+            let why: String = r.message.chars().take(80).collect();
+            let msg = format!("line {line}: `{}` is banned by {} ({why})", r.pattern, r.id);
+            finding("ERROR", "ratchet-violation", rel, msg)
+        })
+        .collect();
+    for (idx, line) in content.lines().enumerate() {
+        if is_secret(line) {
+            let msg = format!("line {}: suspected secret or credential", idx + 1);
+            out.push(finding("ERROR", "secret-detected", rel, msg));
+        }
+    }
+    out
+}
+
+/// Required keys and allowed values. `intact_codex`: an unknown agent in an intact codex is INFO, since the
+/// provenance hash covers `agent` and the value cannot be corrected without breaking the codex.
+fn check_frontmatter(
+    rel: &str,
+    has_frontmatter: bool,
+    meta: &HashMap<String, String>,
+    intact_codex: bool,
+) -> Vec<Finding> {
+    if EXEMPT_FRONTMATTER.contains(&rel) {
+        return Vec::new();
+    }
+    if !has_frontmatter {
+        return vec![finding(
+            "ERROR",
+            "frontmatter-missing",
+            rel,
+            "no frontmatter block".into(),
+        )];
+    }
+    let mut out = Vec::new();
+    for &req in REQUIRED_FIELDS {
+        if meta.get(req).is_none_or(|v| v.is_empty()) {
+            out.push(finding(
+                "ERROR",
+                "frontmatter-missing",
+                rel,
+                format!("missing key {req:?}"),
+            ));
+        }
+    }
+    for (key, allowed) in [("type", ALLOWED_TYPE), ("status", ALLOWED_STATUS)] {
+        if let Some(v) = meta.get(key).filter(|v| !allowed.contains(&v.as_str())) {
+            out.push(finding(
+                "ERROR",
+                "bad-value",
+                rel,
+                format!("{key}: {v:?} not in {allowed:?}"),
+            ));
+        }
+    }
+    if let Some(a) = meta
+        .get("agent")
+        .filter(|a| !ALLOWED_AGENT.contains(&a.as_str()))
+    {
+        out.push(if intact_codex {
+            let msg = format!(
+                "agent: {a:?} in an immutable codex written before the agent check; nothing to fix"
+            );
+            finding("INFO", "codex-agent-unknown", rel, msg)
+        } else {
+            finding(
+                "ERROR",
+                "bad-value",
+                rel,
+                format!("agent: {a:?} not in {ALLOWED_AGENT:?}"),
+            )
+        });
+    }
+    out
+}
+
+/// Line caps of active-work and project memory, and memory's required section.
+fn check_caps(rel: &str, content: &str, body: &str) -> Vec<Finding> {
+    let cap = if rel == "_meta/active-work.md" {
+        40
+    } else if rel.ends_with("/_memory.md") {
+        MEMORY_CAP
+    } else {
+        return Vec::new();
+    };
+    let mut out = Vec::new();
+    let line_count = content.lines().count();
+    if line_count > cap {
+        let msg = format!("{line_count} lines exceeds {cap}-line cap");
+        out.push(finding("ERROR", "line-cap", rel, msg));
+    }
+    if cap == MEMORY_CAP && !WHAT_IT_IS.is_match(body) {
+        let msg = "missing '## What it is' section".to_string();
+        out.push(finding("ERROR", "memory-missing-what-it-is", rel, msg));
+    }
+    out
+}
+
+fn check_journal(rel: &str, body: &str) -> Vec<Finding> {
+    let mut out = hygiene::check_journal_kind(rel, body);
+    for (idx, line) in body.lines().enumerate() {
+        if line.starts_with("## ") && !JOURNAL_HEADER.is_match(line) {
+            let msg = format!(
+                "line {}: header {line:?} does not match '## HH:MM agent - Task'",
+                idx + 1
+            );
+            out.push(finding("WARN", "journal-header", rel, msg));
+        }
+    }
+    out
+}
+
+/// Broken links, and links into a quarantine radius (GOV-02).
+fn check_links(
+    rel: &str,
+    links: &[String],
+    resolver: &Resolver,
+    quarantined: &HashSet<String>,
+) -> Vec<Finding> {
+    let mut out = Vec::new();
+    for link in links {
+        let hits = resolver.resolve(link);
+        if hits.is_empty() {
+            out.push(finding(
+                "WARN",
+                "broken-link",
+                rel,
+                format!("unresolvable link [[{link}]]"),
+            ));
+        }
+        for hit in hits.iter().filter(|h| quarantined.contains(h.as_str())) {
+            let msg = format!("[[{link}]] points at quarantined {hit}");
+            out.push(finding("WARN", "quarantined-link", rel, msg));
+        }
+    }
+    out
+}
+
 pub fn lint(vault: &Path, files_filter: Option<&HashSet<String>>) -> Vec<Finding> {
     let cfg = crate::common::load_config(Some(vault.to_path_buf()), None, None, None);
     let projects_root = cfg.projects;
@@ -261,11 +407,10 @@ pub fn lint(vault: &Path, files_filter: Option<&HashSet<String>>) -> Vec<Finding
     let today = chrono::Local::now().date_naive();
     let quarantined =
         crate::governance::quarantined_paths(vault, &crate::governance::load_rules(vault));
-    let re_journal_header = Regex::new(r"^## \d{2}:\d{2} [a-z]+ - \S.*?( \| [a-z-]+)?$").unwrap();
-    let re_what_it_is = Regex::new(r"(?m)^## What it is\b").unwrap();
 
     let mut active_project_notes: HashMap<String, String> = HashMap::new();
-    let mut adr_statuses: HashMap<String, (String, String, Vec<String>)> = HashMap::new();
+    // superseded ADR -> its links
+    let mut superseded: Vec<(String, Vec<String>)> = Vec::new();
     let mut stem_counts: HashMap<String, Vec<String>> = HashMap::new();
     let mut memories: HashMap<String, (String, String)> = HashMap::new();
     let ratchet_rules: Vec<crate::ratchet::Rule> = crate::ratchet::load_rules(vault)
@@ -273,137 +418,36 @@ pub fn lint(vault: &Path, files_filter: Option<&HashSet<String>>) -> Vec<Finding
         .filter(|r| r.target == "vault")
         .collect();
 
-    for rel in &all_files {
-        if !rel.ends_with(".md") {
-            continue;
-        }
-
+    for rel in all_files.iter().filter(|r| r.ends_with(".md")) {
         let full_path = vault.join(rel);
-        let content = match fs::read_to_string(&full_path) {
-            Ok(c) => c,
-            Err(_) => continue,
+        let Ok(content) = fs::read_to_string(&full_path) else {
+            continue;
         };
-
         let has_frontmatter = content.starts_with("---") || content.starts_with("\u{feff}---");
         let (meta, _title, body) = parse_note(&content);
 
         let stem = Path::new(rel)
             .file_stem()
             .and_then(|f| f.to_str())
-            .unwrap_or("")
-            .to_string();
-        if !CONVENTIONAL_NAMES.contains(&stem.as_str()) && !rel.starts_with("journal/") {
+            .unwrap_or("");
+        if !CONVENTIONAL_NAMES.contains(&stem) && !rel.starts_with("journal/") {
             stem_counts
                 .entry(stem.to_lowercase())
                 .or_default()
                 .push(rel.clone());
         }
 
-        // RATCHET-02: shipped vault rules
-        for (r, line) in crate::ratchet::check_text(&ratchet_rules, "vault", rel, &content) {
-            findings.push(Finding {
-                severity: "ERROR".to_string(),
-                code: "ratchet-violation".to_string(),
-                path: rel.clone(),
-                message: format!(
-                    "line {line}: `{}` is banned by {} ({})",
-                    r.pattern,
-                    r.id,
-                    r.message.chars().take(80).collect::<String>()
-                ),
-            });
-        }
-
-        // Secret scan
-        for (idx, line) in content.lines().enumerate() {
-            if is_secret(line) {
-                findings.push(Finding {
-                    severity: "ERROR".to_string(),
-                    code: "secret-detected".to_string(),
-                    path: rel.clone(),
-                    message: format!("line {}: suspected secret or credential", idx + 1),
-                });
-            }
-        }
+        findings.extend(check_text(rel, &content, &ratchet_rules));
 
         // CODEX-04: codices are immutable; a body hash mismatch means someone edited one
-        let is_codex = meta.get("type").map(|t| t.as_str()) == Some("codex");
         let mut intact_codex = false;
-        if is_codex {
+        if meta.get("type").map(String::as_str) == Some("codex") {
             match crate::codex::verify(&content) {
-                Some(problem) => findings.push(Finding {
-                    severity: "ERROR".to_string(),
-                    code: "codex-tampered".to_string(),
-                    path: rel.clone(),
-                    message: problem,
-                }),
+                Some(problem) => findings.push(finding("ERROR", "codex-tampered", rel, problem)),
                 None => intact_codex = true,
             }
         }
-
-        // Frontmatter checks
-        if !EXEMPT_FRONTMATTER.contains(&rel.as_str()) {
-            if !has_frontmatter {
-                findings.push(Finding {
-                    severity: "ERROR".to_string(),
-                    code: "frontmatter-missing".to_string(),
-                    path: rel.clone(),
-                    message: "no frontmatter block".to_string(),
-                });
-            } else {
-                for &req in REQUIRED_FIELDS {
-                    if !meta.contains_key(req) || meta[req].is_empty() {
-                        findings.push(Finding {
-                            severity: "ERROR".to_string(),
-                            code: "frontmatter-missing".to_string(),
-                            path: rel.clone(),
-                            message: format!("missing key {:?}", req),
-                        });
-                    }
-                }
-                if let Some(t) = meta.get("type") {
-                    if !ALLOWED_TYPE.contains(&t.as_str()) {
-                        findings.push(Finding {
-                            severity: "ERROR".to_string(),
-                            code: "bad-value".to_string(),
-                            path: rel.clone(),
-                            message: format!("type: {:?} not in {:?}", t, ALLOWED_TYPE),
-                        });
-                    }
-                }
-                if let Some(s) = meta.get("status") {
-                    if !ALLOWED_STATUS.contains(&s.as_str()) {
-                        findings.push(Finding {
-                            severity: "ERROR".to_string(),
-                            code: "bad-value".to_string(),
-                            path: rel.clone(),
-                            message: format!("status: {:?} not in {:?}", s, ALLOWED_STATUS),
-                        });
-                    }
-                }
-                if let Some(a) = meta.get("agent") {
-                    if !ALLOWED_AGENT.contains(&a.as_str()) && intact_codex {
-                        // written before 2.11 refused such agents; the provenance hash covers `agent`,
-                        // so the value cannot be corrected without breaking the codex
-                        findings.push(Finding {
-                            severity: "INFO".to_string(),
-                            code: "codex-agent-unknown".to_string(),
-                            path: rel.clone(),
-                            message: format!(
-                                "agent: {a:?} in an immutable codex written before the agent check; nothing to fix"
-                            ),
-                        });
-                    } else if !ALLOWED_AGENT.contains(&a.as_str()) {
-                        findings.push(Finding {
-                            severity: "ERROR".to_string(),
-                            code: "bad-value".to_string(),
-                            path: rel.clone(),
-                            message: format!("agent: {:?} not in {:?}", a, ALLOWED_AGENT),
-                        });
-                    }
-                }
-            }
-        }
+        findings.extend(check_frontmatter(rel, has_frontmatter, &meta, intact_codex));
 
         // Sourced claim checks: every agent note; legacy ones WARN, recent ones ERROR
         findings.extend(hygiene::check_source(rel, &meta));
@@ -412,43 +456,14 @@ pub fn lint(vault: &Path, files_filter: Option<&HashSet<String>>) -> Vec<Finding
             findings.extend(hygiene::check_inbox_stale(rel, &meta, mtime, today));
         }
         findings.extend(hygiene::check_note_length(rel, &content));
+        findings.extend(check_caps(rel, &content, &body));
 
-        // Line caps
-        if rel == "_meta/active-work.md" {
-            let line_count = content.lines().count();
-            if line_count > 40 {
-                findings.push(Finding {
-                    severity: "ERROR".to_string(),
-                    code: "line-cap".to_string(),
-                    path: rel.clone(),
-                    message: format!("{} lines exceeds 40-line cap", line_count),
-                });
-            }
-        } else if rel.ends_with("/_memory.md") {
-            let line_count = content.lines().count();
-            if line_count > MEMORY_CAP {
-                findings.push(Finding {
-                    severity: "ERROR".to_string(),
-                    code: "line-cap".to_string(),
-                    path: rel.clone(),
-                    message: format!("{} lines exceeds {}-line cap", line_count, MEMORY_CAP),
-                });
-            }
-            if !re_what_it_is.is_match(&body) {
-                findings.push(Finding {
-                    severity: "ERROR".to_string(),
-                    code: "memory-missing-what-it-is".to_string(),
-                    path: rel.clone(),
-                    message: "missing '## What it is' section".to_string(),
-                });
-            }
-            if meta.get("status").map(|s| s.as_str()) == Some("active") {
-                if let Some(up) = meta.get("updated") {
-                    active_project_notes.insert(rel.clone(), up.clone());
-                }
+        if rel.ends_with("/_memory.md") && meta.get("status").map(String::as_str) == Some("active")
+        {
+            if let Some(up) = meta.get("updated") {
+                active_project_notes.insert(rel.clone(), up.clone());
             }
         }
-
         if let Some(slug) = rel
             .strip_prefix("projects/")
             .and_then(|r| r.strip_suffix("/_memory.md"))
@@ -458,72 +473,24 @@ pub fn lint(vault: &Path, files_filter: Option<&HashSet<String>>) -> Vec<Finding
             memories.insert(slug.to_string(), (up, body.clone()));
         }
 
-        // Journal headers
         if rel.starts_with("journal/") {
-            findings.extend(hygiene::check_journal_kind(rel, &body));
-            for (idx, line) in body.lines().enumerate() {
-                if line.starts_with("## ") && !re_journal_header.is_match(line) {
-                    findings.push(Finding {
-                        severity: "WARN".to_string(),
-                        code: "journal-header".to_string(),
-                        path: rel.clone(),
-                        message: format!(
-                            "line {}: header {:?} does not match '## HH:MM agent - Task'",
-                            idx + 1,
-                            line
-                        ),
-                    });
-                }
-            }
+            findings.extend(check_journal(rel, &body));
         }
 
-        // Links & ADR tracking
         let links = links_in(&body);
-        if meta.get("type").map(|t| t.as_str()) == Some("adr") {
+        if meta.get("type").map(String::as_str) == Some("adr") {
             findings.extend(check_adr_staleness(rel, &content, &projects_root));
-            adr_statuses.insert(
-                rel.clone(),
-                (
-                    meta.get("status").cloned().unwrap_or_default(),
-                    rel.clone(),
-                    links.clone(),
-                ),
-            );
-        }
-
-        for link in links {
-            let hits = resolver.resolve(&link);
-            if hits.is_empty() {
-                findings.push(Finding {
-                    severity: "WARN".to_string(),
-                    code: "broken-link".to_string(),
-                    path: rel.clone(),
-                    message: format!("unresolvable link [[{}]]", link),
-                });
-            }
-            // GOV-02: warn on links into a quarantine radius
-            for hit in hits.iter().filter(|h| quarantined.contains(h.as_str())) {
-                findings.push(Finding {
-                    severity: "WARN".to_string(),
-                    code: "quarantined-link".to_string(),
-                    path: rel.clone(),
-                    message: format!("[[{}]] points at quarantined {}", link, hit),
-                });
+            if meta.get("status").map(String::as_str) == Some("superseded") {
+                superseded.push((rel.clone(), links.clone()));
             }
         }
+        findings.extend(check_links(rel, &links, &resolver, &quarantined));
     }
 
-    // Duplicate basenames
-    for (stem, paths) in stem_counts {
-        if paths.len() > 1 {
-            for p in &paths {
-                findings.push(Finding {
-                    severity: "WARN".to_string(),
-                    code: "duplicate-basename".to_string(),
-                    path: p.clone(),
-                    message: format!("basename {:?} also in {:?}", stem, paths),
-                });
-            }
+    for (stem, paths) in stem_counts.into_iter().filter(|(_, p)| p.len() > 1) {
+        for p in &paths {
+            let msg = format!("basename {stem:?} also in {paths:?}");
+            findings.push(finding("WARN", "duplicate-basename", p, msg));
         }
     }
 
@@ -533,62 +500,44 @@ pub fn lint(vault: &Path, files_filter: Option<&HashSet<String>>) -> Vec<Finding
         findings.extend(hygiene::check_memory_drift(&aw, &memories));
     }
 
-    // Stale active memory
     for (rel, updated) in active_project_notes {
-        if let Ok(d) = NaiveDate::parse_from_str(&updated, "%Y-%m-%d") {
-            let days = (today - d).num_days();
-            if days > STALE_DAYS {
-                findings.push(Finding {
-                    severity: "WARN".to_string(),
-                    code: "stale-memory".to_string(),
-                    path: rel,
-                    message: format!(
-                        "updated {} days ago ({}); active projects should be refreshed",
-                        days, updated
-                    ),
-                });
-            }
+        let Ok(d) = NaiveDate::parse_from_str(&updated, "%Y-%m-%d") else {
+            continue;
+        };
+        let days = (today - d).num_days();
+        if days > STALE_DAYS {
+            let msg =
+                format!("updated {days} days ago ({updated}); active projects should be refreshed");
+            findings.push(finding("WARN", "stale-memory", &rel, msg));
         }
     }
 
-    // Superseded ADR check
-    for (path, (status, _, links)) in &adr_statuses {
-        if status == "superseded" {
-            let has_adr_link = links.iter().any(|target| {
-                resolver
-                    .resolve(target)
-                    .iter()
-                    .any(|p| p.contains("/adrs/"))
-            });
-            if !has_adr_link {
-                findings.push(Finding {
-                    severity: "ERROR".to_string(),
-                    code: "superseded-adr-missing-link".to_string(),
-                    path: path.clone(),
-                    message: "superseded ADR must link to its successor ADR".to_string(),
-                });
-            }
+    for (path, links) in &superseded {
+        let has_adr_link = links
+            .iter()
+            .any(|t| resolver.resolve(t).iter().any(|p| p.contains("/adrs/")));
+        if !has_adr_link {
+            let msg = "superseded ADR must link to its successor ADR".to_string();
+            findings.push(finding("ERROR", "superseded-adr-missing-link", path, msg));
         }
     }
 
-    // Filter to staged files if requested
     if let Some(filter) = files_filter {
         findings.retain(|f| filter.contains(&f.path));
     }
 
-    // Sort findings: ERROR (0), WARN (1), INFO (2)
+    // ERROR, WARN, INFO; then path, code
+    let sev_order = |s: &str| match s {
+        "ERROR" => 0,
+        "WARN" => 1,
+        _ => 2,
+    };
     findings.sort_by(|a, b| {
-        let sev_order = |s: &str| match s {
-            "ERROR" => 0,
-            "WARN" => 1,
-            _ => 2,
-        };
         sev_order(&a.severity)
             .cmp(&sev_order(&b.severity))
             .then_with(|| a.path.cmp(&b.path))
             .then_with(|| a.code.cmp(&b.code))
     });
-
     findings
 }
 
