@@ -269,6 +269,63 @@ fn test_refresh_rechunks_a_long_note_an_older_binary_rewrote_whole() {
     let _ = fs::remove_dir_all(&dir);
 }
 
+/// Security-review follow-up to F5: a chunk mark must match the file's mtime too. After a revert to text 2.11
+/// already split (sha A again), 2.10 rewrites the note whole with the new mtime; a sha-only mark still
+/// matched and kept the whole row. A vanished note's mark is deleted with it.
+#[test]
+fn test_chunk_mark_tracks_mtime_and_vanishes_with_its_note() {
+    let mut text = String::from("# Long\n");
+    for i in 0..6 {
+        let words = format!("gamma topic{i} ").repeat(120);
+        text.push_str(&format!("## Part {i}\n{words}\n"));
+    }
+    let (idx, dir) = vault_with("marks", &[("n.md", text.as_str())]);
+    let count =
+        |idx: &Index, sql: &str| -> i64 { idx.conn.query_row(sql, [], |r| r.get(0)).unwrap() };
+    let fts = "SELECT count(*) FROM notes_fts WHERE path = 'n.md'";
+    assert!(count(&idx, fts) > 1, "a long note is chunked");
+    // 2.10 rewrites the reverted note (same text, new mtime) as one whole row and updates `notes`
+    let p = dir.join("n.md");
+    let later = std::time::SystemTime::now() + std::time::Duration::from_secs(5);
+    fs::File::options()
+        .write(true)
+        .open(&p)
+        .unwrap()
+        .set_modified(later)
+        .unwrap();
+    let mtime = later
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_secs_f64();
+    let (_, title, body) = parse_note(&text);
+    idx.conn
+        .execute("DELETE FROM notes_fts WHERE path = 'n.md'", [])
+        .unwrap();
+    idx.conn
+        .execute(
+            "INSERT INTO notes_fts VALUES('n.md', ?1, 'note n', ?2)",
+            params![title, body],
+        )
+        .unwrap();
+    idx.conn
+        .execute(
+            "UPDATE notes SET mtime = ?1 WHERE path = 'n.md'",
+            params![mtime],
+        )
+        .unwrap();
+    assert_eq!(count(&idx, fts), 1);
+    drop(idx);
+    let mut fresh = Index::new(Some(dir.clone()), Some(dir.join("t.sqlite"))).unwrap();
+    fresh.refresh(false).unwrap();
+    assert!(count(&fresh, fts) > 1, "the reverted note was re-chunked");
+    fs::remove_file(&p).unwrap();
+    fresh.refresh(true).unwrap();
+    let marks = "SELECT count(*) FROM note_chunked WHERE path = 'n.md'";
+    assert_eq!(count(&fresh, marks), 0, "a vanished note keeps no mark");
+    drop(fresh);
+    let _ = fs::remove_dir_all(&dir);
+}
+
 /// One dominant hub hit must not cut a relevant hit inside the top five (offmesh ADR 0002 regression:
 /// raw scores 8.7 / 5.1 / 4.2 / 2.4, the ADR at 0.27 of the top fell under the 0.30 ratio).
 #[test]

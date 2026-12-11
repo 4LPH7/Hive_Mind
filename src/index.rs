@@ -302,7 +302,7 @@ impl Index {
             if !force {
                 if let Some((k_mtime, k_size, k_hash)) = known.get(&rel) {
                     let same = (k_mtime - mtime).abs() < 1e-4 && *k_size == size;
-                    if same && db::chunked(&marks, &rel, k_hash, size) {
+                    if same && db::chunked(&marks, &rel, k_hash, mtime, size) {
                         continue;
                     }
                 }
@@ -316,7 +316,7 @@ impl Index {
             let hash = sha256(text.as_bytes());
 
             if let Some((_, _, k_hash)) = known.get(&rel) {
-                if k_hash == &hash && db::chunked(&marks, &rel, &hash, size) {
+                if k_hash == &hash && db::chunked(&marks, &rel, &hash, mtime, size) {
                     tx.execute(
                         "UPDATE notes SET mtime = ?, size = ? WHERE path = ?",
                         params![mtime, size, &rel],
@@ -349,6 +349,7 @@ impl Index {
                 .map_err(|e| e.to_string())?;
             changed += 1;
         }
+        db::forget_marks(&tx, &vanished)?;
 
         for (rel, full_path, mtime, size, hash) in todo {
             let text = match fs::read_to_string(&full_path) {
@@ -409,7 +410,7 @@ impl Index {
                 )
                 .map_err(|e| e.to_string())?;
             }
-            db::mark_chunked(&tx, &rel, &hash, size)?;
+            db::mark_chunked(&tx, &rel, &hash, mtime, size)?;
 
             changed += 1;
         }

@@ -184,11 +184,12 @@ pub(crate) fn known_notes(
     Ok(rows.flatten().collect())
 }
 
-/// F5: `note_chunked` maps each long note this chunker split to the sha256 of the text it split. A 2.10 binary
-/// sharing the DB re-inserts a changed long note as one whole row and updates `notes`, never this table, so a
-/// long note without a mark for its sha is split again on the next refresh. A table of its own: a column on
-/// `notes` breaks 2.10's positional INSERT, and a new user_version makes the two binaries rebuild in turn.
-/// Created only when missing, so opening a current index stays read-only.
+/// F5: `note_chunked` maps each long note this chunker split to the sha256 and mtime of the file it split. A
+/// 2.10 binary sharing the DB re-inserts a changed long note as one whole row and updates `notes`, never this
+/// table, so a long note whose sha or mtime differs from its mark is split again on the next refresh (the
+/// mtime catches 2.10 rewriting a note reverted to text this chunker split before). A table of its own: a
+/// column on `notes` breaks 2.10's positional INSERT, and a new user_version makes the two binaries rebuild
+/// in turn. Created only when missing, so opening a current index stays read-only.
 pub(crate) fn ensure_chunk_marks(conn: &Connection) -> Result<(), String> {
     let e = |e: rusqlite::Error| e.to_string();
     let exists: i64 = conn
@@ -205,40 +206,59 @@ pub(crate) fn ensure_chunk_marks(conn: &Connection) -> Result<(), String> {
 }
 
 pub(crate) const CHUNK_MARKS: &str =
-    "CREATE TABLE IF NOT EXISTS note_chunked(path TEXT PRIMARY KEY, sha256 TEXT);";
+    "CREATE TABLE IF NOT EXISTS note_chunked(path TEXT PRIMARY KEY, sha256 TEXT, mtime REAL);";
 
-/// path -> sha256 of the text this chunker split.
-pub(crate) fn chunk_marks(conn: &Connection) -> Result<HashMap<String, String>, String> {
+/// path -> (sha256, mtime) of the file this chunker split.
+pub(crate) type ChunkMarks = HashMap<String, (String, f64)>;
+
+pub(crate) fn chunk_marks(conn: &Connection) -> Result<ChunkMarks, String> {
     let e = |e: rusqlite::Error| e.to_string();
     let mut stmt = conn
-        .prepare("SELECT path, sha256 FROM note_chunked")
+        .prepare("SELECT path, sha256, mtime FROM note_chunked")
         .map_err(e)?;
     let rows = stmt
-        .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))
+        .query_map([], |r| Ok((r.get(0)?, (r.get(1)?, r.get(2)?))))
         .map_err(e)?;
     Ok(rows.flatten().collect())
 }
 
-/// True when a note's rows already match its text: a short note is one row in every version; a long one
-/// needs this chunker's mark for `sha`. `size` is the file size, an upper bound on the body.
-pub(crate) fn chunked(marks: &HashMap<String, String>, rel: &str, sha: &str, size: i64) -> bool {
+/// True when a note's rows already match its file: a short note is one row in every version; a long one
+/// needs this chunker's mark for this `sha` and `mtime`. `size` is the file size, an upper bound on the body.
+pub(crate) fn chunked(marks: &ChunkMarks, rel: &str, sha: &str, mtime: f64, size: i64) -> bool {
     !crate::chunk::may_split(usize::try_from(size).unwrap_or(0))
-        || marks.get(rel).is_some_and(|m| m == sha)
+        || marks
+            .get(rel)
+            .is_some_and(|(s, m)| s.as_str() == sha && (*m - mtime).abs() < 1e-4)
 }
 
-/// Record that this chunker split `rel` at `sha` (long notes only; see `chunked`).
+/// Record that this chunker split `rel` at `sha` and `mtime` (long notes only; see `chunked`).
 pub(crate) fn mark_chunked(
     conn: &Connection,
     rel: &str,
     sha: &str,
+    mtime: f64,
     size: i64,
 ) -> Result<(), String> {
     if !crate::chunk::may_split(usize::try_from(size).unwrap_or(0)) {
         return Ok(());
     }
     conn.execute(
-        "INSERT OR REPLACE INTO note_chunked VALUES(?1, ?2)",
-        rusqlite::params![rel, sha],
+        "INSERT OR REPLACE INTO note_chunked VALUES(?1, ?2, ?3)",
+        rusqlite::params![rel, sha, mtime],
+    )
+    .map(|_| ())
+    .map_err(|e| e.to_string())
+}
+
+/// Drop the marks of notes that left the vault, in one statement.
+pub(crate) fn forget_marks(conn: &Connection, gone: &[&String]) -> Result<(), String> {
+    if gone.is_empty() {
+        return Ok(());
+    }
+    let list = serde_json::to_string(gone).map_err(|e| e.to_string())?;
+    conn.execute(
+        "DELETE FROM note_chunked WHERE path IN (SELECT value FROM json_each(?1))",
+        [list],
     )
     .map(|_| ())
     .map_err(|e| e.to_string())
