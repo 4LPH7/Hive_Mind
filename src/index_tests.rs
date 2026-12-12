@@ -95,6 +95,26 @@ fn test_refresh_bulk_delete_keeps_fts_in_step() {
     let _ = fs::remove_dir_all(&dir);
 }
 
+/// A case-only rename drops the old path's row. NTFS and APFS ignore case, so an `exists()` check on the old
+/// path still passed after `Note.md` -> `note.md` and kept a ghost row, and its FTS text, for good.
+#[test]
+fn test_refresh_case_only_rename_drops_the_old_row() {
+    let (mut idx, dir) = vault_with("caserename", &[("Note.md", "# Note\nzebrafish walrus")]);
+    fs::rename(dir.join("Note.md"), dir.join("note.md")).unwrap();
+    idx.refresh(true).unwrap();
+    let paths: Vec<String> = idx
+        .conn
+        .prepare("SELECT path FROM notes ORDER BY path")
+        .unwrap()
+        .query_map([], |r| r.get(0))
+        .unwrap()
+        .map(Result::unwrap)
+        .collect();
+    assert_eq!(paths, ["note.md"]);
+    assert_eq!(idx.search("zebrafish", "", 5, "all").unwrap().len(), 1);
+    let _ = fs::remove_dir_all(&dir);
+}
+
 /// The non-forced refresh (mtime/size from the directory listing) sees a same-size edit made after the index
 /// was built, from a fresh process (a new Index on the same DB, so no in-process throttle applies).
 #[test]

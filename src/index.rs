@@ -337,10 +337,9 @@ impl Index {
 
         // `path` is UNINDEXED in notes_fts, so every `DELETE ... WHERE path = ?` scans the whole FTS table: one
         // statement per note made a cold build O(n^2) (20k notes took minutes). One bulk delete scans it once.
-        let vanished: Vec<&String> = known
-            .keys()
-            .filter(|r| !seen.contains(*r) && !self.vault.join(r).exists())
-            .collect();
+        // A note the walk did not list is gone. No `exists()` second look: it ignores case on NTFS/APFS, so a
+        // case-only rename kept a ghost row for good; a note missed mid-replace comes back on the next refresh.
+        let vanished: Vec<&String> = known.keys().filter(|r| !seen.contains(*r)).collect();
         let stale: Vec<&String> = todo
             .iter()
             .map(|t| &t.0)
