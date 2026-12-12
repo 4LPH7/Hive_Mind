@@ -1,12 +1,11 @@
 [package]
 name = "ai-hive"
-version = "2.11.2"
+version = "2.11.3"
 edition = "2021"
-# Our code needs 1.80 (std::sync::LazyLock) and >= 1.77.2, which escapes Command args for .bat/.cmd
-# (CVE-2024-24576). The locked clap 4.6 needs 1.85, so 1.85 is the floor of the default build.
-# `--features semantic` needs 1.88: its dependency model2vec-rs declares rust-version 1.88. Our own code
-# avoids newer std APIs (as_chunks, is_multiple_of) so the feature costs nothing beyond that dependency.
-rust-version = "1.85"
+# Our code needs 1.82 (Option::is_none_or) and >= 1.77.2, which escapes Command args for .bat/.cmd
+# (CVE-2024-24576). The locked rusqlite 0.43 needs 1.89 (libsqlite3-sys 0.40 needs 1.88), so 1.89 is the
+# floor of every build, `--features semantic` (model2vec-rs: 1.88) included. CI's msrv job checks it.
+rust-version = "1.89"
 authors = ["4LPH7"]
 description = "High-performance shared memory MCP server for AI coding agents"
 license = "BUSL-1.1"

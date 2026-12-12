@@ -5,6 +5,36 @@ All notable changes to `ai-hive` will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [2.11.3] - 2026-12-11
+
+Fixes and speed-ups from a full review of 2.11.2.
+
+### Security
+- The secret scrubber (lint, codices, traces, playbook bullets, artifacts) now catches a quoted JSON key
+  (`"api_key": "..."` never matched: the quote sat between key and colon), Stripe `sk_live_`/`sk_test_`/`rk_`,
+  GitHub `gho_`/`ghu_`/`ghs_`/`ghr_`, GitLab `glpat-`, `npm_`, Google `AIza`, JWTs, `Bearer` tokens and
+  credentials in URLs. `sk-` now needs a word boundary, so `task-...` text no longer looks like a key.
+
+### Fixed
+- `hive_status` names the DB the server opened (`serve --db`, or the `.recovered` sibling after corruption),
+  not the default path.
+- ACE Stop-hook state evicts the oldest session instead of the session id that sorts first (which could be the
+  active one, which then got a second checkpoint), and is written through a temp file, so concurrent Stop hooks
+  never leave torn JSON that read back as empty. A 2.11.2 `ace-state.json` still reads.
+- Index refresh reads each changed note once: the stored hash came from one read and the indexed text from a
+  second, so an edit in between stored a hash for text never indexed.
+- `rust-version` is 1.89, the real floor: the locked rusqlite 0.43 needs 1.89, so the declared 1.85 never built.
+  CI now checks it (`msrv` job) and builds and tests `--features semantic`; the Linux job runs clippy too.
+
+### Changed
+- Refresh walks and reads the vault before taking the write lock, so other hive processes sharing the index
+  are not blocked by a cold walk.
+- Hot-path regexes are compiled once (`parse_note` compiled one per note). Cold refresh of a 20k-note synthetic
+  vault (`hive bench`, best of 5): 1.68 s (2.11.2) -> 0.71 s.
+- Stop hooks parse only their own session's ledger rows: 380 ms -> 85 ms per Stop with a 200k-row (47 MB)
+  ledger.
+- `lint()` is split into per-rule checks; output is byte-identical to 2.11.2 on four test vaults.
+
 ## [2.11.2] - 2026-12-11
 
 Fixes from the independent review of 2.11.0 (vault note `review-2026-12-09-hive-2-11-0`, findings F1-F7),

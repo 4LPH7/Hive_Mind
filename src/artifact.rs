@@ -166,9 +166,10 @@ pub fn excerpt(text: &str, budget: usize) -> String {
     let mut tail = take(&rest_rev, (budget as f64 * TAIL_SHARE) as usize);
     tail.reverse();
     let middle_end = lines.len() - tail.len();
-    let re = regex::Regex::new(SIGNAL_RE).unwrap();
+    static SIGNAL: std::sync::LazyLock<regex::Regex> =
+        std::sync::LazyLock::new(|| regex::Regex::new(SIGNAL_RE).unwrap());
     let signals: Vec<String> = (head.len()..middle_end)
-        .filter(|&i| re.is_match(lines[i]))
+        .filter(|&i| SIGNAL.is_match(lines[i]))
         .map(|i| format!("L{}: {}", i + 1, lines[i]))
         .collect();
     let used: usize = head.iter().chain(&tail).map(|l| line_cost(l)).sum();

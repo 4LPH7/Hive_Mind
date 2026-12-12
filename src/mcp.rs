@@ -1,4 +1,4 @@
-use crate::common::{default_db_path, default_projects};
+use crate::common::default_projects;
 use crate::index::Index;
 use crate::lint::{format_report, lint};
 use serde_json::{json, Value};
@@ -177,7 +177,10 @@ pub fn handle_rpc(idx: &mut Index, req: &Value) -> Option<Value> {
                         "vault {}: {} notes indexed ({})",
                         idx.vault.display(),
                         total,
-                        default_db_path().display()
+                        // the file actually opened: `serve --db`, or the `.recovered` sibling after corruption
+                        idx.db_path
+                            .as_deref()
+                            .map_or("in-memory".into(), |p| p.display().to_string())
                     ));
                     Ok(lines.join("\n"))
                 }

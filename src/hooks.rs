@@ -318,6 +318,49 @@ fn state_path(cfg: &HiveConfig) -> PathBuf {
         .unwrap_or_else(|| cfg.db.with_file_name("ace-state.json"))
 }
 
+/// Per session: tool calls at the last checkpoint and when it was taken (unix seconds).
+type StopState = BTreeMap<String, (u64, i64)>;
+
+/// Reads `{session: [tools, ts]}`; a pre-2.11.3 `{session: tools}` entry reads as taken at time 0 (oldest).
+fn load_state(path: &Path) -> StopState {
+    let raw: BTreeMap<String, Value> = std::fs::read_to_string(path)
+        .ok()
+        .and_then(|t| serde_json::from_str(&t).ok())
+        .unwrap_or_default();
+    raw.into_iter()
+        .filter_map(|(k, v)| match &v {
+            Value::Number(n) => Some((k, (n.as_u64()?, 0))),
+            Value::Array(a) => Some((k, (a.first()?.as_u64()?, a.get(1)?.as_i64()?))),
+            _ => None,
+        })
+        .collect()
+}
+
+/// Keep the STATE_KEEP most recent sessions. Evicting by key dropped whichever session id sorted first,
+/// possibly the active one, which then got a second checkpoint.
+fn evict_oldest(state: &mut StopState) {
+    while state.len() > STATE_KEEP {
+        let Some(oldest) = state
+            .iter()
+            .min_by_key(|(_, e)| e.1)
+            .map(|(k, _)| k.clone())
+        else {
+            return;
+        };
+        state.remove(&oldest);
+    }
+}
+
+/// Temp file + rename: concurrent Stop hooks never leave torn JSON (which read back as an empty state).
+fn save_state(path: &Path, state: &StopState) -> std::io::Result<()> {
+    if let Some(dir) = path.parent() {
+        std::fs::create_dir_all(dir)?;
+    }
+    let tmp = path.with_extension(format!("json.{}.tmp", std::process::id()));
+    std::fs::write(&tmp, serde_json::to_string(state).unwrap_or_default())?;
+    std::fs::rename(&tmp, path)
+}
+
 /// Stop: hot-file traces, then the checkpoint decision (hook JSON) when one is due.
 pub fn stop(cfg: &HiveConfig, input: &HookInput, scope: Option<&str>) -> Option<String> {
     input.set_provenance();
@@ -353,23 +396,14 @@ pub fn stop(cfg: &HiveConfig, input: &HookInput, scope: Option<&str>) -> Option<
     }
     let (tools, edits) = count_tools(transcript);
     let path = state_path(cfg);
-    let mut state: BTreeMap<String, u64> = std::fs::read_to_string(&path)
-        .ok()
-        .and_then(|t| serde_json::from_str(&t).ok())
-        .unwrap_or_default();
-    if tools.saturating_sub(*state.get(session).unwrap_or(&0)) < STOP_TOOL_THRESHOLD || edits == 0 {
+    let mut state = load_state(&path);
+    let seen = state.get(session).map_or(0, |e| e.0);
+    if tools.saturating_sub(seen) < STOP_TOOL_THRESHOLD || edits == 0 {
         return None;
     }
-    state.insert(session.clone(), tools);
-    while state.len() > STATE_KEEP {
-        let first = state.keys().next().cloned().unwrap();
-        state.remove(&first);
-    }
-    let saved = path
-        .parent()
-        .map_or(Ok(()), std::fs::create_dir_all)
-        .and_then(|_| std::fs::write(&path, serde_json::to_string(&state).unwrap_or_default()));
-    if let Err(e) = saved {
+    state.insert(session.clone(), (tools, chrono::Utc::now().timestamp()));
+    evict_oldest(&mut state);
+    if let Err(e) = save_state(&path, &state) {
         eprintln!("ace: checkpoint state not saved: {e}");
     }
     Some(serde_json::json!({"decision": "block", "reason": format!(
@@ -407,6 +441,29 @@ fn emit_hot_files(cfg: &HiveConfig, transcript: &Path, session: &str) -> Result<
 
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    fn test_stop_state_evicts_oldest_and_reads_legacy() {
+        let dir = std::env::temp_dir().join(format!("hive-stop-state-{}", std::process::id()));
+        let path = dir.join("ace-state.json");
+        let mut state: StopState = (0..STATE_KEEP)
+            .map(|i| (format!("s{i:04}"), (30, 100 + i as i64)))
+            .collect();
+        // newest session sorts first: key-order eviction dropped exactly this one
+        state.insert("a-newest".into(), (30, 10_000));
+        evict_oldest(&mut state);
+        assert_eq!(state.len(), STATE_KEEP);
+        assert!(state.contains_key("a-newest"));
+        assert!(!state.contains_key("s0000"), "the oldest goes");
+        save_state(&path, &state).unwrap();
+        assert_eq!(load_state(&path), state);
+        std::fs::write(&path, r#"{"old": 40, "bad": "x"}"#).unwrap();
+        assert_eq!(
+            load_state(&path),
+            StopState::from([("old".into(), (40, 0))])
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
     use super::*;
 
     fn line(v: Value) -> String {

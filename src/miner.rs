@@ -6,9 +6,10 @@ use std::path::Path;
 use crate::tokens::STOPWORDS;
 
 pub fn tokenize(text: &str) -> HashSet<String> {
-    let re = regex::Regex::new(r"[a-z0-9_-]+").unwrap();
+    static WORD: std::sync::LazyLock<regex::Regex> =
+        std::sync::LazyLock::new(|| regex::Regex::new(r"[a-z0-9_-]+").unwrap());
     let stopwords: HashSet<&str> = STOPWORDS.iter().copied().collect();
-    re.find_iter(&text.to_lowercase())
+    WORD.find_iter(&text.to_lowercase())
         .map(|m| m.as_str().to_string())
         .filter(|w| w.len() >= 2 && !stopwords.contains(w.as_str()))
         .collect()
