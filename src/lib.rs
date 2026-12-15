@@ -14,6 +14,7 @@ pub mod fusion;
 pub mod governance;
 pub mod graph;
 pub mod graph_arch;
+pub mod graph_impact;
 pub mod hooks;
 pub mod hygiene;
 pub mod index;

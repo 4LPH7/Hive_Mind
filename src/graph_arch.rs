@@ -18,14 +18,36 @@ pub struct Sections {
     pub leaves: Vec<(String, usize)>,
     /// Code nodes per community, largest first.
     pub communities: Vec<(String, usize)>,
+    /// Groups of mutually dependent symbols (strongly connected, 2+ members), largest first; ids sorted.
+    pub cycles: Vec<Vec<String>>,
+    /// All such groups before `limit`.
+    pub cycle_count: usize,
+    /// Code nodes from generated, vendored or runtime folders, left out of every list.
+    pub vendored: usize,
+    /// Up to three top-level folders those nodes come from.
+    pub vendored_dirs: Vec<String>,
 }
 
 /// Relations that express a code dependency.
-const DEP_RELS: &[&str] = &["calls", "references", "imports_from", "imports"];
+pub(crate) const DEP_RELS: &[&str] = &["calls", "references", "imports_from", "imports"];
+
+/// Interpreter and package folders graphify picks up when they sit untracked in a repo (a stray `Python/`
+/// runtime once inflated a graph to 36k nodes).
+const RUNTIME_DIRS: &[&str] = &["site-packages", ".venv", "venv", "__pycache__", "vendor"];
+
+/// Generated, vendored or runtime code: `graph::is_generated`, a RUNTIME_DIRS folder or a `pythoncore*` folder.
+fn is_vendored(source_file: &str) -> bool {
+    crate::graph::is_generated(source_file)
+        || source_file
+            .replace('\\', "/")
+            .to_lowercase()
+            .split('/')
+            .any(|d| RUNTIME_DIRS.contains(&d) || d.starts_with("pythoncore"))
+}
 
 /// Test code: a `test_` symbol, a file under a test folder, or a file named like a test module.
 /// ponytail: name heuristic (graphify marks no test nodes); replace it if graphify ever tags them.
-fn is_test(n: &Node) -> bool {
+pub(crate) fn is_test(n: &Node) -> bool {
     if n.label.as_deref().is_some_and(|l| l.starts_with("test_")) {
         return true;
     }
@@ -47,29 +69,137 @@ fn is_test(n: &Node) -> bool {
         || ext.starts_with(".spec.")
 }
 
-/// Production code in this repo: a code node with a source file (external types such as `Value` have none)
-/// that is not test code.
+/// A code node with a source file (external types such as `Value` have none).
+fn in_repo_code(n: &Node) -> bool {
+    n.file_type.as_deref() == Some("code")
+        && n.source_file.as_deref().is_some_and(|f| !f.is_empty())
+}
+
+/// Production code in this repo: in-repo code that is neither test code nor generated/vendored/runtime code.
 fn is_code(g: &Graph, id: &str) -> bool {
     g.nodes.get(id).is_some_and(|n| {
-        n.file_type.as_deref() == Some("code")
-            && n.source_file.as_deref().is_some_and(|f| !f.is_empty())
-            && !is_test(n)
+        in_repo_code(n) && !is_test(n) && !is_vendored(n.source_file.as_deref().unwrap_or(""))
     })
 }
 
-/// (fan_in, fan_out) per code node, counting dependency relations between code nodes only.
-fn dep_degrees(g: &Graph) -> HashMap<&str, (usize, usize)> {
-    let mut deg: HashMap<&str, (usize, usize)> = HashMap::new();
+/// Dependency edges (source, target) between production code nodes.
+fn dep_edges(g: &Graph) -> Vec<(&str, &str)> {
+    let mut edges = Vec::new();
     for (src, targets) in &g.out_adj {
         for (dst, (_, rel)) in targets {
-            if !DEP_RELS.contains(&rel.as_str()) || !is_code(g, src) || !is_code(g, dst) {
-                continue;
+            if DEP_RELS.contains(&rel.as_str()) && is_code(g, src) && is_code(g, dst) {
+                edges.push((src.as_str(), dst.as_str()));
             }
-            deg.entry(src.as_str()).or_default().1 += 1;
-            deg.entry(dst.as_str()).or_default().0 += 1;
         }
     }
+    edges
+}
+
+/// (fan_in, fan_out) per code node, counting dependency relations between code nodes only.
+fn dep_degrees<'a>(edges: &[(&'a str, &'a str)]) -> HashMap<&'a str, (usize, usize)> {
+    let mut deg: HashMap<&str, (usize, usize)> = HashMap::new();
+    for &(src, dst) in edges {
+        deg.entry(src).or_default().1 += 1;
+        deg.entry(dst).or_default().0 += 1;
+    }
     deg
+}
+
+/// Strongly connected components with 2+ members (Tarjan, iterative so a deep graph cannot overflow the stack),
+/// each sorted by id, largest first then by first id.
+fn cycles(edges: &[(&str, &str)]) -> Vec<Vec<String>> {
+    let mut adj: HashMap<&str, Vec<&str>> = HashMap::new();
+    for &(src, dst) in edges {
+        adj.entry(src).or_default().push(dst);
+        adj.entry(dst).or_default();
+    }
+    let mut roots: Vec<&str> = adj.keys().copied().collect();
+    roots.sort_unstable();
+    let mut t = Tarjan::default();
+    let mut found: Vec<Vec<String>> = Vec::new();
+    for root in roots {
+        if t.index.contains_key(root) {
+            continue;
+        }
+        t.visit(root);
+        while let Some(&(v, next)) = t.call.last() {
+            if let Some(&w) = adj[v].get(next) {
+                if let Some(frame) = t.call.last_mut() {
+                    frame.1 += 1;
+                }
+                if !t.index.contains_key(w) {
+                    t.visit(w);
+                } else if t.on_stack.contains(w) && t.index[w] < t.low[v] {
+                    t.low.insert(v, t.index[w]);
+                }
+                continue;
+            }
+            t.call.pop();
+            if let Some(&(parent, _)) = t.call.last() {
+                if t.low[v] < t.low[parent] {
+                    t.low.insert(parent, t.low[v]);
+                }
+            }
+            if t.low[v] == t.index[v] {
+                let group = t.pop_group(v);
+                if group.len() > 1 {
+                    found.push(group);
+                }
+            }
+        }
+    }
+    found.sort_by(|a, b| b.len().cmp(&a.len()).then_with(|| a[0].cmp(&b[0])));
+    found
+}
+
+/// State of an iterative Tarjan walk: `call` is the explicit recursion stack of (node, next successor).
+#[derive(Default)]
+struct Tarjan<'a> {
+    index: HashMap<&'a str, usize>,
+    low: HashMap<&'a str, usize>,
+    on_stack: HashSet<&'a str>,
+    stack: Vec<&'a str>,
+    call: Vec<(&'a str, usize)>,
+}
+
+impl<'a> Tarjan<'a> {
+    fn visit(&mut self, w: &'a str) {
+        let n = self.index.len();
+        self.index.insert(w, n);
+        self.low.insert(w, n);
+        self.stack.push(w);
+        self.on_stack.insert(w);
+        self.call.push((w, 0));
+    }
+
+    /// Pops the stack down to `v`: one strongly connected component, ids sorted.
+    fn pop_group(&mut self, v: &str) -> Vec<String> {
+        let mut group = Vec::new();
+        while let Some(w) = self.stack.pop() {
+            self.on_stack.remove(w);
+            group.push(w.to_string());
+            if w == v {
+                break;
+            }
+        }
+        group.sort_unstable();
+        group
+    }
+}
+
+/// Count of in-repo code nodes from generated, vendored or runtime folders, and up to three top-level folders.
+fn vendored(g: &Graph) -> (usize, Vec<String>) {
+    let mut count = 0;
+    let mut dirs = std::collections::BTreeSet::new();
+    for n in g.nodes.values().filter(|n| in_repo_code(n)) {
+        let file = n.source_file.as_deref().unwrap_or("").replace('\\', "/");
+        if !is_vendored(&file) {
+            continue;
+        }
+        count += 1;
+        dirs.insert(file.split('/').next().unwrap_or("").to_string());
+    }
+    (count, dirs.into_iter().take(3).collect())
 }
 
 /// Nodes passing `keep`, ranked by `score` (highest first, ties by id), at most `limit`.
@@ -109,7 +239,12 @@ fn communities(g: &Graph, limit: usize) -> Vec<(String, usize)> {
 }
 
 pub fn sections(g: &Graph, limit: usize) -> Sections {
-    let deg = dep_degrees(g);
+    let edges = dep_edges(g);
+    let deg = dep_degrees(&edges);
+    let mut groups = cycles(&edges);
+    let cycle_count = groups.len();
+    groups.truncate(limit);
+    let (vendored, vendored_dirs) = vendored(g);
     let hotspots = select(&deg, limit, |fi, _| fi > 0, |fi, _| fi);
     // The busiest leaves are usually hotspots already; list the next ones instead of repeating them.
     let shown: HashSet<&str> = hotspots.iter().map(|(id, _)| id.as_str()).collect();
@@ -125,7 +260,26 @@ pub fn sections(g: &Graph, limit: usize) -> Sections {
         hotspots,
         leaves,
         communities: communities(g, limit),
+        cycles: groups,
+        cycle_count,
+        vendored,
+        vendored_dirs,
     }
+}
+
+/// Labels of a cycle group, at most six, then "+N more".
+fn cycle_line(g: &Graph, group: &[String]) -> String {
+    let mut names: Vec<&str> = group
+        .iter()
+        .take(6)
+        .map(|id| g.nodes[id].label.as_deref().unwrap_or(id))
+        .collect();
+    let more = group.len().saturating_sub(names.len());
+    let extra = format!("+{more} more");
+    if more > 0 {
+        names.push(&extra);
+    }
+    format!("{:>5}  {}", group.len(), names.join(", "))
 }
 
 fn push_list(out: &mut Vec<String>, title: &str, rows: &[(String, usize)], g: &Graph) {
@@ -145,6 +299,14 @@ pub fn render(repo: &str, g: &Graph, freshness: &str, limit: usize) -> String {
         "{repo}: {} code nodes, {} dependency edges, {freshness}",
         s.code_nodes, s.dep_edges
     )];
+    if s.vendored > 0 {
+        out.push(format!(
+            "warning: {} nodes from generated, vendored or runtime folders ({}) are left out; add them to \
+             .graphifyignore and run `graphify update . --force`",
+            s.vendored,
+            s.vendored_dirs.join(", ")
+        ));
+    }
     out.push(String::new());
     push_list(&mut out, "hotspots (most callers):", &s.hotspots, g);
     push_list(
@@ -159,6 +321,17 @@ pub fn render(repo: &str, g: &Graph, freshness: &str, limit: usize) -> String {
         &s.leaves,
         g,
     );
+    out.push(format!(
+        "cycles (mutually dependent symbols; {} group(s), largest first):",
+        s.cycle_count
+    ));
+    if s.cycles.is_empty() {
+        out.push("  (none)".to_string());
+    }
+    for group in &s.cycles {
+        out.push(cycle_line(g, group));
+    }
+    out.push(String::new());
     out.push("communities (code nodes):".to_string());
     if s.communities.is_empty() {
         out.push("  (none)".to_string());
@@ -276,6 +449,103 @@ mod tests {
     fn test_render_shows_none_for_empty_sections() {
         let g = Graph::from_json_str(r#"{"nodes": [], "links": []}"#).unwrap();
         let out = render("empty", &g, "graph built at ?", 10);
-        assert_eq!(out.matches("(none)").count(), 4);
+        assert_eq!(out.matches("(none)").count(), 5);
+        assert!(!out.contains("warning:"));
+    }
+
+    /// x -> y -> z -> x is one cycle; z -> w and v <-> u (a second, smaller one) around it.
+    const CYCLIC: &str = r#"{
+        "nodes": [
+            {"id": "x", "label": "x_fn", "file_type": "code", "source_file": "src/x.rs"},
+            {"id": "y", "label": "y_fn", "file_type": "code", "source_file": "src/y.rs"},
+            {"id": "z", "label": "z_fn", "file_type": "code", "source_file": "src/z.rs"},
+            {"id": "w", "label": "w_fn", "file_type": "code", "source_file": "src/w.rs"},
+            {"id": "u", "label": "u_fn", "file_type": "code", "source_file": "src/u.rs"},
+            {"id": "v", "label": "v_fn", "file_type": "code", "source_file": "src/v.rs"}
+        ],
+        "links": [
+            {"source": "x", "target": "y", "relation": "calls"},
+            {"source": "y", "target": "z", "relation": "calls"},
+            {"source": "z", "target": "x", "relation": "calls"},
+            {"source": "z", "target": "w", "relation": "calls"},
+            {"source": "u", "target": "v", "relation": "calls"},
+            {"source": "v", "target": "u", "relation": "references"}
+        ]
+    }"#;
+
+    #[test]
+    fn test_cycles_are_strongly_connected_groups_largest_first() {
+        let g = Graph::from_json_str(CYCLIC).unwrap();
+        let s = sections(&g, 10);
+        assert_eq!(s.cycle_count, 2);
+        assert_eq!(
+            s.cycles,
+            vec![
+                vec!["x".to_string(), "y".to_string(), "z".to_string()],
+                vec!["u".to_string(), "v".to_string()],
+            ]
+        );
+        assert_eq!(sections(&g, 1).cycles.len(), 1);
+        assert_eq!(sections(&g, 1).cycle_count, 2);
+        assert!(render("r", &g, "f", 10).contains("    3  x_fn, y_fn, z_fn"));
+        assert!(sections(&Graph::from_json_str(FIXTURE).unwrap(), 10)
+            .cycles
+            .is_empty());
+    }
+
+    #[test]
+    fn test_cycles_survive_a_long_chain() {
+        let n = 20_000;
+        let nodes: Vec<String> = (0..n)
+            .map(|i| format!(r#"{{"id":"n{i}","label":"f{i}","file_type":"code","source_file":"src/f{i}.rs"}}"#))
+            .collect();
+        let mut links: Vec<String> = (0..n - 1)
+            .map(|i| {
+                format!(
+                    r#"{{"source":"n{i}","target":"n{}","relation":"calls"}}"#,
+                    i + 1
+                )
+            })
+            .collect();
+        links.push(format!(
+            r#"{{"source":"n{}","target":"n0","relation":"calls"}}"#,
+            n - 1
+        ));
+        let json = format!(
+            r#"{{"nodes":[{}],"links":[{}]}}"#,
+            nodes.join(","),
+            links.join(",")
+        );
+        let s = sections(&Graph::from_json_str(&json).unwrap(), 5);
+        assert_eq!(s.cycle_count, 1);
+        assert_eq!(s.cycles[0].len(), n);
+    }
+
+    #[test]
+    fn test_vendored_folders_are_left_out_and_reported() {
+        let json = r#"{
+            "nodes": [
+                {"id": "a", "label": "a_fn", "file_type": "code", "source_file": "src/a.rs"},
+                {"id": "p", "label": "py_fn", "file_type": "code", "source_file": "Python/pythoncore-3.15-64/Lib/os.py"},
+                {"id": "n", "label": "nm_fn", "file_type": "code", "source_file": "web/node_modules/x/i.js"}
+            ],
+            "links": [
+                {"source": "a", "target": "p", "relation": "calls"},
+                {"source": "n", "target": "a", "relation": "calls"}
+            ]
+        }"#;
+        let g = Graph::from_json_str(json).unwrap();
+        let s = sections(&g, 10);
+        assert_eq!((s.code_nodes, s.dep_edges), (1, 0));
+        assert_eq!(s.vendored, 2);
+        assert_eq!(
+            s.vendored_dirs,
+            vec!["Python".to_string(), "web".to_string()]
+        );
+        let out = render("r", &g, "f", 10);
+        assert!(out.contains(
+            "warning: 2 nodes from generated, vendored or runtime folders (Python, web)"
+        ));
+        assert!(!out.contains("py_fn") && !out.contains("nm_fn"));
     }
 }

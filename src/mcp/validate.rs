@@ -34,12 +34,13 @@ pub(crate) fn check_detail(v: &Value) -> Result<(), String> {
     }
 }
 
-/// hive_graph `mode`: the neighbourhood of a query (default) or the repo's architecture overview.
+/// hive_graph `mode`: the neighbourhood of a query (default), the repo's architecture overview, or the impact
+/// of the working tree's changes.
 pub(crate) fn check_graph_mode(v: &Value) -> Result<(), String> {
     match v.as_str() {
-        Some("neighbourhood" | "architecture") => Ok(()),
+        Some("neighbourhood" | "architecture" | "impact") => Ok(()),
         _ => Err(format!(
-            "argument 'mode' must be one of [\"neighbourhood\", \"architecture\"], got {v}"
+            "argument 'mode' must be one of [\"neighbourhood\", \"architecture\", \"impact\"], got {v}"
         )),
     }
 }
@@ -170,10 +171,7 @@ pub fn validate_tool_args(name: &str, args: &Value) -> Result<(), String> {
             if !obj.contains_key("repo") || obj["repo"].is_null() {
                 return Err("missing required argument 'repo'".to_string());
             }
-            let architecture = obj.get("mode").and_then(Value::as_str) == Some("architecture");
-            if !architecture && (!obj.contains_key("query") || obj["query"].is_null()) {
-                return Err("missing required argument 'query'".to_string());
-            }
+            // `query` is optional here as in the schema; neighbourhood mode refuses an empty one in tool_graph.
             for (k, v) in obj {
                 match k.as_str() {
                     "repo" => check_str(k, v, MAX_PATH_CHARS)?,

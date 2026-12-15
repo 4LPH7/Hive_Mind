@@ -84,6 +84,14 @@ pub fn tool_graph(
     limit: usize,
     concise: bool,
 ) -> Result<String, String> {
+    // Checked here, not in validate_tool_args: the schema can only mark `query` optional (other modes omit it).
+    if query.trim().is_empty() {
+        return Err(
+            "mode neighbourhood needs a non-empty 'query'; for a whole-repo view use mode \
+             architecture or impact"
+                .to_string(),
+        );
+    }
     let (d, g) = load_graph(repo)?;
     Ok(render_graph(idx, &d, &g, query, limit, concise))
 }
@@ -96,6 +104,74 @@ pub fn tool_graph_architecture(repo: &str, limit: usize) -> Result<String, Strin
         repo_name,
         &g,
         &graph_freshness(&d, &g),
+        limit,
+    ))
+}
+
+/// Longest a `git diff` for impact mode may run before it is killed.
+const IMPACT_GIT_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(20);
+
+/// `hive_graph` with `mode: "impact"`: symbols the working tree's changes against `base` (default HEAD) touch,
+/// their dependants and the tests that reach them. Runs only `git diff`, with external diff, textconv and
+/// fsmonitor off, so the repo's config cannot run a program.
+pub fn tool_graph_impact(repo: &str, base: &str, limit: usize) -> Result<String, String> {
+    let base = match base.trim() {
+        "" => "HEAD",
+        b => b,
+    };
+    if !crate::graph_impact::valid_ref(base) {
+        return Err(format!(
+            "query must be a git ref (letters, digits, ._/~^@{{}}-, not starting with -), got {base:?}"
+        ));
+    }
+    let (d, g) = load_graph(repo)?;
+    let mut child = crate::ledger::git_command(&d)
+        .args([
+            "-c",
+            "core.fsmonitor=false",
+            "diff",
+            "-U0",
+            "--no-color",
+            "--no-ext-diff",
+        ])
+        .args([
+            "--no-textconv",
+            "--src-prefix=a/",
+            "--dst-prefix=b/",
+            base,
+            "--",
+        ])
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped())
+        .spawn()
+        .map_err(|e| format!("git diff: {e}"))?;
+    let mut stdout = child.stdout.take().ok_or("git diff: no stdout")?;
+    let reader = std::thread::spawn(move || {
+        let mut text = String::new();
+        std::io::Read::read_to_string(&mut stdout, &mut text).map(|_| text)
+    });
+    let status = crate::ledger::wait_bounded(&mut child, IMPACT_GIT_TIMEOUT, &d)?;
+    let diff = reader
+        .join()
+        .map_err(|_| "git diff: reader panicked".to_string())?
+        .map_err(|e| format!("git diff output: {e}"))?;
+    if !status.success() {
+        let mut err = String::new();
+        if let Some(mut e) = child.stderr.take() {
+            let _ = std::io::Read::read_to_string(&mut e, &mut err);
+        }
+        let err: String = err.trim().chars().take(200).collect();
+        return Err(format!("git diff {base} failed: {err}"));
+    }
+    let (hunks, new_files) = crate::graph_impact::parse_diff(&diff);
+    let repo_name = d.file_name().and_then(|f| f.to_str()).unwrap_or("repo");
+    Ok(crate::graph_impact::render(
+        repo_name,
+        &g,
+        &graph_freshness(&d, &g),
+        base,
+        (&hunks, &new_files),
         limit,
     ))
 }
