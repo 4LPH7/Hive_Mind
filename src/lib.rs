@@ -13,6 +13,7 @@ pub mod exposure;
 pub mod fusion;
 pub mod governance;
 pub mod graph;
+pub mod graph_arch;
 pub mod hooks;
 pub mod hygiene;
 pub mod index;

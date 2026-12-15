@@ -34,6 +34,16 @@ pub(crate) fn check_detail(v: &Value) -> Result<(), String> {
     }
 }
 
+/// hive_graph `mode`: the neighbourhood of a query (default) or the repo's architecture overview.
+pub(crate) fn check_graph_mode(v: &Value) -> Result<(), String> {
+    match v.as_str() {
+        Some("neighbourhood" | "architecture") => Ok(()),
+        _ => Err(format!(
+            "argument 'mode' must be one of [\"neighbourhood\", \"architecture\"], got {v}"
+        )),
+    }
+}
+
 /// `detail` from MCP args; concise unless the caller asks for detailed.
 pub(crate) fn is_concise(args: &Value) -> bool {
     args.get("detail").and_then(|v| v.as_str()) != Some("detailed")
@@ -160,7 +170,8 @@ pub fn validate_tool_args(name: &str, args: &Value) -> Result<(), String> {
             if !obj.contains_key("repo") || obj["repo"].is_null() {
                 return Err("missing required argument 'repo'".to_string());
             }
-            if !obj.contains_key("query") || obj["query"].is_null() {
+            let architecture = obj.get("mode").and_then(Value::as_str) == Some("architecture");
+            if !architecture && (!obj.contains_key("query") || obj["query"].is_null()) {
                 return Err("missing required argument 'query'".to_string());
             }
             for (k, v) in obj {
@@ -169,9 +180,10 @@ pub fn validate_tool_args(name: &str, args: &Value) -> Result<(), String> {
                     "query" => check_str(k, v, MAX_TEXT_CHARS)?,
                     "limit" => check_int(k, v, MIN_LIMIT)?,
                     "detail" => check_detail(v)?,
+                    "mode" => check_graph_mode(v)?,
                     other => {
                         return Err(format!(
-                            "unexpected argument {:?}; allowed: [\"detail\", \"limit\", \"query\", \"repo\"]",
+                            "unexpected argument {:?}; allowed: [\"detail\", \"limit\", \"mode\", \"query\", \"repo\"]",
                             other
                         ));
                     }

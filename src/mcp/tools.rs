@@ -88,6 +88,18 @@ pub fn tool_graph(
     Ok(render_graph(idx, &d, &g, query, limit, concise))
 }
 
+/// `hive_graph` with `mode: "architecture"`: hotspots, entry points, leaves and communities of the repo graph.
+pub fn tool_graph_architecture(repo: &str, limit: usize) -> Result<String, String> {
+    let (d, g) = load_graph(repo)?;
+    let repo_name = d.file_name().and_then(|f| f.to_str()).unwrap_or("repo");
+    Ok(crate::graph_arch::render(
+        repo_name,
+        &g,
+        &graph_freshness(&d, &g),
+        limit,
+    ))
+}
+
 /// The repo folder for `repo` and its parsed graphify graph (cached while graph.json is unchanged).
 fn load_graph(repo: &str) -> Result<(std::path::PathBuf, std::sync::Arc<Graph>), String> {
     let d = repo_dir(repo).ok_or_else(|| {
