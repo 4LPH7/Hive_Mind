@@ -36,7 +36,7 @@ pub(crate) const DEP_RELS: &[&str] = &["calls", "references", "imports_from", "i
 const RUNTIME_DIRS: &[&str] = &["site-packages", ".venv", "venv", "__pycache__", "vendor"];
 
 /// Generated, vendored or runtime code: `graph::is_generated`, a RUNTIME_DIRS folder or a `pythoncore*` folder.
-fn is_vendored(source_file: &str) -> bool {
+pub(crate) fn is_vendored(source_file: &str) -> bool {
     crate::graph::is_generated(source_file)
         || source_file
             .replace('\\', "/")
@@ -202,16 +202,43 @@ fn vendored(g: &Graph) -> (usize, Vec<String>) {
     (count, dirs.into_iter().take(3).collect())
 }
 
-/// Nodes passing `keep`, ranked by `score` (highest first, ties by id), at most `limit`.
+/// Path prefixes that limit which symbols are listed (`hive_graph` architecture `query`); empty = all.
+/// Callers and dependencies are still counted from the whole repo.
+struct Scope(Vec<String>);
+
+impl Scope {
+    fn new(prefixes: &[&str]) -> Self {
+        Scope(
+            prefixes
+                .iter()
+                .map(|p| p.replace('\\', "/").trim_start_matches("./").to_string())
+                .filter(|p| !p.is_empty())
+                .collect(),
+        )
+    }
+
+    fn holds(&self, g: &Graph, id: &str) -> bool {
+        self.0.is_empty()
+            || g.nodes
+                .get(id)
+                .and_then(|n| n.source_file.as_deref())
+                .is_some_and(|f| {
+                    let f = f.replace('\\', "/");
+                    self.0.iter().any(|p| f.starts_with(p.as_str()))
+                })
+    }
+}
+
+/// Nodes passing `keep(id, fan_in, fan_out)`, ranked by `score` (highest first, ties by id), at most `limit`.
 fn select(
     deg: &HashMap<&str, (usize, usize)>,
     limit: usize,
-    keep: impl Fn(usize, usize) -> bool,
+    keep: impl Fn(&str, usize, usize) -> bool,
     score: impl Fn(usize, usize) -> usize,
 ) -> Vec<(String, usize)> {
     let mut rows: Vec<(String, usize)> = deg
         .iter()
-        .filter(|(_, d)| keep(d.0, d.1))
+        .filter(|(id, d)| keep(id, d.0, d.1))
         .map(|(id, d)| ((*id).to_string(), score(d.0, d.1)))
         .collect();
     rows.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
@@ -219,10 +246,10 @@ fn select(
     rows
 }
 
-fn communities(g: &Graph, limit: usize) -> Vec<(String, usize)> {
+fn communities(g: &Graph, limit: usize, scope: &Scope) -> Vec<(String, usize)> {
     let mut counts: HashMap<&str, usize> = HashMap::new();
     for (id, n) in &g.nodes {
-        if !is_code(g, id) {
+        if !is_code(g, id) || !scope.holds(g, id) {
             continue;
         }
         if let Some(name) = n.community_name.as_deref().filter(|c| !c.is_empty()) {
@@ -238,28 +265,51 @@ fn communities(g: &Graph, limit: usize) -> Vec<(String, usize)> {
     rows
 }
 
-pub fn sections(g: &Graph, limit: usize) -> Sections {
+/// Overview of the graph; `scope` (path prefixes, empty = all) limits which symbols are listed and counted.
+pub fn sections(g: &Graph, limit: usize, scope: &[&str]) -> Sections {
+    let scope = Scope::new(scope);
     let edges = dep_edges(g);
     let deg = dep_degrees(&edges);
-    let mut groups = cycles(&edges);
+    let mut groups: Vec<Vec<String>> = cycles(&edges)
+        .into_iter()
+        .filter(|group| group.iter().any(|id| scope.holds(g, id)))
+        .collect();
     let cycle_count = groups.len();
     groups.truncate(limit);
     let (vendored, vendored_dirs) = vendored(g);
-    let hotspots = select(&deg, limit, |fi, _| fi > 0, |fi, _| fi);
+    let listed = |id: &str| scope.holds(g, id);
+    let hotspots = select(&deg, limit, |id, fi, _| fi > 0 && listed(id), |fi, _| fi);
     // The busiest leaves are usually hotspots already; list the next ones instead of repeating them.
     let shown: HashSet<&str> = hotspots.iter().map(|(id, _)| id.as_str()).collect();
-    let leaves = select(&deg, usize::MAX, |fi, fo| fo == 0 && fi > 0, |fi, _| fi)
-        .into_iter()
-        .filter(|(id, _)| !shown.contains(id.as_str()))
-        .take(limit)
-        .collect();
+    let leaves = select(
+        &deg,
+        usize::MAX,
+        |id, fi, fo| fo == 0 && fi > 0 && listed(id),
+        |fi, _| fi,
+    )
+    .into_iter()
+    .filter(|(id, _)| !shown.contains(id.as_str()))
+    .take(limit)
+    .collect();
     Sections {
-        code_nodes: g.nodes.keys().filter(|id| is_code(g, id)).count(),
-        dep_edges: deg.values().map(|d| d.1).sum(),
-        entry_points: select(&deg, limit, |fi, fo| fi == 0 && fo > 0, |_, fo| fo),
+        code_nodes: g
+            .nodes
+            .keys()
+            .filter(|id| is_code(g, id) && listed(id))
+            .count(),
+        dep_edges: edges
+            .iter()
+            .filter(|(src, dst)| listed(src) || listed(dst))
+            .count(),
+        entry_points: select(
+            &deg,
+            limit,
+            |id, fi, fo| fi == 0 && fo > 0 && listed(id),
+            |_, fo| fo,
+        ),
         hotspots,
         leaves,
-        communities: communities(g, limit),
+        communities: communities(g, limit, &scope),
         cycles: groups,
         cycle_count,
         vendored,
@@ -293,10 +343,15 @@ fn push_list(out: &mut Vec<String>, title: &str, rows: &[(String, usize)], g: &G
     out.push(String::new());
 }
 
-pub fn render(repo: &str, g: &Graph, freshness: &str, limit: usize) -> String {
-    let s = sections(g, limit);
+pub fn render(repo: &str, g: &Graph, freshness: &str, limit: usize, scope: &[&str]) -> String {
+    let s = sections(g, limit, scope);
+    let within = if scope.is_empty() {
+        String::new()
+    } else {
+        format!(" in {}", scope.join(" "))
+    };
     let mut out = vec![format!(
-        "{repo}: {} code nodes, {} dependency edges, {freshness}",
+        "{repo}{within}: {} code nodes, {} dependency edges, {freshness}",
         s.code_nodes, s.dep_edges
     )];
     if s.vendored > 0 {
@@ -382,7 +437,7 @@ mod tests {
     #[test]
     fn test_sections_rank_code_dependencies_only() {
         let g = Graph::from_json_str(FIXTURE).unwrap();
-        let s = sections(&g, 10);
+        let s = sections(&g, 10, &[]);
         assert_eq!(s.code_nodes, 5);
         assert_eq!(s.dep_edges, 5);
         assert_eq!(s.hotspots, pairs(&[("util", 3), ("b", 1), ("d", 1)]));
@@ -394,7 +449,7 @@ mod tests {
     #[test]
     fn test_sections_respect_limit_and_skip_shown_hotspots_in_leaves() {
         let g = Graph::from_json_str(FIXTURE).unwrap();
-        let s = sections(&g, 1);
+        let s = sections(&g, 1, &[]);
         assert_eq!(s.hotspots, pairs(&[("util", 3)]));
         assert_eq!(s.leaves, pairs(&[("d", 1)]));
         assert_eq!(s.communities, pairs(&[("core", 3)]));
@@ -434,7 +489,7 @@ mod tests {
     #[test]
     fn test_render_lists_each_section_and_hides_document_nodes() {
         let g = Graph::from_json_str(FIXTURE).unwrap();
-        let out = render("demo", &g, "graph built at abc1234", 10);
+        let out = render("demo", &g, "graph built at abc1234", 10, &[]);
         assert!(out.starts_with("demo: 5 code nodes, 5 dependency edges, graph built at abc1234"));
         assert!(out.contains("hotspots (most callers):"));
         assert!(out.contains("entry points (calls out, no callers):"));
@@ -448,7 +503,7 @@ mod tests {
     #[test]
     fn test_render_shows_none_for_empty_sections() {
         let g = Graph::from_json_str(r#"{"nodes": [], "links": []}"#).unwrap();
-        let out = render("empty", &g, "graph built at ?", 10);
+        let out = render("empty", &g, "graph built at ?", 10, &[]);
         assert_eq!(out.matches("(none)").count(), 5);
         assert!(!out.contains("warning:"));
     }
@@ -476,7 +531,7 @@ mod tests {
     #[test]
     fn test_cycles_are_strongly_connected_groups_largest_first() {
         let g = Graph::from_json_str(CYCLIC).unwrap();
-        let s = sections(&g, 10);
+        let s = sections(&g, 10, &[]);
         assert_eq!(s.cycle_count, 2);
         assert_eq!(
             s.cycles,
@@ -485,10 +540,10 @@ mod tests {
                 vec!["u".to_string(), "v".to_string()],
             ]
         );
-        assert_eq!(sections(&g, 1).cycles.len(), 1);
-        assert_eq!(sections(&g, 1).cycle_count, 2);
-        assert!(render("r", &g, "f", 10).contains("    3  x_fn, y_fn, z_fn"));
-        assert!(sections(&Graph::from_json_str(FIXTURE).unwrap(), 10)
+        assert_eq!(sections(&g, 1, &[]).cycles.len(), 1);
+        assert_eq!(sections(&g, 1, &[]).cycle_count, 2);
+        assert!(render("r", &g, "f", 10, &[]).contains("    3  x_fn, y_fn, z_fn"));
+        assert!(sections(&Graph::from_json_str(FIXTURE).unwrap(), 10, &[])
             .cycles
             .is_empty());
     }
@@ -516,7 +571,7 @@ mod tests {
             nodes.join(","),
             links.join(",")
         );
-        let s = sections(&Graph::from_json_str(&json).unwrap(), 5);
+        let s = sections(&Graph::from_json_str(&json).unwrap(), 5, &[]);
         assert_eq!(s.cycle_count, 1);
         assert_eq!(s.cycles[0].len(), n);
     }
@@ -535,17 +590,33 @@ mod tests {
             ]
         }"#;
         let g = Graph::from_json_str(json).unwrap();
-        let s = sections(&g, 10);
+        let s = sections(&g, 10, &[]);
         assert_eq!((s.code_nodes, s.dep_edges), (1, 0));
         assert_eq!(s.vendored, 2);
         assert_eq!(
             s.vendored_dirs,
             vec!["Python".to_string(), "web".to_string()]
         );
-        let out = render("r", &g, "f", 10);
+        let out = render("r", &g, "f", 10, &[]);
         assert!(out.contains(
             "warning: 2 nodes from generated, vendored or runtime folders (Python, web)"
         ));
         assert!(!out.contains("py_fn") && !out.contains("nm_fn"));
+    }
+
+    #[test]
+    fn test_scope_lists_only_symbols_under_the_prefixes() {
+        let g = Graph::from_json_str(FIXTURE).unwrap();
+        let s = sections(&g, 10, &["./src/c", "src\\d"]);
+        assert_eq!((s.code_nodes, s.dep_edges), (2, 2));
+        assert_eq!(s.hotspots, pairs(&[("d", 1)]));
+        assert_eq!(s.entry_points, pairs(&[("c", 2)]));
+        assert_eq!(s.communities, pairs(&[("io", 2)]));
+        let out = render("demo", &g, "f", 10, &["src/c"]);
+        assert!(out.starts_with("demo in src/c: 1 code nodes, 2 dependency edges"));
+        assert!(
+            !out.contains("util_fn  src/util.rs"),
+            "util is outside the scope"
+        );
     }
 }

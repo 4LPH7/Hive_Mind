@@ -164,7 +164,7 @@ pub fn handle_rpc(idx: &mut Index, req: &Value) -> Option<Value> {
                         .and_then(|v| v.as_str())
                         .unwrap_or("");
                     match tool_args.get("mode").and_then(|v| v.as_str()) {
-                        Some("architecture") => tool_graph_architecture(repo, limit),
+                        Some("architecture") => tool_graph_architecture(repo, query, limit),
                         Some("impact") => tool_graph_impact(repo, query, limit),
                         _ => tool_graph(idx, repo, query, limit, is_concise(tool_args)),
                     }

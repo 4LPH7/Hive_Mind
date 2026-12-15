@@ -73,7 +73,7 @@ pub fn tool_list() -> Value {
         }),
         json!({
             "name": "hive_graph",
-            "description": "Code graph. neighbourhood: symbols for query. architecture: hotspots, cycles. impact: code and tests hit by changes vs git ref query (HEAD).",
+            "description": "Code graph. neighbourhood: symbols for query. architecture: hotspots, cycles (query: path prefixes). impact: code and tests hit by changes vs git ref query (HEAD).",
             "inputSchema": {
                 "type": "object",
                 "required": ["repo"],

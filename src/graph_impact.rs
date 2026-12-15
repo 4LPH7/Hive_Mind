@@ -1,18 +1,41 @@
 //! Change impact for `hive_graph` with `mode: "impact"`: the graph symbols that the working tree's changes against
-//! a git ref touch, the code that depends on them (up to IMPACT_HOPS) and the tests that reach them. Hunks use the
-//! diff's old-side line numbers, which match a graph built at or near that ref.
+//! a git ref touch (untracked files included), the code that depends on them (up to IMPACT_HOPS) and the tests
+//! that reach them. Hunks use the diff's old-side line numbers, which match a graph built at or near that ref;
+//! symbol ends come from the ref's own file text (`graph_span`), since graphify records start lines only.
 
-use crate::graph::{fmt_node, Graph};
-use crate::graph_arch::{is_test, DEP_RELS};
+use crate::graph::{fmt_node, Graph, Node};
+use crate::graph_arch::{is_test, is_vendored, DEP_RELS};
+use crate::graph_span::block_end;
 use std::collections::{BTreeSet, HashMap, HashSet, VecDeque};
+use std::path::Path;
+use std::time::Duration;
 
 /// Dependency hops followed back from a changed symbol.
 pub const IMPACT_HOPS: usize = 2;
 /// Longest git ref accepted as the base of the diff.
 const MAX_REF_CHARS: usize = 200;
+/// Longest one git call may run.
+const GIT_TIMEOUT: Duration = Duration::from_secs(20);
+/// Changed files whose old text is read for end lines; past this, files fall back to start lines only.
+const MAX_SOURCE_FILES: usize = 500;
+/// Old files larger than this are not read (they fall back to start lines).
+const MAX_SOURCE_BYTES: usize = 2 * 1024 * 1024;
+/// Untracked files taken from `git ls-files`.
+const MAX_UNTRACKED: usize = 10_000;
 
-/// A changed old-side line range: (repo-relative file, first line, last line), 1-based and inclusive.
+/// Changed old-side lines `lo..=hi` of a repo-relative file, 1-based. A pure insertion after line `a` is the
+/// empty range `(a + 1, a)`: it touches a symbol only when inserted strictly inside it.
 pub type Hunk = (String, usize, usize);
+
+/// What impact mode reads from git.
+#[derive(Debug, Default, PartialEq)]
+pub struct Changes {
+    pub hunks: Vec<Hunk>,
+    /// Files the diff adds, then untracked files that are neither ignored nor generated/vendored.
+    pub new_files: Vec<String>,
+    /// Text of each changed file at the base ref, keyed by path (absent: unreadable, too big or past the cap).
+    pub sources: HashMap<String, String>,
+}
 
 /// A git ref safe to pass to `git diff`: no leading `-` (never an option), only ref characters.
 pub fn valid_ref(r: &str) -> bool {
@@ -27,19 +50,21 @@ fn unquote(path: &str) -> &str {
     path.trim().trim_matches('"')
 }
 
-/// `-a,b` of a hunk header: lines a..a+b-1, or line a alone for a pure insertion (b = 0) after line a.
+/// `-a,b` of a hunk header: lines a..=a+b-1, or the empty range after line a for a pure insertion (b = 0).
 fn old_range(header: &str) -> Option<(usize, usize)> {
     let old = header.strip_prefix("@@ -")?.split(' ').next()?;
     let (start, count) = match old.split_once(',') {
         Some((s, c)) => (s.parse::<usize>().ok()?, c.parse::<usize>().ok()?),
         None => (old.parse::<usize>().ok()?, 1),
     };
-    let start = start.max(1);
-    Some((start, start + count.max(1) - 1))
+    Some(if count == 0 {
+        (start + 1, start)
+    } else {
+        (start, start + count - 1)
+    })
 }
 
-/// Old-side hunks of a `git diff -U0 --src-prefix=a/ --dst-prefix=b/` text, and the files the diff adds
-/// (they have no old side, so no graph symbols yet).
+/// Old-side hunks of a `git diff -U0 --src-prefix=a/ --dst-prefix=b/` text, and the files it adds.
 /// ponytail: paths git quotes with octal escapes (non-ASCII names) are kept as quoted and match nothing.
 pub fn parse_diff(diff: &str) -> (Vec<Hunk>, Vec<String>) {
     let mut hunks = Vec::new();
@@ -76,6 +101,89 @@ pub fn parse_diff(diff: &str) -> (Vec<Hunk>, Vec<String>) {
     (hunks, new_files)
 }
 
+/// `git cat-file --batch` output for `paths`, in order: `<oid> <type> <size>\n<bytes>\n` per object, or a
+/// `<request> missing|ambiguous` line. Blobs over MAX_SOURCE_BYTES are skipped.
+fn parse_batch(out: &[u8], paths: &[&str]) -> HashMap<String, String> {
+    let mut map = HashMap::new();
+    let mut pos = 0;
+    for path in paths {
+        let Some(nl) = out[pos.min(out.len())..].iter().position(|&b| b == b'\n') else {
+            break;
+        };
+        let header = String::from_utf8_lossy(&out[pos..pos + nl]).into_owned();
+        pos += nl + 1;
+        if header.ends_with(" missing") || header.ends_with(" ambiguous") {
+            continue;
+        }
+        let mut parts = header.rsplitn(3, ' ');
+        let (Some(size), Some(kind)) = (parts.next(), parts.next()) else {
+            break;
+        };
+        let Ok(size) = size.parse::<usize>() else {
+            break;
+        };
+        let end = (pos + size).min(out.len());
+        if kind == "blob" && size <= MAX_SOURCE_BYTES {
+            map.insert(
+                (*path).to_string(),
+                String::from_utf8_lossy(&out[pos..end]).into_owned(),
+            );
+        }
+        pos = end + 1;
+    }
+    map
+}
+
+/// Reads the diff against `base`, the untracked files and the old text of every changed file (one
+/// `git cat-file --batch`). git runs with external diff, textconv and fsmonitor off: a repo's config runs nothing.
+pub fn gather(dir: &Path, base: &str) -> Result<Changes, String> {
+    let git = |args: &[&str], input| crate::git_read::git_output(dir, args, input, GIT_TIMEOUT);
+    let diff = git(
+        &[
+            "diff",
+            "-U0",
+            "--no-color",
+            "--no-ext-diff",
+            "--no-textconv",
+            "--src-prefix=a/",
+            "--dst-prefix=b/",
+            base,
+            "--",
+        ],
+        None,
+    )?;
+    let (hunks, mut new_files) = parse_diff(&String::from_utf8_lossy(&diff));
+    let untracked = git(&["ls-files", "--others", "--exclude-standard", "-z"], None)?;
+    let mut seen: HashSet<String> = new_files.iter().cloned().collect();
+    for path in String::from_utf8_lossy(&untracked)
+        .split('\0')
+        .filter(|p| !p.is_empty() && !is_vendored(p))
+        .take(MAX_UNTRACKED)
+    {
+        if seen.insert(path.to_string()) {
+            new_files.push(path.to_string());
+        }
+    }
+    let files: BTreeSet<&str> = hunks.iter().map(|(f, _, _)| f.as_str()).collect();
+    let paths: Vec<&str> = files
+        .into_iter()
+        .filter(|p| !p.contains('\n'))
+        .take(MAX_SOURCE_FILES)
+        .collect();
+    let sources = if paths.is_empty() {
+        HashMap::new()
+    } else {
+        let input: String = paths.iter().map(|p| format!("{base}:{p}\n")).collect();
+        let out = git(&["cat-file", "--batch"], Some(input.into_bytes()))?;
+        parse_batch(&out, &paths)
+    };
+    Ok(Changes {
+        hunks,
+        new_files,
+        sources,
+    })
+}
+
 /// Start line of a node from `source_location` ("L12" or "L12-L30").
 fn start_line(loc: Option<&str>) -> Option<usize> {
     let digits: String = loc?
@@ -86,50 +194,135 @@ fn start_line(loc: Option<&str>) -> Option<usize> {
     digits.parse().ok()
 }
 
-/// What a set of hunks touches: changed symbol ids (sorted), dependants and reaching tests as (id, hop).
-#[derive(Debug, Default, PartialEq)]
-pub struct Impact {
-    pub changed: Vec<String>,
-    pub callers: Vec<(String, usize)>,
-    pub tests: Vec<(String, usize)>,
+/// A symbol's lines `start..=end` in its file.
+struct Span<'a> {
+    id: &'a str,
+    start: usize,
+    end: usize,
 }
 
-/// Code symbols a hunk touches: those starting inside it, and the last one starting before it (the symbol whose
-/// body the hunk edits). ponytail: graphify records start lines only, so an edit after a symbol's end is
-/// charged to that symbol; use end lines if graphify ever emits them.
-fn changed_symbols(g: &Graph, hunks: &[Hunk]) -> BTreeSet<String> {
-    let mut by_file: HashMap<String, Vec<(usize, &str)>> = HashMap::new();
+/// One file's graph nodes: the file node itself (label = file name) and its symbols with their spans.
+#[derive(Default)]
+struct FileNodes<'a> {
+    file_node: Option<&'a str>,
+    spans: Vec<Span<'a>>,
+}
+
+/// A file's own node and its symbols as (start line, id), before end lines are known.
+type RawFile<'a> = (Option<&'a str>, Vec<(usize, &'a str)>);
+
+fn is_file_node(n: &Node, file: &str) -> bool {
+    n.label.as_deref() == Some(file.rsplit('/').next().unwrap_or(file))
+}
+
+/// Code nodes per file. A symbol ends where its block ends in the old text; without that text, or in a language
+/// `graph_span` cannot read, it ends before the next symbol starts (the last one at the end of the file).
+fn files<'a>(g: &'a Graph, sources: &HashMap<String, String>) -> HashMap<String, FileNodes<'a>> {
+    let mut by_file: HashMap<String, RawFile> = HashMap::new();
     for (id, n) in &g.nodes {
         if n.file_type.as_deref() != Some("code") {
             continue;
         }
-        let (Some(file), Some(line)) = (
-            n.source_file.as_deref(),
-            start_line(n.source_location.as_deref()),
-        ) else {
+        let Some(file) = n.source_file.as_deref().filter(|f| !f.is_empty()) else {
             continue;
         };
-        by_file
-            .entry(file.replace('\\', "/"))
-            .or_default()
-            .push((line, id));
-    }
-    for list in by_file.values_mut() {
-        list.sort_unstable();
-    }
-    let mut changed = BTreeSet::new();
-    for (file, lo, hi) in hunks {
-        let Some(list) = by_file.get(file) else {
-            continue;
-        };
-        if let Some(&(_, id)) = list.iter().rev().find(|(line, _)| line < lo) {
-            changed.insert(id.to_string());
-        }
-        for &(_, id) in list.iter().filter(|(line, _)| (*lo..=*hi).contains(line)) {
-            changed.insert(id.to_string());
+        let file = file.replace('\\', "/");
+        let entry = by_file.entry(file.clone()).or_default();
+        if is_file_node(n, &file) {
+            entry.0 = Some(id);
+        } else if let Some(line) = start_line(n.source_location.as_deref()) {
+            entry.1.push((line, id));
         }
     }
-    changed
+    by_file
+        .into_iter()
+        .map(|(file, (file_node, mut starts))| {
+            starts.sort_unstable();
+            let lines: Option<Vec<&str>> = sources.get(&file).map(|t| t.lines().collect());
+            let ext = file.rsplit_once('.').map_or("", |(_, e)| e);
+            let spans = starts
+                .iter()
+                .map(|&(start, id)| {
+                    let next = starts.iter().map(|s| s.0).find(|&s| s > start);
+                    let fallback = next.map_or(usize::MAX, |n| n - 1);
+                    let end = lines
+                        .as_deref()
+                        .and_then(|ls| block_end(ls, start, ext))
+                        .unwrap_or(fallback)
+                        .max(start);
+                    Span { id, start, end }
+                })
+                .collect();
+            (file, FileNodes { file_node, spans })
+        })
+        .collect()
+}
+
+/// What a set of changes touches.
+#[derive(Debug, Default, PartialEq)]
+pub struct Impact {
+    /// Changed symbol ids, sorted.
+    pub changed: Vec<String>,
+    /// Dependants and the tests among them, as (id, hop).
+    pub callers: Vec<(String, usize)>,
+    pub tests: Vec<(String, usize)>,
+    /// Files with edits outside every symbol (imports, module constants, code between functions).
+    pub module_level: Vec<String>,
+    /// Changed files that have no code node in the graph.
+    pub unmapped: Vec<String>,
+}
+
+/// True when hunk `lo..=hi` changes a line of `s` that none of its nested `children` own. An insertion (the empty
+/// range `(a + 1, a)`) counts when it lands inside `s` but outside every child.
+fn edits_own_lines(s: &Span, children: &[&&Span], lo: usize, hi: usize) -> bool {
+    if lo > hi {
+        return !children.iter().any(|c| c.start <= hi && lo <= c.end);
+    }
+    let (from, to) = (lo.max(s.start), hi.min(s.end));
+    let mut covered: Vec<(usize, usize)> = children
+        .iter()
+        .map(|c| (c.start.max(from), c.end.min(to)))
+        .filter(|(a, b)| a <= b)
+        .collect();
+    covered.sort_unstable();
+    let mut next = from;
+    for (a, b) in covered {
+        if a > next {
+            return true;
+        }
+        next = next.max(b + 1);
+    }
+    next <= to
+}
+
+/// Symbols a hunk touches: each overlapping span whose own lines (outside its nested symbols) it edits, so an
+/// edit inside a method charges the method and not its impl or class. No overlap: the edit is module-level and
+/// charges the file node.
+fn touch(fnodes: &FileNodes, lo: usize, hi: usize, changed: &mut BTreeSet<String>) -> bool {
+    let hits: Vec<&Span> = fnodes
+        .spans
+        .iter()
+        .filter(|s| s.start <= hi && lo <= s.end)
+        .collect();
+    let mut any = false;
+    for s in &hits {
+        let children: Vec<&&Span> = hits
+            .iter()
+            .filter(|o| {
+                (o.start, o.end) != (s.start, s.end) && o.start >= s.start && o.end <= s.end
+            })
+            .collect();
+        if edits_own_lines(s, &children, lo, hi) {
+            changed.insert(s.id.to_string());
+            any = true;
+        }
+    }
+    if !any {
+        if let Some(f) = fnodes.file_node {
+            changed.insert(f.to_string());
+        }
+    }
+    any
 }
 
 /// Breadth-first walk back along dependency edges from `start`, up to `hops`; each reached node with its hop.
@@ -155,8 +348,28 @@ fn dependants(g: &Graph, start: &BTreeSet<String>, hops: usize) -> Vec<(String, 
     found
 }
 
-pub fn impact(g: &Graph, hunks: &[Hunk], hops: usize) -> Impact {
-    let changed = changed_symbols(g, hunks);
+pub fn impact(g: &Graph, changes: &Changes, hops: usize) -> Impact {
+    let by_file = files(g, &changes.sources);
+    let mut changed = BTreeSet::new();
+    let mut module_level = BTreeSet::new();
+    let mut unmapped = BTreeSet::new();
+    for (file, lo, hi) in &changes.hunks {
+        match by_file.get(file) {
+            Some(fnodes) => {
+                if !touch(fnodes, *lo, *hi, &mut changed) {
+                    module_level.insert(file.clone());
+                }
+            }
+            None => {
+                unmapped.insert(file.clone());
+            }
+        }
+    }
+    // A new file the graph already holds (built after it was written): all its code is new.
+    for fnodes in changes.new_files.iter().filter_map(|f| by_file.get(f)) {
+        changed.extend(fnodes.file_node.map(str::to_string));
+        changed.extend(fnodes.spans.iter().map(|s| s.id.to_string()));
+    }
     let (tests, callers) = dependants(g, &changed, hops)
         .into_iter()
         .filter(|(id, _)| g.nodes[id].file_type.as_deref() == Some("code"))
@@ -165,6 +378,8 @@ pub fn impact(g: &Graph, hunks: &[Hunk], hops: usize) -> Impact {
         changed: changed.into_iter().collect(),
         callers,
         tests,
+        module_level: module_level.into_iter().collect(),
+        unmapped: unmapped.into_iter().collect(),
     }
 }
 
@@ -188,33 +403,47 @@ fn push_rows(
     out.push(String::new());
 }
 
+/// "title: a, b +N more" for a non-empty list.
+fn push_names(out: &mut Vec<String>, title: &str, names: &[String], limit: usize) {
+    if names.is_empty() {
+        return;
+    }
+    let shown: Vec<&str> = names.iter().take(limit).map(String::as_str).collect();
+    let more = names.len().saturating_sub(limit);
+    let tail = if more > 0 {
+        format!(" +{more} more")
+    } else {
+        String::new()
+    };
+    out.push(format!("{title}: {}{tail}", shown.join(", ")));
+}
+
 pub fn render(
     repo: &str,
     g: &Graph,
     freshness: &str,
     base: &str,
-    diff: (&[Hunk], &[String]),
+    changes: &Changes,
     limit: usize,
 ) -> String {
-    let (hunks, new_files) = diff;
-    if hunks.is_empty() && new_files.is_empty() {
+    if changes.hunks.is_empty() && changes.new_files.is_empty() {
         return format!("{repo}: no changes against {base}. {freshness}");
     }
-    let files: BTreeSet<&str> = hunks.iter().map(|(f, _, _)| f.as_str()).collect();
-    let imp = impact(g, hunks, IMPACT_HOPS);
+    let files: BTreeSet<&str> = changes.hunks.iter().map(|(f, _, _)| f.as_str()).collect();
+    let imp = impact(g, changes, IMPACT_HOPS);
     let mut out = vec![
         format!(
-            "{repo}: changes against {base}: {} changed file(s), {} hunk(s), {} new file(s); {freshness}",
+            "{repo}: changes against {base}: {} changed file(s), {} hunk(s), {} new or untracked file(s); {freshness}",
             files.len(),
-            hunks.len(),
-            new_files.len()
+            changes.hunks.len(),
+            changes.new_files.len()
         ),
         String::new(),
-        "changed symbols (* = touched by a hunk):".to_string(),
+        "changed symbols (* = touched):".to_string(),
     ];
     if imp.changed.is_empty() {
         out.push(
-            "  (none: the changed lines hold no graph symbol; is the graph stale?)".to_string(),
+            "  (none: no changed line is inside a graph symbol; is the graph stale?)".to_string(),
         );
     }
     for id in imp.changed.iter().take(limit) {
@@ -238,137 +467,27 @@ pub fn render(
         g,
         limit,
     );
-    if !new_files.is_empty() {
-        let shown: Vec<&str> = new_files.iter().take(limit).map(String::as_str).collect();
-        out.push(format!(
-            "new files (not in the graph yet): {}",
-            shown.join(", ")
-        ));
-    }
+    push_names(
+        &mut out,
+        "module-level edits (outside any symbol) in",
+        &imp.module_level,
+        limit,
+    );
+    push_names(
+        &mut out,
+        "changed files with no graph symbols",
+        &imp.unmapped,
+        limit,
+    );
+    push_names(
+        &mut out,
+        "new or untracked files",
+        &changes.new_files,
+        limit,
+    );
     out.join("\n").trim_end().to_string()
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    const DIFF: &str = "diff --git a/src/a.rs b/src/a.rs\n\
-        index 1..2 100644\n\
-        --- a/src/a.rs\n\
-        +++ b/src/a.rs\n\
-        @@ -12,2 +12,3 @@ fn a_fn()\n\
-        -old\n\
-        --- a removed SQL comment\n\
-        +++ an added line that looks like a header\n\
-        +new\n\
-        @@ -40,0 +42 @@\n\
-        +added\n\
-        diff --git a/src/new.rs b/src/new.rs\n\
-        new file mode 100644\n\
-        --- /dev/null\n\
-        +++ b/src/new.rs\n\
-        @@ -0,0 +1,3 @@\n\
-        +x\n";
-
-    #[test]
-    fn test_parse_diff_uses_old_side_and_lists_new_files() {
-        let (hunks, new_files) = parse_diff(DIFF);
-        assert_eq!(
-            hunks,
-            vec![
-                ("src/a.rs".to_string(), 12, 13),
-                ("src/a.rs".to_string(), 40, 40)
-            ]
-        );
-        assert_eq!(new_files, vec!["src/new.rs".to_string()]);
-        assert_eq!(parse_diff(""), (vec![], vec![]));
-    }
-
-    #[test]
-    fn test_valid_ref_refuses_options_and_odd_characters() {
-        for ok in [
-            "HEAD",
-            "main",
-            "origin/main",
-            "HEAD~3",
-            "v2.11.2",
-            "abc1234",
-            "HEAD@{1}",
-            "main^",
-        ] {
-            assert!(valid_ref(ok), "{ok}");
-        }
-        for bad in [
-            "",
-            "-p",
-            "--output=x",
-            "main;rm",
-            "a b",
-            "$(x)",
-            &"a".repeat(201),
-        ] {
-            assert!(!valid_ref(bad), "{bad}");
-        }
-    }
-
-    /// src/a.rs: a_fn at L10, helper at L30 (both touched by DIFF); b_fn calls a_fn; c_fn calls b_fn;
-    /// d_fn calls c_fn (3 hops: out of range); test_a calls a_fn; notes.md (a document) references a_fn.
-    const GRAPH: &str = r#"{
-        "nodes": [
-            {"id": "a", "label": "a_fn", "file_type": "code", "source_file": "src/a.rs", "source_location": "L10"},
-            {"id": "h", "label": "helper", "file_type": "code", "source_file": "src/a.rs", "source_location": "L30"},
-            {"id": "z", "label": "zed", "file_type": "code", "source_file": "src/a.rs", "source_location": "L90"},
-            {"id": "b", "label": "b_fn", "file_type": "code", "source_file": "src/b.rs", "source_location": "L5"},
-            {"id": "c", "label": "c_fn", "file_type": "code", "source_file": "src/c.rs", "source_location": "L5"},
-            {"id": "d", "label": "d_fn", "file_type": "code", "source_file": "src/d.rs", "source_location": "L5"},
-            {"id": "t", "label": "test_a", "file_type": "code", "source_file": "tests/a.rs", "source_location": "L3"},
-            {"id": "m", "label": "notes.md", "file_type": "document", "source_file": "docs/notes.md"}
-        ],
-        "links": [
-            {"source": "b", "target": "a", "relation": "calls"},
-            {"source": "c", "target": "b", "relation": "calls"},
-            {"source": "d", "target": "c", "relation": "calls"},
-            {"source": "t", "target": "a", "relation": "calls"},
-            {"source": "m", "target": "a", "relation": "references"},
-            {"source": "a", "target": "z", "relation": "contains"}
-        ]
-    }"#;
-
-    #[test]
-    fn test_impact_maps_hunks_to_symbols_dependants_and_tests() {
-        let g = Graph::from_json_str(GRAPH).unwrap();
-        let (hunks, _) = parse_diff(DIFF);
-        let imp = impact(&g, &hunks, IMPACT_HOPS);
-        assert_eq!(imp.changed, vec!["a".to_string(), "h".to_string()]);
-        assert_eq!(
-            imp.callers,
-            vec![("b".to_string(), 1), ("c".to_string(), 2)]
-        );
-        assert_eq!(imp.tests, vec![("t".to_string(), 1)]);
-    }
-
-    #[test]
-    fn test_render_reports_counts_new_files_and_empty_diff() {
-        let g = Graph::from_json_str(GRAPH).unwrap();
-        let (hunks, new_files) = parse_diff(DIFF);
-        let out = render(
-            "demo",
-            &g,
-            "graph current",
-            "HEAD",
-            (&hunks, &new_files),
-            10,
-        );
-        assert!(out.starts_with(
-            "demo: changes against HEAD: 1 changed file(s), 2 hunk(s), 1 new file(s); graph current"
-        ));
-        assert!(out.contains("* a_fn  src/a.rs:10"));
-        assert!(out.contains("tests that reach the change (hop):\n    1  - test_a"));
-        assert!(out.ends_with("new files (not in the graph yet): src/new.rs"));
-        assert!(!out.contains("d_fn") && !out.contains("notes.md"));
-        assert_eq!(
-            render("demo", &g, "graph current", "main", (&[], &[]), 10),
-            "demo: no changes against main. graph current"
-        );
-    }
-}
+#[path = "graph_impact_tests.rs"]
+mod tests;

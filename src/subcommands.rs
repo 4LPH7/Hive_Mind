@@ -172,10 +172,14 @@ pub enum Commands {
         #[arg(long, default_value = "8")]
         limit: usize,
     },
-    /// Ranked code-graph neighbourhood from graphify
+    /// Code graph from graphify: a ranked neighbourhood, the architecture, or the impact of changes
     Graph {
         repo: String,
-        query: String,
+        /// neighbourhood: symbols or keywords; architecture: path prefixes; impact: git ref (default HEAD)
+        query: Option<String>,
+        #[arg(long, default_value = "neighbourhood",
+              value_parser = ["neighbourhood", "architecture", "impact"])]
+        mode: String,
         #[arg(long, default_value = "15")]
         limit: usize,
     },

@@ -86,9 +86,21 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     }
                 }
             }
-            Commands::Graph { repo, query, limit } => {
-                let mut idx = Index::new(Some(cfg.vault), Some(cfg.db))?;
-                let res = tool_graph(&mut idx, &repo, &query, limit, false)?;
+            Commands::Graph {
+                repo,
+                query,
+                mode,
+                limit,
+            } => {
+                let query = query.unwrap_or_default();
+                let res = match mode.as_str() {
+                    "architecture" => ai_hive::mcp::tool_graph_architecture(&repo, &query, limit)?,
+                    "impact" => ai_hive::mcp::tool_graph_impact(&repo, &query, limit)?,
+                    _ => {
+                        let mut idx = Index::new(Some(cfg.vault), Some(cfg.db))?;
+                        tool_graph(&mut idx, &repo, &query, limit, false)?
+                    }
+                };
                 println!("{}", res);
             }
             Commands::Context {
