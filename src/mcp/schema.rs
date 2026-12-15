@@ -73,13 +73,14 @@ pub fn tool_list() -> Value {
         }),
         json!({
             "name": "hive_graph",
-            "description": "Graphify code-graph neighbourhood (Personalized PageRank). Returns graph staleness, then ranked symbols with file:line; detailed adds communities, edges between them and related vault notes.",
+            "description": "Code graph. neighbourhood: symbols for query. architecture: hotspots, cycles (query: path prefixes). impact: code and tests hit by changes vs git ref query (HEAD).",
             "inputSchema": {
                 "type": "object",
-                "required": ["repo", "query"],
+                "required": ["repo"],
                 "properties": {
-                    "repo": {"type": "string", "maxLength": MAX_PATH_CHARS, "description": "Repo folder name or slug under projects root, or a path"},
+                    "repo": {"type": "string", "maxLength": MAX_PATH_CHARS, "description": "Repo name, slug or path"},
                     "query": {"type": "string", "maxLength": MAX_TEXT_CHARS, "description": "Symbol names or keywords"},
+                    "mode": {"type": "string", "enum": ["neighbourhood", "architecture", "impact"]},
                     "limit": limit_prop(15),
                     "detail": detail_prop
                 },

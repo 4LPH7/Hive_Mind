@@ -84,8 +84,56 @@ pub fn tool_graph(
     limit: usize,
     concise: bool,
 ) -> Result<String, String> {
+    // Checked here, not in validate_tool_args: the schema can only mark `query` optional (other modes omit it).
+    if query.trim().is_empty() {
+        return Err(
+            "mode neighbourhood needs a non-empty 'query'; for a whole-repo view use mode \
+             architecture or impact"
+                .to_string(),
+        );
+    }
     let (d, g) = load_graph(repo)?;
     Ok(render_graph(idx, &d, &g, query, limit, concise))
+}
+
+/// `hive_graph` with `mode: "architecture"`: hotspots, entry points, leaves, cycles and communities of the repo
+/// graph; `scope` (whitespace-separated path prefixes, empty = whole repo) limits which symbols are listed.
+pub fn tool_graph_architecture(repo: &str, scope: &str, limit: usize) -> Result<String, String> {
+    let (d, g) = load_graph(repo)?;
+    let repo_name = d.file_name().and_then(|f| f.to_str()).unwrap_or("repo");
+    let scope: Vec<&str> = scope.split_whitespace().collect();
+    Ok(crate::graph_arch::render(
+        repo_name,
+        &g,
+        &graph_freshness(&d, &g),
+        limit,
+        &scope,
+    ))
+}
+
+/// `hive_graph` with `mode: "impact"`: symbols the working tree's changes against `base` (default HEAD;
+/// untracked files included) touch, their dependants and the tests that reach them. Reads git only.
+pub fn tool_graph_impact(repo: &str, base: &str, limit: usize) -> Result<String, String> {
+    let base = match base.trim() {
+        "" => "HEAD",
+        b => b,
+    };
+    if !crate::graph_impact::valid_ref(base) {
+        return Err(format!(
+            "query must be a git ref (letters, digits, ._/~^@{{}}-, not starting with -), got {base:?}"
+        ));
+    }
+    let (d, g) = load_graph(repo)?;
+    let changes = crate::graph_impact::gather(&d, base)?;
+    let repo_name = d.file_name().and_then(|f| f.to_str()).unwrap_or("repo");
+    Ok(crate::graph_impact::render(
+        repo_name,
+        &g,
+        &graph_freshness(&d, &g),
+        base,
+        &changes,
+        limit,
+    ))
 }
 
 /// The repo folder for `repo` and its parsed graphify graph (cached while graph.json is unchanged).
