@@ -1,2 +1,4 @@
 #!/usr/bin/env bash
+# Runs `hive pre-commit` (lint + tests) through the launcher. Not the repo gate: this checkout uses
+# .githooks/pre-commit (CI gates); a vault uses examples/vault/.githooks/pre-commit (lint --staged).
 exec python hive.py pre-commit "$@"

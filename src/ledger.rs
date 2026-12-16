@@ -512,8 +512,59 @@ pub fn read_ledger(
     entries
 }
 
+/// The rows of one session. Stop hooks score a single session, and parsing every row of a long-lived ledger
+/// cost ~0.4 s per Stop at 200k rows (47 MB): a line is parsed only if it contains the session id as a JSON
+/// string, which any spacing of the `session_id` key still matches.
+pub fn read_session(ledger_path: &Path, session: &str) -> Vec<LedgerEntry> {
+    let Ok(content) = fs::read_to_string(ledger_path) else {
+        return Vec::new();
+    };
+    let needle = serde_json::to_string(session).unwrap_or_default();
+    content
+        .lines()
+        .filter(|l| l.contains(&needle))
+        .filter_map(|l| serde_json::from_str::<LedgerEntry>(l.trim()).ok())
+        .filter(|e| e.session_id == session)
+        .collect()
+}
+
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn test_read_session_matches_full_read_filtered() {
+        let tmp =
+            std::env::temp_dir().join(format!("hive_ledger_session_{}.jsonl", std::process::id()));
+        let row = |s: &str, q: &str| {
+            format!(
+                r#"{{"ts":"2026-01-01T00:00:00Z","session_id":"{s}","agent":"claude","project":"p","event":"search","query":"{q}","hits":[],"injected_bullets":[],"duration_ms":0.0}}"#
+            )
+        };
+        let spaced = r#"{"ts": "t", "session_id": "abc", "agent": "a", "project": "p", "event": "e", "query": "spaced", "hits": [], "injected_bullets": [], "duration_ms": 0}"#;
+        // "abcd" contains "abc" but not "\"abc\""; a query naming "abc" is parsed, then dropped by the id check
+        let lines = [
+            row("abc", "one"),
+            row("abcd", "two"),
+            row("x", "abc"),
+            row("x", "\"abc\""),
+            spaced.into(),
+            "garbage abc".into(),
+        ];
+        fs::write(&tmp, lines.join("\n") + "\n").unwrap();
+        let want: Vec<String> = read_ledger(&tmp, None, None)
+            .into_iter()
+            .filter(|e| e.session_id == "abc")
+            .map(|e| e.query)
+            .collect();
+        let got: Vec<String> = read_session(&tmp, "abc")
+            .into_iter()
+            .map(|e| e.query)
+            .collect();
+        assert_eq!(got, want);
+        assert_eq!(got, ["one", "spaced"]);
+        assert!(read_session(&tmp.with_extension("missing"), "abc").is_empty());
+        let _ = fs::remove_file(&tmp);
+    }
+
     use super::*;
 
     /// git_command clears every variable that picks another repo, object store or index, plus the ones that

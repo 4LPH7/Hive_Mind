@@ -1,5 +1,5 @@
 use super::*;
-use crate::ledger::record;
+use crate::ledger::{read_ledger, record};
 
 fn books() -> Books {
     Books::from([

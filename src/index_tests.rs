@@ -84,6 +84,34 @@ fn test_refresh_bulk_delete_keeps_fts_in_step() {
     assert_eq!(hits.len(), 1);
     assert_eq!(hits[0].path, "a.md");
     assert!(hits[0].snippet.contains("[walrus]"), "{}", hits[0].snippet);
+    // the stored hash is the hash of the text that was indexed (one read per changed note)
+    let stored: String = idx
+        .conn
+        .query_row("SELECT sha256 FROM notes WHERE path='a.md'", [], |r| {
+            r.get(0)
+        })
+        .unwrap();
+    assert_eq!(stored, crate::common::sha256(b"# alpha\nwalrus only now"));
+    let _ = fs::remove_dir_all(&dir);
+}
+
+/// A case-only rename drops the old path's row. NTFS and APFS ignore case, so an `exists()` check on the old
+/// path still passed after `Note.md` -> `note.md` and kept a ghost row, and its FTS text, for good.
+#[test]
+fn test_refresh_case_only_rename_drops_the_old_row() {
+    let (mut idx, dir) = vault_with("caserename", &[("Note.md", "# Note\nzebrafish walrus")]);
+    fs::rename(dir.join("Note.md"), dir.join("note.md")).unwrap();
+    idx.refresh(true).unwrap();
+    let paths: Vec<String> = idx
+        .conn
+        .prepare("SELECT path FROM notes ORDER BY path")
+        .unwrap()
+        .query_map([], |r| r.get(0))
+        .unwrap()
+        .map(Result::unwrap)
+        .collect();
+    assert_eq!(paths, ["note.md"]);
+    assert_eq!(idx.search("zebrafish", "", 5, "all").unwrap().len(), 1);
     let _ = fs::remove_dir_all(&dir);
 }
 

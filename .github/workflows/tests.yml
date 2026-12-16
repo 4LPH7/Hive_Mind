@@ -28,6 +28,8 @@ jobs:
         with:
           path: .git/hive-testcache.json
           key: testcache-${{ github.job }}-${{ github.sha }}
+      - name: Run cargo clippy (unix cfg paths are linted only here)
+        run: python scripts/testcache.py run $TESTCACHE_FORCE -- cargo clippy --all-targets -- -D warnings
       - name: Run Rust unit and integration tests
         run: python scripts/testcache.py run $TESTCACHE_FORCE -- cargo test --verbose
       - name: Build release binary
@@ -40,6 +42,26 @@ jobs:
         run: |
           python -I skills/polish/tests/test_slopcheck.py
           python -I skills/polish/tests/test_uiux.py
+
+  # Cargo.toml's rust-version is a promise: check it on exactly that toolchain, with the locked dependencies.
+  msrv:
+    name: rust (msrv 1.89)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@1.89
+      - name: Check default build on the declared rust-version
+        run: cargo check --locked --all-targets
+
+  # --features semantic (ADR 0010) is otherwise never built; build.rs downloads the pinned model once.
+  semantic:
+    name: rust (semantic feature)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@1.89
+      - name: Test with the semantic feature
+        run: cargo test --locked --features semantic
 
   rust-windows:
     name: rust (windows)

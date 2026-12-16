@@ -5,6 +5,56 @@ All notable changes to `ai-hive` will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [2.12.0] - 2026-12-16
+
+Two new `hive_graph` modes (PR #28, vault ADR 0020) plus the fixes and speed-ups from a full review of 2.11.2
+(PR #27, prepared as 2.11.3 and never released on its own).
+
+### Added
+- `hive_graph(mode="architecture")`: hotspots (most callers), entry points, leaves, dependency cycles (iterative
+  Tarjan) and communities from `graph.json` alone. Counts only `calls`, `references`, `imports_from` and `imports`
+  between in-repo production code; test code, documents, external types and generated, vendored or runtime
+  folders are left out, with a warning naming the folders to add to `.graphifyignore`. `query` optionally takes
+  path prefixes that scope the lists.
+- `hive_graph(mode="impact")`: maps the working tree's changes against a git ref (`query`, default `HEAD`),
+  untracked files included, to the symbols they touch, their dependants (2 hops) and the tests that reach them.
+  Symbol end lines come from the ref's own file text (one `git cat-file --batch`; braces or Python indentation),
+  so an edit charges the method it is in and edits between symbols are reported as module-level. git runs with
+  external diff, textconv and fsmonitor off, and the ref is validated so it can never be an option.
+- CLI: `hive graph <repo> [query] --mode neighbourhood|architecture|impact`.
+
+### Changed
+- `hive_graph` requires only `repo`; neighbourhood mode refuses an empty `query` itself (schema and validator
+  now agree).
+- CI: the Windows job installs the pinned cargo-audit 0.23.0 with `cargo install --locked` (cached), since
+  taiki-e/install-action broke when the windows-latest image dropped `unzip`.
+
+### Security
+- The secret scrubber (lint, codices, traces, playbook bullets, artifacts) now catches a quoted JSON key
+  (`"api_key": "..."` never matched: the quote sat between key and colon), Stripe `sk_live_`/`sk_test_`/`rk_`,
+  GitHub `gho_`/`ghu_`/`ghs_`/`ghr_`, GitLab `glpat-`, `npm_`, Google `AIza`, JWTs, `Bearer` tokens and
+  credentials in URLs. `sk-` now needs a word boundary, so `task-...` text no longer looks like a key.
+
+### Fixed
+- `hive_status` names the DB the server opened (`serve --db`, or the `.recovered` sibling after corruption),
+  not the default path.
+- ACE Stop-hook state evicts the oldest session instead of the session id that sorts first (which could be the
+  active one, which then got a second checkpoint), and is written through a temp file, so concurrent Stop hooks
+  never leave torn JSON that read back as empty. A 2.11.2 `ace-state.json` still reads.
+- Index refresh reads each changed note once: the stored hash came from one read and the indexed text from a
+  second, so an edit in between stored a hash for text never indexed.
+- `rust-version` is 1.89, the real floor: the locked rusqlite 0.43 needs 1.89, so the declared 1.85 never built.
+  CI now checks it (`msrv` job) and builds and tests `--features semantic`; the Linux job runs clippy too.
+
+### Changed
+- Refresh walks and reads the vault before taking the write lock, so other hive processes sharing the index
+  are not blocked by a cold walk.
+- Hot-path regexes are compiled once (`parse_note` compiled one per note). Cold refresh of a 20k-note synthetic
+  vault (`hive bench`, best of 5): 1.68 s (2.11.2) -> 0.71 s.
+- Stop hooks parse only their own session's ledger rows: 380 ms -> 85 ms per Stop with a 200k-row (47 MB)
+  ledger.
+- `lint()` is split into per-rule checks; output is byte-identical to 2.11.2 on four test vaults.
+
 ## [2.11.2] - 2026-12-11
 
 Fixes from the independent review of 2.11.0 (vault note `review-2026-12-09-hive-2-11-0`, findings F1-F7),
