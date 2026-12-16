@@ -158,12 +158,16 @@ pub fn handle_rpc(idx: &mut Index, req: &Value) -> Option<Value> {
                 }
                 "hive_graph" => {
                     let repo = tool_args.get("repo").and_then(|v| v.as_str()).unwrap_or("");
+                    let limit = limit_arg(tool_args, 15);
                     let query = tool_args
                         .get("query")
                         .and_then(|v| v.as_str())
                         .unwrap_or("");
-                    let limit = limit_arg(tool_args, 15);
-                    tool_graph(idx, repo, query, limit, is_concise(tool_args))
+                    match tool_args.get("mode").and_then(|v| v.as_str()) {
+                        Some("architecture") => tool_graph_architecture(repo, query, limit),
+                        Some("impact") => tool_graph_impact(repo, query, limit),
+                        _ => tool_graph(idx, repo, query, limit, is_concise(tool_args)),
+                    }
                 }
                 "hive_status" => {
                     // mtime/size check: a forced refresh re-read every note (7 s on a 20k-note vault)
@@ -615,8 +619,32 @@ mod tests {
                 }
             }
         }
-        // 9 maxLength + 3 minimum + 5 enum (3x detail, skill scope, skill auto_install)
-        assert_eq!(bounds, 17);
+        // 9 maxLength + 3 minimum + 6 enum (3x detail, graph mode, skill scope, skill auto_install)
+        assert_eq!(bounds, 18);
+    }
+
+    #[test]
+    fn test_graph_architecture_mode_needs_no_query() {
+        let arch = json!({"repo": "r", "mode": "architecture"});
+        assert!(validate_tool_args("hive_graph", &arch).is_ok());
+        let impact = json!({"repo": "r", "mode": "impact"});
+        assert!(validate_tool_args("hive_graph", &impact).is_ok());
+        let bad_ref = tool_graph_impact("r", "--output=x", 5).unwrap_err();
+        assert!(bad_ref.contains("git ref"), "{bad_ref}");
+        // Schema and validator agree (only `repo` is required); neighbourhood refuses an empty query itself.
+        for args in [
+            json!({"repo": "r"}),
+            json!({"repo": "r", "mode": "neighbourhood"}),
+        ] {
+            assert!(validate_tool_args("hive_graph", &args).is_ok(), "{args}");
+        }
+        let mut idx = Index::in_memory().unwrap();
+        let err = tool_graph(&mut idx, "r", " ", 5, true).unwrap_err();
+        assert!(err.contains("'query'"), "{err}");
+        let bad = json!({"repo": "r", "query": "q", "mode": "galaxy"});
+        assert!(validate_tool_args("hive_graph", &bad)
+            .unwrap_err()
+            .contains("'mode'"));
     }
 
     #[test]

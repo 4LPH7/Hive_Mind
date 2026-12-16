@@ -20,7 +20,7 @@ jobs:
       - name: Update pacman keyring and install dependencies
         run: |
           pacman -Sy --noconfirm archlinux-keyring
-          pacman -Syu --noconfirm --needed git rust python cargo-audit
+          pacman -Syu --noconfirm --needed git rust python
       - uses: actions/checkout@v4
       - name: Configure safe directory
         run: git config --global --add safe.directory "$GITHUB_WORKSPACE"
@@ -28,10 +28,6 @@ jobs:
         with:
           path: .git/hive-testcache.json
           key: testcache-${{ github.job }}-${{ github.sha }}
-      # Audits Cargo.lock, the same on every platform. It ran on Windows through taiki-e/install-action, which
-      # broke when the windows-latest image dropped unzip; Arch's cargo-audit package is signed by pacman.
-      - name: Audit dependencies (RustSec)
-        run: cargo audit
       - name: Run cargo clippy (unix cfg paths are linted only here)
         run: python scripts/testcache.py run $TESTCACHE_FORCE -- cargo clippy --all-targets -- -D warnings
       - name: Run Rust unit and integration tests
@@ -85,6 +81,19 @@ jobs:
         run: python scripts/testcache.py run $env:TESTCACHE_FORCE -- cargo clippy --all-targets -- -D warnings
       - name: Run Rust unit and integration tests
         run: python scripts/testcache.py run $env:TESTCACHE_FORCE -- cargo test --verbose
+      # taiki-e/install-action needs `unzip`, which the windows-latest bash no longer has (2026-12-15:
+      # "unzip: command not found"); build the pinned release from crates.io with its lockfile instead.
+      - name: Cache cargo-audit
+        id: cargo-audit-cache
+        uses: actions/cache@v4
+        with:
+          path: ~\.cargo\bin\cargo-audit.exe
+          key: cargo-audit-0.23.0-${{ runner.os }}
+      - name: Install cargo-audit (pinned, locked)
+        if: steps.cargo-audit-cache.outputs.cache-hit != 'true'
+        run: cargo install cargo-audit --version 0.23.0 --locked
+      - name: Audit dependencies (RustSec)
+        run: cargo audit
       - name: Build release binary
         run: cargo build --release
       - name: Launcher smoke test
