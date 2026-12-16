@@ -321,7 +321,7 @@ fn state_path(cfg: &HiveConfig) -> PathBuf {
 /// Per session: tool calls at the last checkpoint and when it was taken (unix seconds).
 type StopState = BTreeMap<String, (u64, i64)>;
 
-/// Reads `{session: [tools, ts]}`; a pre-2.11.3 `{session: tools}` entry reads as taken at time 0 (oldest).
+/// Reads `{session: [tools, ts]}`; a pre-2.12.0 `{session: tools}` entry reads as taken at time 0 (oldest).
 fn load_state(path: &Path) -> StopState {
     let raw: BTreeMap<String, Value> = std::fs::read_to_string(path)
         .ok()
