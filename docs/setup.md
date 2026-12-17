@@ -23,7 +23,16 @@ The binary is `target/release/hive` (`target/release/hive.exe` on Windows). The 
 
 Python compatibility launchers call the same binary; they are not a second engine. They use `HIVE_BIN` first (a
 missing file is an error, never a fallback), then `target/release/hive(.exe)` in the checkout, then `hive` on
-`PATH`. `hive --version` prints `<version>+<commit>`; MCP `serverInfo.version` reports the same string.
+`PATH`. `hive --version` prints `<version>+<commit>`. MCP `hive_status` shows the running version and
+executable. On Windows, restart the parent applications together after changing the user environment.
+Check each client's `hive_status` before sharing an index. An older process may still point at a checkout build.
+
+Use a stable `HIVE_SESSION_ID` for all CLI calls from one session if the client supplies no session ID.
+Give each independent session its own ID. Set `HIVE_AGENT` when the client cannot be detected.
+The test cache honors `HIVE_BIN` and otherwise searches PATH for the native executable.
+
+When upgrading, earlier traces remain readable until expiry. Their old session lists recorded no
+per-session summary, agent or timestamp, so new proposals require fresh evidence. No vault migration is needed.
 
 ## Configure the vault
 

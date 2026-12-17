@@ -1,6 +1,6 @@
 use crate::common::{
-    active_work_cell_matches, default_projects, frame_section, frame_vault_text, note_age, slugify,
-    validate_slug,
+    active_work_cell_matches, default_projects, est_tokens, frame_section, frame_vault_text,
+    note_age, slugify, validate_slug,
 };
 use crate::graph::{fmt_node, repo_dir, Graph};
 use crate::index::{parse_note, Index};
@@ -10,28 +10,64 @@ use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::path::Path;
 
+/// Windows directory entries already carry mtimes. Group siblings to avoid opening each file.
+/// Missing entries, symlinks and unreadable directories still use the regular metadata check.
+fn changed_files(dir: &Path, manifest: &HashMap<String, Value>) -> Vec<String> {
+    let mut by_dir: HashMap<_, Vec<_>> = HashMap::new();
+    for rel in manifest.keys() {
+        let path = dir.join(rel);
+        by_dir
+            .entry(path.parent().unwrap_or(dir).to_owned())
+            .or_default()
+            .push((rel, path));
+    }
+    let mut changed = Vec::new();
+    for (parent, files) in by_dir {
+        let mut listed = HashMap::new();
+        if cfg!(windows) && files.len() > 1 {
+            if let Ok(entries) = fs::read_dir(parent) {
+                let mut wanted: HashSet<_> =
+                    files.iter().filter_map(|(_, p)| p.file_name()).collect();
+                for entry in entries.flatten() {
+                    let name = entry.file_name();
+                    if wanted.remove(name.as_os_str()) {
+                        if let Ok(meta) = entry.metadata() {
+                            if !meta.is_symlink() {
+                                listed.insert(name, meta);
+                            }
+                        }
+                        if wanted.is_empty() {
+                            break;
+                        }
+                    }
+                }
+            }
+        }
+        for (rel, path) in files {
+            let mtime = path
+                .file_name()
+                .and_then(|name| listed.remove(name))
+                .or_else(|| fs::metadata(&path).ok())
+                .and_then(|m| m.modified().ok())
+                .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok());
+            let recorded = manifest[rel]
+                .get("mtime")
+                .and_then(Value::as_f64)
+                .unwrap_or(0.0);
+            if mtime.is_none_or(|t| (t.as_secs_f64() - recorded).abs() > 1e-3) {
+                changed.push(rel.clone());
+            }
+        }
+    }
+    changed.sort_unstable();
+    changed
+}
+
 pub fn graph_freshness(dir: &Path, g: &Graph) -> String {
     let manifest_path = dir.join("graphify-out").join("manifest.json");
     if let Ok(manifest_text) = fs::read_to_string(&manifest_path) {
         if let Ok(val) = serde_json::from_str::<HashMap<String, Value>>(&manifest_text) {
-            let mut changed = Vec::new();
-            for (rel, info) in val {
-                let target_file = dir.join(&rel);
-                if let Ok(meta) = fs::metadata(&target_file) {
-                    let dur = meta
-                        .modified()
-                        .unwrap_or(std::time::SystemTime::UNIX_EPOCH)
-                        .duration_since(std::time::SystemTime::UNIX_EPOCH)
-                        .unwrap_or_default()
-                        .as_secs_f64();
-                    let recorded_mtime = info.get("mtime").and_then(|v| v.as_f64()).unwrap_or(0.0);
-                    if (dur - recorded_mtime).abs() > 1e-3 {
-                        changed.push(rel);
-                    }
-                } else {
-                    changed.push(rel);
-                }
-            }
+            let changed = changed_files(dir, &val);
             if changed.is_empty() {
                 let commit_short = if g.commit.len() >= 8 {
                     &g.commit[..8]
@@ -93,7 +129,15 @@ pub fn tool_graph(
         );
     }
     let (d, g) = load_graph(repo)?;
-    Ok(render_graph(idx, &d, &g, query, limit, concise))
+    Ok(
+        render_graph(idx, &d, &g, query, limit, concise).unwrap_or_else(|| {
+            let name = d.file_name().and_then(|f| f.to_str()).unwrap_or("repo");
+            format!(
+                "no symbols in {name} match {query:?}. {}",
+                graph_freshness(&d, &g)
+            )
+        }),
+    )
 }
 
 /// `hive_graph` with `mode: "architecture"`: hotspots, entry points, leaves, cycles and communities of the repo
@@ -167,16 +211,13 @@ fn graph_section(
         Err(_) => {
             "code graph: none for this project (no repo with graphify-out/graph.json)".to_string()
         }
-        Ok((_, g)) if g.seeds(task, 6).is_empty() => {
-            "code graph: no symbol matches this task".to_string()
-        }
-        Ok((d, g)) => format!(
-            "## code graph for this task\n{}",
-            frame_vault_text(
-                "graphify graph",
-                &render_graph(idx, &d, &g, task, 12, false)
-            )
-        ),
+        Ok((d, g)) => match render_graph(idx, &d, &g, task, 12, false) {
+            Some(text) => format!(
+                "## code graph for this task\n{}",
+                frame_vault_text("graphify graph", &text)
+            ),
+            None => "code graph: no symbol matches this task".to_string(),
+        },
     }
 }
 
@@ -187,18 +228,13 @@ fn render_graph(
     query: &str,
     limit: usize,
     concise: bool,
-) -> String {
+) -> Option<String> {
     let (ranked, edges) = g.query(query, limit);
+    if ranked.is_empty() {
+        return None;
+    }
     let freshness = graph_freshness(d, g);
     let repo_name = d.file_name().and_then(|f| f.to_str()).unwrap_or("repo");
-
-    if ranked.is_empty() {
-        return format!(
-            "no symbols in {} match {:?}. {}",
-            repo_name, query, freshness
-        );
-    }
-
     let mut lines = vec![
         format!(
             "{}: {} nodes, {}. * = matched seed",
@@ -218,7 +254,7 @@ fn render_graph(
                 None => line,
             });
         }
-        return lines.join("\n");
+        return Some(lines.join("\n"));
     }
 
     for (nid, _, is_seed) in &ranked {
@@ -252,7 +288,7 @@ fn render_graph(
         if let Ok(hits) = idx.search(&stem_query, &slug, 8, "project") {
             let notes: Vec<_> = hits
                 .into_iter()
-                .filter(|h| h.project == slug)
+                .filter(|h| h.project == slug && !h.path.starts_with("codices/"))
                 .take(4)
                 .collect();
             if !notes.is_empty() {
@@ -265,7 +301,7 @@ fn render_graph(
         }
     }
 
-    lines.join("\n")
+    Some(lines.join("\n"))
 }
 
 /// `rewrites`: keyword rewordings of `task`, fused with it for the task-notes search (as in `hive_search`).
@@ -277,10 +313,10 @@ pub fn tool_context(
     budget: usize,
     handoff: &str,
 ) -> Result<String, String> {
+    let t0 = std::time::Instant::now();
     let slug = validate_slug(project)?;
     if !handoff.is_empty() {
         // HAND-01: a receiving agent asked for one envelope; return only that
-        let t0 = std::time::Instant::now();
         let view = crate::codex::handoff_view(&idx.vault, &slug, handoff, budget)?;
         let _ = crate::ledger::record(
             &crate::ledger::default_ledger_path(),
@@ -332,7 +368,39 @@ pub fn tool_context(
         _ => String::new(),
     };
 
-    // 2. Playbook Section
+    // If even the most generous allowance overflows, only protected memory can be returned.
+    let mem_rel = format!("projects/{slug}/_memory.md");
+    let memory_text = idx.note(&mem_rel);
+    let (meta, _, body) = parse_note(&memory_text);
+    let age = note_age(meta.get("updated").map(|s| s.as_str()).unwrap_or(""));
+    let join = |parts: &[&str]| {
+        parts
+            .iter()
+            .filter(|p| !p.is_empty())
+            .copied()
+            .collect::<Vec<_>>()
+            .join("\n\n")
+    };
+    let memory = |allow| {
+        if memory_text.is_empty() {
+            let none =
+                format!("## {mem_rel}\n(none yet: create it from templates/project-memory.md)");
+            return join(&[&active_part, &none, &adr_part]);
+        }
+        crate::packer::fit_blocks(&body, allow, |kept| {
+            let framed = crate::common::frame_untrusted(&mem_rel, &meta, kept);
+            let mem = format!("## {mem_rel} ({age})\n{framed}");
+            join(&[&active_part, &mem, &adr_part])
+        })
+    };
+    let mut memory_section = memory(budget);
+    let mut used = est_tokens(&memory_section);
+    if used > budget {
+        return Ok(memory_section);
+    }
+
+    // The same task vocabulary reaches lessons, live signals and sealed session notes.
+    let focus = crate::fusion::phrasings(task, rewrites).join(" ");
     let mut scopes = vec!["global".to_string()];
     if slug != "global" {
         scopes.push(slug.clone());
@@ -341,26 +409,9 @@ pub fn tool_context(
         &idx.vault,
         &crate::ledger::default_ledger_path(),
         &scopes,
-        task,
+        &focus,
         crate::ace::INJECT_LIMIT,
     );
-    if !rows.is_empty() {
-        let refs: Vec<String> = rows
-            .iter()
-            .map(|(s, _, b)| crate::ledger::scoped_ref(s, &b.id))
-            .collect();
-        let _ = crate::ledger::record(
-            &crate::ledger::default_ledger_path(),
-            "context",
-            &slug,
-            task,
-            &[],
-            &refs,
-            0.0,
-            None,
-            None,
-        );
-    }
     let playbook_section = playbook_part(&rows);
 
     // 3. Task notes & code graph
@@ -372,7 +423,9 @@ pub fn tool_context(
             let filtered: Vec<_> = hits
                 .into_iter()
                 .filter(|h| {
-                    !h.path.ends_with("/_memory.md")
+                    // Session notes enter only via the integrity and status checks below.
+                    !h.path.starts_with("codices/")
+                        && !h.path.ends_with("/_memory.md")
                         && (h.project == slug || h.project.is_empty() || h.project == "global")
                 })
                 .collect();
@@ -407,7 +460,7 @@ pub fn tool_context(
         // GOV-02: quarantined traces never reach agents
         Ok(items) => crate::trace::context_section(
             &crate::trace::visible_traces(&crate::governance::load_rules(&idx.vault), items),
-            task,
+            &focus,
         ),
         Err(e) => {
             eprintln!("hive: traces skipped: {e}");
@@ -415,7 +468,7 @@ pub fn tool_context(
         }
     };
     // CODEX-03: codex dead ends / open threads share the traces slice
-    let codex_notes = crate::codex::context_section(&idx.vault, &slug, task);
+    let codex_notes = crate::codex::context_section(&idx.vault, &slug, &focus);
     let traces_section = [
         frame_section(&traces_section, "trace log"),
         frame_section(&codex_notes, &format!("codices/{slug}")),
@@ -432,14 +485,14 @@ pub fn tool_context(
             weight: default_section_weight("playbook"),
         },
         Section {
-            name: "task_notes",
-            text: &task_notes_section,
-            weight: default_section_weight("task_notes"),
-        },
-        Section {
             name: "traces",
             text: &traces_section,
             weight: default_section_weight("traces"),
+        },
+        Section {
+            name: "task_notes",
+            text: &task_notes_section,
+            weight: default_section_weight("task_notes"),
         },
         Section {
             name: "code_graph",
@@ -448,39 +501,48 @@ pub fn tool_context(
         },
     ];
 
-    // Memory goes first and is cut by whole H2 blocks, lowest priority first; the rest share what it leaves.
-    let mem_rel = format!("projects/{}/_memory.md", slug);
-    let memory_text = idx.note(&mem_rel);
-    let join = |parts: &[&str]| {
-        parts
-            .iter()
-            .filter(|p| !p.is_empty())
-            .copied()
-            .collect::<Vec<_>>()
-            .join("\n\n")
-    };
-    let memory_section = if memory_text.is_empty() {
-        let none = format!(
-            "## {}\n(none yet: create it from templates/project-memory.md)",
-            mem_rel
+    let allow = crate::packer::memory_allowance(budget, &others);
+    if used > allow {
+        memory_section = memory(allow);
+        used = est_tokens(&memory_section);
+    }
+    let rest = pack(&others, budget.saturating_sub(used + 1));
+    let refs = shown_lessons(&rows, &rest);
+    if !refs.is_empty() {
+        let _ = crate::ledger::record(
+            &crate::ledger::default_ledger_path(),
+            "context",
+            &slug,
+            task,
+            &[],
+            &refs,
+            t0.elapsed().as_secs_f64() * 1000.0,
+            None,
+            None,
         );
-        join(&[&active_part, &none, &adr_part])
-    } else {
-        let (meta, _, body) = parse_note(&memory_text);
-        let age = note_age(meta.get("updated").map(|s| s.as_str()).unwrap_or(""));
-        let allow = crate::packer::memory_allowance(budget, &others);
-        crate::packer::fit_blocks(&body, allow, |kept| {
-            let framed = crate::common::frame_untrusted(&mem_rel, &meta, kept);
-            let mem = format!("## {} ({})\n{}", mem_rel, age, framed);
-            join(&[&active_part, &mem, &adr_part])
-        })
-    };
-    let rest = pack(
-        &others,
-        budget.saturating_sub(crate::common::est_tokens(&memory_section)),
-    );
+    }
     Ok(join(&[&memory_section, &rest]))
 }
+
+/// Only complete lessons in the leading playbook count. Other vault sections can mention the same ids.
+fn shown_lessons(rows: &[(String, String, crate::ace::Bullet)], packed: &str) -> Vec<String> {
+    let mut lines = packed.lines();
+    if lines.next() != Some(PLAYBOOK_HEADING) {
+        return Vec::new();
+    }
+    lines.next(); // untrusted-text header
+    rows.iter()
+        .take_while(|row| {
+            playbook_part(std::slice::from_ref(*row))
+                .lines()
+                .skip(2)
+                .all(|line| lines.next() == Some(line))
+        })
+        .map(|(scope, _, b)| crate::ledger::scoped_ref(scope, &b.id))
+        .collect()
+}
+
+const PLAYBOOK_HEADING: &str = "## Playbook (cite used ids for hive-ace)";
 
 /// The context pack's playbook part: selected bullets under hive's heading; empty when none were selected.
 fn playbook_part(rows: &[(String, String, crate::ace::Bullet)]) -> String {
@@ -488,7 +550,7 @@ fn playbook_part(rows: &[(String, String, crate::ace::Bullet)]) -> String {
         return String::new();
     }
     format!(
-        "## Playbook (ACE; note ids you use, run skill hive-ace after substantial work)\n{}",
+        "{PLAYBOOK_HEADING}\n{}",
         frame_vault_text("playbooks", &crate::ace::format_rows(rows))
     )
 }

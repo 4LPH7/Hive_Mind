@@ -42,19 +42,26 @@ pub fn context_section(vault: &Path, project: &str, task: &str) -> String {
         .map(|rd| rd.filter_map(Result::ok).map(|e| e.path()).collect())
         .unwrap_or_default();
     notes.retain(|p| p.extension().is_some_and(|x| x == "md"));
-    // GOV-02: quarantined codices never reach agents
-    let hidden = crate::policy::quarantined_paths(vault, &crate::policy::load_rules(vault));
-    notes.retain(|p| {
-        p.strip_prefix(vault)
-            .map(|r| !hidden.contains(&r.to_string_lossy().replace('\\', "/")))
-            .unwrap_or(true)
-    });
+    let rules = crate::policy::load_rules(vault);
     notes.sort_by(|a, b| b.file_name().cmp(&a.file_name()));
     let mut lines = Vec::new();
-    for note in notes.iter().take(CONTEXT_MAX_CODICES) {
-        let Ok(text) = std::fs::read_to_string(note) else {
+    let mut seen = std::collections::HashSet::new();
+    let mut inspected = 0;
+    'notes: for note in notes {
+        if inspected == CONTEXT_MAX_CODICES {
+            break;
+        }
+        let Ok(text) = std::fs::read_to_string(&note) else {
             continue;
         };
+        // Check the bytes we actually use. Avoid scanning every other project and inbox.
+        if !rules.is_empty() {
+            let (session, agent, ts) = crate::policy::note_origin(&text);
+            if crate::policy::is_quarantined(&rules, &session, &agent, ts) {
+                continue;
+            }
+        }
+        inspected += 1;
         // F2: a hand-written, edited, unsealed or archived codex never reaches agents
         if !super::note::readable(&text) {
             continue;
@@ -67,11 +74,15 @@ pub fn context_section(vault: &Path, project: &str, task: &str) -> String {
         let stem = note.file_stem().unwrap_or_default().to_string_lossy();
         for (title, kind) in CONTEXT_KINDS {
             for item in secs.get(title).into_iter().flatten() {
-                lines.push(format!("- {kind}: {item} ({stem})"));
+                if seen.insert((kind, item.clone())) {
+                    lines.push(format!("- {kind}: {item} ({stem})"));
+                    if lines.len() == CONTEXT_MAX_LINES {
+                        break 'notes;
+                    }
+                }
             }
         }
     }
-    lines.truncate(CONTEXT_MAX_LINES);
     if lines.is_empty() {
         return String::new();
     }

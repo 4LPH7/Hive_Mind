@@ -92,4 +92,8 @@ fn test_status_reports_opened_db() {
     drop(idx);
     let _ = std::fs::remove_dir_all(&dir);
     assert!(text.contains(&db.display().to_string()), "{text}");
+    assert!(
+        text.contains(SERVER_VERSION) && text.contains("binary "),
+        "{text}"
+    );
 }

@@ -131,34 +131,37 @@ pub fn pack(sections: &[Section], budget: usize) -> String {
         .map(|s| (s.name, est_tokens(s.text)))
         .collect();
 
-    let w_sum: f64 = active.iter().map(|s| s.weight).sum();
-    let safe_w_sum = if w_sum <= 0.0 { 1.0 } else { w_sum };
-
-    let mut alloc: HashMap<&str, usize> = active
-        .iter()
-        .map(|s| {
-            (
-                s.name,
-                ((budget as f64) * (s.weight / safe_w_sum)).floor() as usize,
-            )
+    // Reserve a complete first item for each framed section before sharing the rest by weight.
+    // A heading, trust label and truncation notice alone tell the next agent nothing.
+    const SUFFIX: &str = "\n...[truncated to budget]";
+    let mut alloc = HashMap::new();
+    let mut surplus = budget;
+    let mut omitted = Vec::new();
+    let active: Vec<_> = active
+        .into_iter()
+        .filter(|s| {
+            let mut minimum = 0;
+            if s.text.starts_with("## ")
+                && s.text
+                    .lines()
+                    .nth(1)
+                    .is_some_and(|l| l.starts_with("> [!NOTE]"))
+            {
+                // The graph also has a freshness line and a blank line before its first symbol.
+                let lines = if s.name == "code_graph" { 5 } else { 3 };
+                let first = s.text.lines().take(lines).collect::<Vec<_>>().join("\n");
+                minimum = costs[s.name].min(est_tokens(&first) + est_tokens(SUFFIX));
+            }
+            let separator = usize::from(!alloc.is_empty());
+            if minimum + separator > surplus {
+                omitted.push(s.name);
+                return false;
+            }
+            alloc.insert(s.name, minimum);
+            surplus -= minimum + separator;
+            true
         })
         .collect();
-
-    // Dynamic redistribution of surplus
-    let mut surplus: usize = alloc
-        .iter()
-        .map(|(&name, &al)| {
-            let cost = costs[name];
-            al.saturating_sub(cost)
-        })
-        .sum();
-
-    for &s in &active {
-        let cost = costs[s.name];
-        if cost < alloc[s.name] {
-            alloc.insert(s.name, cost);
-        }
-    }
 
     while surplus > 0 {
         let unsatisfied: Vec<&&Section> = active
@@ -194,7 +197,6 @@ pub fn pack(sections: &[Section], budget: usize) -> String {
     }
 
     let mut out: Vec<String> = Vec::new();
-    let mut omitted: Vec<&str> = Vec::new();
 
     for &s in &active {
         let al = alloc[s.name];
@@ -206,7 +208,7 @@ pub fn pack(sections: &[Section], budget: usize) -> String {
         if c <= al {
             out.push(s.text.trim().to_string());
         } else {
-            let suffix = "\n...[truncated to budget]";
+            let suffix = SUFFIX;
             let suffix_tokens = est_tokens(suffix);
             let avail_tokens = if al > suffix_tokens {
                 al - suffix_tokens
@@ -249,7 +251,13 @@ pub fn pack(sections: &[Section], budget: usize) -> String {
 
     let mut result = out.join("\n\n");
     if !omitted.is_empty() {
-        result.push_str(&format!("\n\n[omitted_sections: {}]", omitted.join(", ")));
+        let separator = if result.is_empty() { "" } else { "\n\n" };
+        let notice = format!("{separator}[omitted_sections: {}]", omitted.join(", "));
+        if est_tokens(&result) + est_tokens(&notice) <= budget {
+            result.push_str(&notice);
+        } else if result.is_empty() {
+            result.push('…');
+        }
     }
     result
 }

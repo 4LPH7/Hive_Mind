@@ -39,6 +39,16 @@ pub fn rrf(lists: Vec<Vec<Hit>>, limit: usize) -> Vec<Hit> {
     hits
 }
 
+pub(crate) fn phrasings<'a>(query: &'a str, rewrites: &'a [String]) -> Vec<&'a str> {
+    let mut phrasings = vec![query];
+    for r in rewrites.iter().map(|r| r.trim()) {
+        if !r.is_empty() && !phrasings.contains(&r) && phrasings.len() < MAX_QUERIES {
+            phrasings.push(r);
+        }
+    }
+    phrasings
+}
+
 /// Searches the query and each non-blank rewrite (at most `MAX_QUERIES` phrasings) and fuses the lists.
 /// With no usable rewrite this is exactly `Index::search`.
 pub fn search_multi(
@@ -49,12 +59,7 @@ pub fn search_multi(
     limit: usize,
     scope: &str,
 ) -> Result<Vec<Hit>, String> {
-    let mut phrasings: Vec<&str> = vec![query];
-    for r in rewrites.iter().map(|r| r.trim()) {
-        if !r.is_empty() && !phrasings.contains(&r) && phrasings.len() < MAX_QUERIES {
-            phrasings.push(r);
-        }
-    }
+    let phrasings = phrasings(query, rewrites);
     if phrasings.len() == 1 {
         return idx.search(query, project, limit, scope);
     }

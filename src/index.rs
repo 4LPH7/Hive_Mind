@@ -570,8 +570,9 @@ impl Index {
     ) -> Result<Vec<Hit>, String> {
         let _ = self.refresh(false);
 
-        let re_terms = Regex::new(r"\w+").unwrap();
-        let terms: Vec<&str> = re_terms.find_iter(query).map(|m| m.as_str()).collect();
+        static TERMS: std::sync::LazyLock<Regex> =
+            std::sync::LazyLock::new(|| Regex::new(r"\w+").unwrap());
+        let terms: Vec<&str> = TERMS.find_iter(query).map(|m| m.as_str()).collect();
         if terms.is_empty() {
             return Ok(Vec::new());
         }

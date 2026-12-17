@@ -2,7 +2,8 @@
 //! `hive.sqlite` instead of messaging each other: strength halves every `half_life_h` hours, faint traces
 //! are hidden, old ones purged. Canonical Markdown is never touched.
 
-use rusqlite::{params, Connection};
+use rusqlite::{params, Connection, OptionalExtension, Transaction, TransactionBehavior};
+use std::io::Write;
 
 /// Kinds and half-lives in hours. `ACTIVE_LEASE` waits for evidence of concurrent edits (TRACE-06).
 pub const KINDS: [(&str, f64); 3] = [("DEAD_END", 24.0), ("RECENT_FIX", 48.0), ("HOT_FILE", 12.0)];
@@ -36,19 +37,20 @@ pub fn strength(w0: f64, created_at: i64, now: i64, half_life_h: f64) -> f64 {
 }
 
 pub fn ensure_table(conn: &Connection) -> Result<(), String> {
+    // Legacy trace_sessions lacked the finding, agent and time. It cannot prove agreement.
     conn.execute_batch(
         "CREATE TABLE IF NOT EXISTS traces(id INTEGER PRIMARY KEY AUTOINCREMENT, project TEXT NOT NULL,
             kind TEXT NOT NULL, target TEXT NOT NULL, summary TEXT NOT NULL, agent TEXT NOT NULL,
             session_id TEXT NOT NULL, w0 REAL NOT NULL, created_at INTEGER NOT NULL, half_life_h REAL NOT NULL);
          CREATE INDEX IF NOT EXISTS traces_project ON traces(project, kind, target);
-         CREATE TABLE IF NOT EXISTS trace_sessions(trace_id INTEGER NOT NULL, session_id TEXT NOT NULL,
+         CREATE TABLE IF NOT EXISTS trace_evidence(trace_id INTEGER NOT NULL, session_id TEXT NOT NULL,
+            agent TEXT NOT NULL, created_at INTEGER NOT NULL, summary TEXT NOT NULL,
             PRIMARY KEY(trace_id, session_id));",
     )
     .map_err(|e| e.to_string())
 }
 
-/// Add a trace, or reinforce one: the same project + kind + target from another session adds 1.0 to the
-/// current strength (capped) and restarts the clock; a repeat from the same session changes nothing.
+/// A session can reinforce a finding once. HOT_FILE tracks activity on the target itself.
 #[allow(clippy::too_many_arguments)]
 pub fn add(
     conn: &Connection,
@@ -75,52 +77,58 @@ pub fn add(
         return Err("trace looks like it contains a secret; not stored".into());
     }
     ensure_table(conn)?;
-    let existing: Option<(i64, String, f64, i64, f64)> = conn
+    // Serialize the read/modify/write across agents, including the first report for a target.
+    let tx = Transaction::new_unchecked(conn, TransactionBehavior::Immediate)
+        .map_err(|e| e.to_string())?;
+    let existing: Option<(i64, String, f64, i64, f64)> = tx
         .query_row(
             "SELECT id, session_id, w0, created_at, half_life_h FROM traces
-             WHERE project=?1 AND kind=?2 AND target=?3 ORDER BY created_at DESC LIMIT 1",
-            params![project, kind, target],
+             WHERE project=?1 AND kind=?2 AND target=?3 AND (kind='HOT_FILE' OR summary=?4)
+             AND created_at >= ?5 ORDER BY created_at DESC, id DESC LIMIT 1",
+            params![project, kind, target, summary, now - PURGE_AFTER_SECS],
             |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?)),
         )
-        .ok();
-    if let Some((id, sess, w0, created, hl)) = existing {
-        // only a distinct, identifiable session reinforces
-        if sess == session_id
-            || crate::ledger::is_anonymous(&sess)
-            || crate::ledger::is_anonymous(session_id)
-        {
-            return Ok(id);
+        .optional()
+        .map_err(|e| e.to_string())?;
+    let record = |id: i64| -> Result<bool, String> {
+        if crate::ledger::is_anonymous(session_id) {
+            return Ok(false);
         }
-        let w = (strength(w0, created, now, hl) + 1.0).min(MAX_STRENGTH);
-        conn.execute(
-            "UPDATE traces SET w0=?1, created_at=?2, summary=?3, agent=?4, session_id=?5 WHERE id=?6",
-            params![w, now, summary, agent, session_id, id],
+        tx.execute(
+            "INSERT INTO trace_evidence VALUES (?1, ?2, ?3, ?4, ?5)
+             ON CONFLICT(trace_id, session_id) DO NOTHING",
+            params![id, session_id, agent, now, summary],
+        )
+        .map(|n| n == 1)
+        .map_err(|e| e.to_string())
+    };
+    let id = if let Some((id, sess, w0, created, hl)) = existing {
+        if record(id)? && sess != session_id {
+            let w = if crate::ledger::is_anonymous(&sess) {
+                1.0
+            } else {
+                (strength(w0, created, now, hl) + 1.0).min(MAX_STRENGTH)
+            };
+            tx.execute(
+                "UPDATE traces SET w0=?1, created_at=?2, summary=?3, agent=?4, session_id=?5 WHERE id=?6",
+                params![w, now, summary, agent, session_id, id],
+            )
+            .map_err(|e| e.to_string())?;
+        }
+        id
+    } else {
+        tx.execute(
+            "INSERT INTO traces(project, kind, target, summary, agent, session_id, w0, created_at, half_life_h)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, 1.0, ?7, ?8)",
+            params![project, kind, target, summary, agent, session_id, now, h],
         )
         .map_err(|e| e.to_string())?;
-        record_session(conn, id, session_id)?;
-        return Ok(id);
-    }
-    conn.execute(
-        "INSERT INTO traces(project, kind, target, summary, agent, session_id, w0, created_at, half_life_h)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, 1.0, ?7, ?8)",
-        params![project, kind, target, summary, agent, session_id, now, h],
-    )
-    .map_err(|e| e.to_string())?;
-    let id = conn.last_insert_rowid();
-    if !crate::ledger::is_anonymous(session_id) {
-        record_session(conn, id, session_id)?;
-    }
+        let id = tx.last_insert_rowid();
+        record(id)?;
+        id
+    };
+    tx.commit().map_err(|e| e.to_string())?;
     Ok(id)
-}
-
-/// GOV-04: remember each distinct identifiable session that left a trace.
-fn record_session(conn: &Connection, id: i64, session_id: &str) -> Result<(), String> {
-    conn.execute(
-        "INSERT OR IGNORE INTO trace_sessions VALUES (?1, ?2)",
-        params![id, session_id],
-    )
-    .map(|_| ())
-    .map_err(|e| e.to_string())
 }
 
 /// GOV-04: kinds that become playbook ADD proposals once >= PROPOSE_SESSIONS distinct sessions left them.
@@ -130,7 +138,7 @@ pub const PROPOSE_SESSIONS: usize = 2;
 
 /// GOV-04: one inbox/ playbook ADD proposal per active DEAD_END / RECENT_FIX trace left by >= 2 distinct
 /// identifiable sessions (never applied; quarantined traces skipped). The file name is stable per
-/// (project, kind, target), so reruns never duplicate. Returns the paths written.
+/// (project, kind, target, summary), so reruns never duplicate. Returns the paths written.
 pub fn propose(
     vault: &std::path::Path,
     conn: &Connection,
@@ -139,7 +147,14 @@ pub fn propose(
 ) -> Result<Vec<std::path::PathBuf>, String> {
     let rules = crate::policy::load_rules(vault);
     let mut written = Vec::new();
-    for (t, w) in visible_traces(&rules, active(conn, project, now)?) {
+    let items = visible_traces(&rules, active(conn, project, now)?);
+    let mut stmt = conn
+        .prepare(
+            "SELECT session_id, agent, created_at FROM trace_evidence
+                  WHERE trace_id=?1 AND summary=?2 AND created_at>=?3 ORDER BY session_id",
+        )
+        .map_err(|e| e.to_string())?;
+    for (t, w) in items {
         let Some(section) = PROPOSE_SECTIONS
             .iter()
             .find(|(k, _)| *k == t.kind)
@@ -147,37 +162,70 @@ pub fn propose(
         else {
             continue;
         };
-        let mut stmt = conn
-            .prepare("SELECT session_id FROM trace_sessions WHERE trace_id=?1 ORDER BY session_id")
+        let witnesses = stmt
+            .query_map(params![t.id, t.summary, now - PURGE_AFTER_SECS], |r| {
+                Ok((
+                    r.get::<_, String>(0)?,
+                    r.get::<_, String>(1)?,
+                    r.get::<_, i64>(2)?,
+                ))
+            })
             .map_err(|e| e.to_string())?;
-        let sessions: Vec<String> = stmt
-            .query_map(params![t.id], |r| r.get(0))
-            .map_err(|e| e.to_string())?
-            .flatten()
-            .collect();
+        let mut sessions = Vec::new();
+        let mut author = None;
+        for witness in witnesses {
+            let (session, agent, at) = witness.map_err(|e| e.to_string())?;
+            if !crate::policy::is_quarantined(&rules, &session, &agent, at) {
+                if crate::lint::ALLOWED_AGENT.contains(&agent.as_str())
+                    && (author.is_none() || session == t.session_id)
+                {
+                    author = Some(agent);
+                }
+                sessions.push(session);
+            }
+        }
         if sessions.len() < PROPOSE_SESSIONS {
             continue;
         }
-        let key = crate::common::sha256(format!("{project}|{}|{}", t.kind, t.target).as_bytes());
-        let path = vault.join("inbox").join(format!(
-            "trace-{}-{}.md",
-            crate::common::slugify(project),
-            &key[..8]
-        ));
-        if path.exists() {
+        let Some(author) = author else {
+            eprintln!(
+                "hive: trace {} has no known author for its proposal. Set HIVE_AGENT.",
+                t.id
+            );
             continue;
-        }
+        };
+        let key = crate::common::sha256(
+            serde_json::json!([project, t.kind, t.target, t.summary])
+                .to_string()
+                .as_bytes(),
+        );
+        let proposal_path = |key: &str| {
+            vault.join("inbox").join(format!(
+                "trace-{}-{}.md",
+                crate::common::slugify(project),
+                &key[..8]
+            ))
+        };
+        let path = proposal_path(&key);
         let today = chrono::DateTime::from_timestamp(now, 0)
             .unwrap_or_default()
             .format("%Y-%m-%d")
             .to_string();
         let lesson = format!("{}: {}", t.target, t.summary);
-        let delta = serde_json::json!({"operations": [{"type": "ADD", "section": section, "content": lesson}]});
+        let delta = serde_json::json!({"operations": [{"type": "ADD", "section": section, "content": lesson}]}).to_string();
+        // Pre-upgrade proposals shared one filename per target. Only skip identical findings.
+        let old_key =
+            crate::common::sha256(format!("{project}|{}|{}", t.kind, t.target).as_bytes());
+        if std::fs::read_to_string(proposal_path(&old_key))
+            .is_ok_and(|old| old.lines().any(|l| l == delta))
+        {
+            continue;
+        }
         let text = [
             "---".to_string(),
             "type: note".into(),
             format!("project: {project}"),
-            "agent: claude".into(),
+            format!("agent: {author}"),
             "status: active".into(),
             format!("updated: {today}"),
             format!("source: hive traces (trace {}, sessions {})", t.id, sessions.join(", ")),
@@ -190,17 +238,21 @@ pub fn propose(
                 t.kind
             ),
             format!(
-                "> applied. If it holds, save the delta below to a file and run `hive ace apply {project} <file>`; it enters as a scout and needs its own quorum."
+                "> applied. Verify the finding, add the relevant commit SHA as `failure_ref` on the ADD, then run `hive ace apply {project} <file>`. A new scout needs its own quorum."
             ),
             String::new(),
             "```json".into(),
-            delta.to_string(),
+            delta,
             "```".into(),
             String::new(),
         ]
         .join("\n");
         std::fs::create_dir_all(vault.join("inbox")).map_err(|e| e.to_string())?;
-        std::fs::write(&path, text).map_err(|e| e.to_string())?;
+        match std::fs::File::create_new(&path) {
+            Ok(mut file) => file.write_all(text.as_bytes()).map_err(|e| e.to_string())?,
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
+            Err(e) => return Err(e.to_string()),
+        }
         written.push(path);
     }
     Ok(written)
@@ -222,7 +274,7 @@ pub fn active(conn: &Connection, project: &str, now: i64) -> Result<Vec<(Trace, 
         conn.execute("DELETE FROM traces WHERE created_at < ?1", params![cutoff])
             .map_err(|e| e.to_string())?;
         conn.execute(
-            "DELETE FROM trace_sessions WHERE trace_id NOT IN (SELECT id FROM traces)",
+            "DELETE FROM trace_evidence WHERE trace_id NOT IN (SELECT id FROM traces)",
             [],
         )
         .map_err(|e| e.to_string())?;
@@ -391,7 +443,65 @@ mod tests {
             propose(&vault, &c, "demo", H).unwrap().is_empty(),
             "never duplicated"
         );
+        let old_key = crate::common::sha256(b"demo|DEAD_END|src/a.rs");
+        let old_path = vault
+            .join("inbox")
+            .join(format!("trace-demo-{}.md", &old_key[..8]));
+        std::fs::rename(&written[0], old_path).unwrap();
+        assert!(propose(&vault, &c, "demo", H).unwrap().is_empty());
         let _ = std::fs::remove_dir_all(&vault);
+    }
+
+    #[test]
+    fn findings_require_independent_agreement_on_the_same_summary() {
+        let c = db();
+        let vault = std::env::temp_dir().join(format!("hive-evidence-{}", std::process::id()));
+        let report = |session, agent, summary, at| {
+            add(
+                &c,
+                "demo",
+                "RECENT_FIX",
+                "parser.rs",
+                summary,
+                agent,
+                session,
+                at,
+            )
+            .unwrap()
+        };
+        let first = report("s1", "codex", "normalize tabs", 0);
+        let second = report("s2", "claude", "preserve tabs", H);
+        assert_ne!(first, second);
+        assert!(propose(&vault, &c, "demo", H).unwrap().is_empty());
+        assert_eq!(first, report("s2", "claude", " normalize  tabs ", 2 * H));
+        let before = active(&c, "demo", 3 * H).unwrap();
+        assert_eq!(first, report("s1", "codex", "normalize tabs", 3 * H));
+        assert_eq!(before, active(&c, "demo", 3 * H).unwrap());
+        report("s3", "claude", "preserve tabs", 3 * H);
+        crate::policy::save(
+            &vault,
+            &[crate::policy::Rule {
+                id: "q".into(),
+                session: "s1".into(),
+                agent: "codex".into(),
+                since: 0,
+                reason: String::new(),
+                created: 0,
+            }],
+        )
+        .unwrap();
+        let proposals = propose(&vault, &c, "demo", 3 * H).unwrap();
+        assert_eq!(proposals.len(), 1);
+        assert!(std::fs::read_to_string(&proposals[0])
+            .unwrap()
+            .contains("preserve tabs"));
+        crate::policy::save(&vault, &[]).unwrap();
+        let remaining = propose(&vault, &c, "demo", 3 * H).unwrap();
+        assert_eq!(remaining.len(), 1);
+        assert!(std::fs::read_to_string(&remaining[0])
+            .unwrap()
+            .contains("normalize tabs"));
+        let _ = std::fs::remove_dir_all(vault);
     }
 
     #[test]

@@ -106,8 +106,9 @@ pub fn note_files(vault: &Path) -> Vec<(&'static str, PathBuf)> {
 }
 
 pub fn source_session(source: &str) -> String {
-    regex::Regex::new(r"\bsession\s+(\S+)")
-        .unwrap()
+    static SESSION: std::sync::LazyLock<regex::Regex> =
+        std::sync::LazyLock::new(|| regex::Regex::new(r"\bsession\s+(\S+)").unwrap());
+    SESSION
         .captures(source)
         .map(|c| c[1].to_string())
         .unwrap_or_default()

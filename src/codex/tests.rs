@@ -121,6 +121,14 @@ fn test_context_section_filters_by_file_overlap() {
     assert!(!s.contains("css grid") && !s.contains("Recall@5"));
     assert_eq!(context_section(&tmp, "demo", ""), "");
     assert_eq!(context_section(&tmp, "other", "codex"), "");
+    let mut c = a.clone();
+    c.open_threads = vec!["wire CLI".into(), "second task".into()];
+    write(&tmp, &conn, "demo", &c, "codex", "s3", "2026-11-26", 0).unwrap();
+    let both = context_section(&tmp, "demo", "codex");
+    assert_eq!(both.matches("wire CLI").count(), 1);
+    assert!(both.contains("second task") && both.contains("2026-11-26"));
+    crate::governance::quarantine(&tmp, &conn, "s3", "", "", "review", 1).unwrap();
+    assert_eq!(context_section(&tmp, "demo", "codex"), s);
     let _ = std::fs::remove_dir_all(&tmp);
 }
 

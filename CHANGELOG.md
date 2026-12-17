@@ -5,6 +5,17 @@ All notable changes to `ai-hive` will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+- Match fixes and dead ends by finding. Count each session once, filter quarantined evidence, and
+  protect proposal files from concurrent overwrites.
+- Match task rewrites against playbooks, live traces and sealed session records. Deduplicate repeated
+  session notes and count only fully delivered playbook lessons as exposures.
+- Skip optional retrieval when protected memory exceeds the budget. Reuse compiled search expressions,
+  run graph ranking on numeric node indices and batch Windows file freshness checks.
+- Report the running binary in `hive_status`, recognize Codex shells, quote SessionStart lessons, and
+  prevent the Windows test cache from trying to execute `hive.py` as a native program.
+
 ## [2.12.0] - 2026-12-16
 
 Two new `hive_graph` modes (PR #28, vault ADR 0020) plus the fixes and speed-ups from a full review of 2.11.2

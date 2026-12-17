@@ -148,7 +148,7 @@ fn env_agent(is_set: impl Fn(&str) -> bool) -> &'static str {
                 "CLAUDE_ENV_FILE",
             ],
         ),
-        ("codex", &["CODEX_HOME", "CODEX_SESSION"]),
+        ("codex", &["CODEX_HOME", "CODEX_SESSION", "CODEX_SHELL"]),
         (
             "antigravity",
             &["ANTIGRAVITY_CONFIG_DIR", "GEMINI_CONFIG_DIR"],
@@ -638,6 +638,7 @@ mod tests {
             assert_eq!(env_agent(|k| k == key), "claude", "{key}");
         }
         assert_eq!(env_agent(|k| k == "CODEX_HOME"), "codex");
+        assert_eq!(env_agent(|k| k == "CODEX_SHELL"), "codex");
         assert_eq!(env_agent(|k| k == "GEMINI_CONFIG_DIR"), "antigravity");
         assert_eq!(env_agent(|_| false), "unknown");
     }

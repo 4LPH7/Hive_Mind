@@ -114,7 +114,7 @@ pub fn start(cfg: &HiveConfig, input: &HookInput, scope: Option<&str>) -> Option
     );
     let text = format!(
         "{hint}Hive playbook (ACE). Apply what fits; note the ids you relied on. After substantial work run the `hive-ace` skill to tag them and add new lessons.\n{}",
-        ace::format_rows(&rows)
+        crate::common::frame_vault_text("playbooks", &ace::format_rows(&rows))
     );
     Some(session_context(input, text))
 }

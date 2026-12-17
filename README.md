@@ -74,9 +74,10 @@ before it repeats the mistake:
 
 A warning that was true yesterday may be wrong next week. Traces live in the disposable index, never in
 the vault. They weaken as `w0 * 2^(-age / half-life)` (half-lives: `HOT_FILE` 12 h, `DEAD_END` 24 h,
-`RECENT_FIX` 48 h), drop out of every read path below `0.15`, and are purged after 7 days. A trace that two
-independent sessions confirm drafts a playbook proposal into `inbox/`, where it starts its own climb to
-canonical.
+`RECENT_FIX` 48 h), drop out of active results below `0.15`, and expire after 7 days. For a fix or dead end,
+Hive matches the project, kind, target and summary after normalizing whitespace. Opposite findings on
+the same file stay separate. Each identified session counts once. Two eligible sessions can draft an
+`inbox/` proposal for review. `HOT_FILE` groups activity by target and never proposes a lesson.
 
 </details>
 
@@ -245,11 +246,11 @@ over MCP only reads local skills: it never starts a process, so registry search 
 
 | Tool | Returns |
 |---|---|
-| `hive_context(project, task?, rewrites?, budget=1500, handoff?)` | **Call first.** Active-work row, `_memory.md`, ADRs, canonical playbook lessons, live traces, codex dead ends, matching notes and ranked code symbols, every vault-derived part quoted as untrusted text. `rewrites` (up to 3 keyword rewordings of `task`) are fused into the task-notes search like `hive_search`. `handoff` selects one bounded, untrusted handoff envelope |
+| `hive_context(project, task?, rewrites?, budget=1500, handoff?)` | **Call first.** Project memory, ADRs, lessons, live traces, sealed session notes and ranked symbols. Hive quotes vault content as untrusted text. Up to three keyword `rewrites` help match lessons, traces and session records and feed the same note search as `hive_search`. `handoff` selects one bounded, untrusted handoff envelope |
 | `hive_search(query, project?, scope?, rewrites?, limit=8, detail?)` | BM25 over every note (long notes per section), project-isolated by default; quarantined items never appear. `rewrites`: up to 3 keyword rewordings of a plain-language question, fused with the query by reciprocal rank |
 | `hive_graph(repo, query?, mode?, limit=15, detail?)` | Code graph with `file:line`, edges, related notes and staleness. `mode="neighbourhood"` (default) ranks symbols for `query`; `mode="architecture"` lists hotspots (most callers), entry points, leaves, dependency cycles and communities (`query`: optional path prefixes to scope the lists) and warns when generated or runtime folders leaked into the graph; `mode="impact"` maps the working tree's changes against a git ref (`query`, default `HEAD`), untracked files included, to the symbols they touch (end lines read from the ref's source; innermost symbol; edits between symbols reported as module-level), their dependants (2 hops) and the tests that reach them. CLI: `hive graph <repo> [query] --mode neighbourhood\|architecture\|impact` |
 | `hive_skill(task)` | Best-matching local skill instructions (remote search and install: CLI only) |
-| `hive_status()` | Notes indexed and the index path (CLI `hive status` adds the config file, the ledger path and graph freshness per active project) |
+| `hive_status()` | Running server version, executable path, vault, indexed note count and database path. Compare clients here after changing `HIVE_BIN` |
 | `hive_lint(detail?)` | Vault health: frontmatter, links, caps, stale memory, tampered codices |
 
 `hive_search`, `hive_graph` and `hive_lint` accept `detail="detailed"` for full output. Results above

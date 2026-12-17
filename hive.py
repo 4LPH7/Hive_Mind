@@ -20,7 +20,8 @@ def find_binary():
         candidate = here / "target" / "release" / name
         if candidate.is_file():
             return str(candidate)
-    return shutil.which("hive")
+    # PATHEXT can select this launcher (hive.py) ahead of the native executable.
+    return shutil.which("hive.exe" if os.name == "nt" else "hive")
 
 
 def run(argv):

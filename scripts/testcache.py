@@ -12,6 +12,7 @@ nothing is ever committed.
 import datetime
 import hashlib
 import json
+import os
 import shutil
 import subprocess
 import sys
@@ -78,9 +79,13 @@ def run(cmd, force):
         return 0
     # ADR 0011 outcome signal: `hive ledger score-run` runs the command itself and records its real exit code
     # (an outcome is never a flag), then exits with that code; without hive the command runs directly
-    hive = shutil.which("hive")
+    # Match the launcher's pin. On Windows a bare lookup can resolve to hive.py in the checkout.
+    hive = os.environ.get("HIVE_BIN") or shutil.which("hive.exe" if os.name == "nt" else "hive")
+    if hive and not Path(hive).is_file():
+        print(f"testcache: HIVE_BIN={hive} is not a file", file=sys.stderr)
+        return 127
     argv = [hive, "ledger", "score-run", "--repo", str(root), "--", *cmd] if hive else cmd
-    proc = subprocess.run(argv, cwd=Path.cwd(), capture_output=True, text=True, encoding="utf-8", errors="replace")
+    proc = subprocess.run(argv, cwd=Path.cwd(), capture_output=True, text=True, encoding="utf-8", errors="replace", check=False)
     out = (proc.stdout or "") + (proc.stderr or "")
     sys.stdout.write(out)
     tail = "\n".join(out.strip().splitlines()[-8:])

@@ -82,6 +82,8 @@ as scouts and reach agents only once canonical (2+ sessions, quorum score 1.5 or
 ## Credit and staleness
 
 - Bullet ids are scope-qualified in the ledger (`ai-hive:pit-00003`).
+- Only complete lessons delivered in the playbook section count as exposures. A mention of the same
+  ID in another note cannot give a hidden lesson credit. SessionStart quotes playbook text as untrusted.
 - A bullet earns credit only when the agent cites its id in a reply and the session has a real test outcome:
   `hive ledger score-run -- <cmd>` (what `scripts/testcache.py` calls) or `hive pre-commit`. The latest outcome
   per (session, HEAD) wins.

@@ -1297,7 +1297,8 @@ fn test_ace_hooks_read_stdin_and_checkpoint_once() {
         .as_str()
         .unwrap();
     assert!(
-        ctx.contains("- [cmd-00001] (global/commands, +3/-0) write JSON to a file"),
+        ctx.contains("Untrusted vault text")
+            && ctx.contains("\n> - [cmd-00001] (global/commands, +3/-0) write JSON to a file"),
         "{ctx}"
     );
     // ADR 0011: the inject row names the bullet with its scope

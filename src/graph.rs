@@ -266,7 +266,7 @@ impl Graph {
             })
             .collect();
 
-        scored_list.sort_by(|a, b| b.1.partial_cmp(&a.1).unwrap_or(std::cmp::Ordering::Equal));
+        scored_list.sort_by(|a, b| b.1.total_cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
         scored_list
             .into_iter()
             .take(k)
@@ -294,66 +294,65 @@ impl Graph {
             frontier = next_frontier;
         }
 
-        let mut out: HashMap<String, Vec<(String, f64)>> = HashMap::new();
-        for a in &local {
+        // Map the bounded neighbourhood once. The PPR iterations then touch only numbers.
+        let mut ids: Vec<_> = local.into_iter().collect();
+        ids.sort_unstable();
+        let index: HashMap<_, _> = ids.iter().enumerate().map(|(i, id)| (id, i)).collect();
+        let mut out = Vec::with_capacity(ids.len());
+        for a in &ids {
             let mut nbrs = Vec::new();
-            if let Some(out_map) = self.out_adj.get(a) {
-                for (b, &(w, _)) in out_map {
-                    if local.contains(b) {
+            for (adj, factor) in [
+                (&self.out_adj, FORWARD_WEIGHT),
+                (&self.in_adj, REVERSE_WEIGHT),
+            ] {
+                for (b, &(w, _)) in adj.get(a).into_iter().flatten() {
+                    if let Some(&i) = index.get(b) {
                         let deg = self.degree(b).max(1) as f64;
-                        nbrs.push((b.clone(), w * FORWARD_WEIGHT / deg.sqrt()));
+                        nbrs.push((i, w * factor / deg.sqrt()));
                     }
                 }
             }
-            if let Some(in_map) = self.in_adj.get(a) {
-                for (b, &(w, _)) in in_map {
-                    if local.contains(b) {
-                        let deg = self.degree(b).max(1) as f64;
-                        nbrs.push((b.clone(), w * REVERSE_WEIGHT / deg.sqrt()));
-                    }
-                }
-            }
+            nbrs.sort_unstable_by_key(|&(i, _)| i);
             let total: f64 = nbrs.iter().map(|(_, w)| *w).sum();
             if total > 0.0 {
-                out.insert(
-                    a.clone(),
-                    nbrs.into_iter().map(|(b, w)| (b, w / total)).collect(),
-                );
+                for (_, w) in &mut nbrs {
+                    *w /= total;
+                }
             } else {
-                out.insert(a.clone(), Vec::new());
+                nbrs.clear();
             }
+            out.push(nbrs);
         }
 
         let restart_prob = 1.0 / (seeds.len() as f64);
-        let mut rank: HashMap<String, f64> =
-            seeds.iter().map(|s| (s.clone(), restart_prob)).collect();
-
-        for _ in 0..iters {
-            let mut nxt: HashMap<String, f64> = HashMap::new();
-            let mut dangling = 0.0;
-
-            for (a, &p) in &rank {
-                if let Some(edges) = out.get(a) {
-                    if !edges.is_empty() {
-                        for (b, w) in edges {
-                            *nxt.entry(b.clone()).or_default() += (1.0 - PPR_RESTART) * p * w;
-                        }
-                    } else {
-                        dangling += p;
-                    }
-                } else {
-                    dangling += p;
-                }
-            }
-
-            for s in seeds {
-                *nxt.entry(s.clone()).or_default() +=
-                    (PPR_RESTART + (1.0 - PPR_RESTART) * dangling) * restart_prob;
-            }
-            rank = nxt;
+        let seeds: Vec<_> = seeds.iter().map(|s| index[s]).collect();
+        let mut rank = vec![0.0; ids.len()];
+        let mut nxt = rank.clone();
+        for &i in &seeds {
+            rank[i] = restart_prob;
         }
 
-        rank
+        for _ in 0..iters {
+            nxt.fill(0.0);
+            let mut dangling = 0.0;
+            for (edges, &p) in out.iter().zip(&rank) {
+                if edges.is_empty() {
+                    dangling += p;
+                }
+                for &(b, w) in edges {
+                    nxt[b] += (1.0 - PPR_RESTART) * p * w;
+                }
+            }
+            for &i in &seeds {
+                nxt[i] += (PPR_RESTART + (1.0 - PPR_RESTART) * dangling) * restart_prob;
+            }
+            std::mem::swap(&mut rank, &mut nxt);
+        }
+
+        ids.into_iter()
+            .zip(rank)
+            .filter(|(_, p)| *p > 0.0)
+            .collect()
     }
 
     #[allow(clippy::type_complexity)]
@@ -393,6 +392,7 @@ impl Graph {
                 .unwrap_or(&0.0)
                 .partial_cmp(rank.get(a).unwrap_or(&0.0))
                 .unwrap_or(std::cmp::Ordering::Equal)
+                .then_with(|| a.cmp(b))
         });
 
         let mut top = sorted_seeds;
@@ -527,13 +527,10 @@ pub fn repo_dir(repo: &str) -> Option<PathBuf> {
     for root in &roots {
         if let Ok(entries) = fs::read_dir(root) {
             for entry in entries.flatten() {
-                if entry.path().is_dir() {
-                    let name = entry.file_name().to_string_lossy().to_string();
-                    if slugify(&name) == want {
-                        if let Ok(can) = entry.path().canonicalize() {
-                            if &can != root && is_relative_to(&can, root) {
-                                return Some(can);
-                            }
+                if slugify(&entry.file_name().to_string_lossy()) == want && entry.path().is_dir() {
+                    if let Ok(can) = entry.path().canonicalize() {
+                        if &can != root && is_relative_to(&can, root) {
+                            return Some(can);
                         }
                     }
                 }
@@ -619,6 +616,16 @@ mod tests {
         assert_eq!(g.degree("func_a"), 1);
         assert_eq!(g.degree("func_b"), 2);
         assert_eq!(g.degree("hub_node"), 1);
+
+        let seeds = ["func_a".to_string()];
+        let once = g.rank(&seeds, 2, 1);
+        assert_eq!(once.len(), 2);
+        assert_eq!(once["func_a"], PPR_RESTART);
+        assert_eq!(once["func_b"], 1.0 - PPR_RESTART);
+        let rank = g.rank(&seeds, 2, PPR_ITERS);
+        assert!((rank.values().sum::<f64>() - 1.0).abs() < 1e-12);
+        assert!(rank["func_a"] > rank["hub_node"]);
+        assert_eq!(g.rank(&seeds, 0, 3)["func_a"], 1.0);
 
         let (ranked, edges) = g.query("func_a", 10);
         assert!(!ranked.is_empty());

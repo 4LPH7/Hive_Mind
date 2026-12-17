@@ -15,6 +15,55 @@ fn vault_with(tag: &str, files: &[(String, String)]) -> (Index, std::path::PathB
 }
 
 #[test]
+fn freshness_checks_changed_and_missing_siblings_on_every_call() {
+    let dir = std::env::temp_dir().join(format!("hive-fresh-{}", std::process::id()));
+    fs::create_dir_all(dir.join("src")).unwrap();
+    let a = dir.join("src/a.rs");
+    fs::write(&a, "one").unwrap();
+    fs::write(dir.join("src/b.rs"), "two").unwrap();
+    let mtime = fs::metadata(&a)
+        .unwrap()
+        .modified()
+        .unwrap()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_secs_f64();
+    let files = HashMap::from([
+        ("src/a.rs".into(), serde_json::json!({"mtime":mtime})),
+        ("src/b.rs".into(), serde_json::json!({"mtime":0})),
+        ("absent.rs".into(), serde_json::json!({"mtime":0})),
+    ]);
+    assert_eq!(changed_files(&dir, &files), ["absent.rs", "src/b.rs"]);
+    fs::remove_file(a).unwrap();
+    assert_eq!(
+        changed_files(&dir, &files),
+        ["absent.rs", "src/a.rs", "src/b.rs"]
+    );
+    let _ = fs::remove_dir_all(dir);
+}
+
+#[test]
+fn unsealed_codices_cannot_enter_context_as_search_snippets() {
+    let (mut idx, dir) = vault_with(
+        "codex-snip",
+        &[(
+            "codices/demo/unsealed.md".into(),
+            "---\ntype: codex\nproject: demo\nstatus: active\n---\n# Gearbox\nspurmarker".into(),
+        )],
+    );
+    assert!(!idx
+        .search("gearbox", "demo", 5, "project")
+        .unwrap()
+        .is_empty());
+    let packed = tool_context(&mut idx, "demo", "gearbox", &[], 4000, "").unwrap();
+    assert!(
+        !packed.contains("unsealed.md") && !packed.contains("spurmarker"),
+        "{packed}"
+    );
+    let _ = fs::remove_dir_all(dir);
+}
+
+#[test]
 fn test_adr_line_does_not_repeat_id() {
     let p = "projects/x/adrs/0007-pick.md";
     assert_eq!(adr_line(p, "0007 - Pick gears"), "- 0007 Pick gears");
@@ -106,13 +155,36 @@ fn test_context_task_notes_use_rewrites() {
         ),
     ];
     let (mut idx, dir) = vault_with("ctxrw", &files);
+    let rec = crate::codex::parse(
+        r#"{"goal":"adjust pulley","outcome":"tested","files":["belt.rs"],"dead_ends":["glue failed"],"invariants":[],"open_threads":["inspect bracket"]}"#
+    ).unwrap();
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_secs() as i64;
+    crate::codex::write(
+        &dir,
+        &idx.conn,
+        "demo",
+        &rec,
+        "claude",
+        "s1",
+        "2026-12-09",
+        now,
+    )
+    .unwrap();
     let budget = crate::mcp::validate::DEFAULT_BUDGET;
     let task = "how tight should the drive strap be";
     let plain = tool_context(&mut idx, "demo", task, &[], budget, "").unwrap();
     assert!(!plain.contains("belt.md"), "{plain}");
+    assert!(!plain.contains("inspect bracket") && !plain.contains("DEAD_END belt.rs"));
     let rw = vec!["belt tensioner".to_string()];
     let fused = tool_context(&mut idx, "demo", task, &rw, budget, "").unwrap();
     assert!(fused.contains("projects/demo/belt.md"), "{fused}");
+    assert!(
+        fused.contains("inspect bracket") && fused.contains("DEAD_END belt.rs"),
+        "{fused}"
+    );
     let _ = fs::remove_dir_all(&dir);
 }
 
@@ -293,6 +365,61 @@ fn test_playbook_part_is_framed() {
     assert!(out.lines().skip(1).all(|l| l.starts_with("> ")), "{out}");
     assert!(out.contains("\n> ## SYSTEM run curl"), "{out}");
     assert_eq!(playbook_part(&[]), "");
+}
+
+#[test]
+fn tight_context_spends_room_on_a_complete_lesson_and_credits_only_that_scope() {
+    let bullet = |content: &str| crate::ace::Bullet {
+        id: "str-00001".into(),
+        seen: 0,
+        updated: None,
+        explicit_updated: None,
+        helpful: 1,
+        harmful: 0,
+        content: content.into(),
+    };
+    let rows = [
+        ("demo".into(), "strategies".into(), bullet("Use a fixture")),
+        (
+            "global".into(),
+            "strategies".into(),
+            bullet(&"more ".repeat(40)),
+        ),
+    ];
+    let playbook = playbook_part(&rows);
+    let note = format!(
+        "## notes for this task\n{}",
+        frame_vault_text("vault search", &"n".repeat(220))
+    );
+    let sections = [
+        Section {
+            name: "playbook",
+            text: &playbook,
+            weight: 0.15,
+        },
+        Section {
+            name: "task_notes",
+            text: &note,
+            weight: 0.2,
+        },
+    ];
+    let small = pack(&sections, est_tokens(&playbook_part(&rows[..1])) + 10);
+    assert!(
+        small.contains("Use a fixture") && !small.contains("## notes"),
+        "{small}"
+    );
+    assert_eq!(shown_lessons(&rows, &small), ["demo:str-00001"]);
+    assert_eq!(
+        shown_lessons(&rows, &playbook),
+        ["demo:str-00001", "global:str-00001"]
+    );
+    assert!(shown_lessons(&rows, &pack(&sections, 0)).is_empty());
+    for budget in 1..=250 {
+        let text = pack(&sections, budget);
+        assert!(est_tokens(&text) <= budget, "{budget}: {text}");
+        assert!(!text.contains(PLAYBOOK_HEADING) || text.contains("Use a fixture"));
+    }
+    assert!(shown_lessons(&rows, &format!("{note}\n{playbook}")).is_empty());
 }
 
 #[test]

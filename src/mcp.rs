@@ -173,6 +173,10 @@ pub fn handle_rpc(idx: &mut Index, req: &Value) -> Option<Value> {
                     // mtime/size check: a forced refresh re-read every note (7 s on a 20k-note vault)
                     let _ = idx.refresh(false);
                     let mut lines = Vec::new();
+                    lines.push(format!("hive {SERVER_VERSION}"));
+                    if let Ok(exe) = std::env::current_exe() {
+                        lines.push(format!("binary {}", exe.display()));
+                    }
                     let total: i64 = idx
                         .conn
                         .query_row("SELECT count(*) FROM notes", [], |r| r.get(0))

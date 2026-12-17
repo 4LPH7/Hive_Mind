@@ -36,7 +36,7 @@ pub fn tool_list() -> Value {
     let tools = vec![
         json!({
             "name": "hive_context",
-            "description": "Call first on any task. Token-budgeted project pack: active-work row, _memory.md (open problems and next steps first, dropped headings listed), ADRs, playbook; with a task, matching notes and code symbols.",
+            "description": "Call first. Project memory, open problems, next steps, ADRs and lessons. Add a task for matching notes, agent findings and code symbols.",
             "inputSchema": {
                 "type": "object",
                 "required": ["project"],
@@ -90,7 +90,7 @@ pub fn tool_list() -> Value {
         }),
         json!({
             "name": "hive_status",
-            "description": "Vault path, total indexed notes and the index file path.",
+            "description": "Version, executable, vault, note count and index.",
             "inputSchema": {
                 "type": "object",
                 "required": [],
