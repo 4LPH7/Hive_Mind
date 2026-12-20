@@ -156,7 +156,16 @@ pub struct Cli {
 
 #[derive(Subcommand)]
 pub enum Commands {
-    /// Launch MCP stdio server (default)
+    /// Install Hive for this user, prepare the vault and print client settings
+    Install {
+        /// Add a sample note without replacing existing notes
+        #[arg(long)]
+        demo: bool,
+    },
+    /// Open the graphical setup and connection guide
+    #[cfg(windows)]
+    Setup,
+    /// Launch the MCP stdio server (default with piped input)
     Serve {
         #[arg(long)]
         vault: Option<PathBuf>,

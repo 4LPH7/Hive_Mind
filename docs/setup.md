@@ -1,19 +1,41 @@
 # Setup
 
-## Choose your setup
+## Windows installation
 
-| Starting point | What to do |
-|---|---|
-| Windows x64, first install | Follow the [PowerShell walkthrough](../README.md#quick-start). It uses the prebuilt executable and a sample note. |
-| Existing Markdown or Obsidian vault | [Set your paths](#configure-the-vault) before running `status`. Skip the demo if you already have notes. |
-| Linux, macOS or development | [Build from source](#build-and-verify), then [connect an agent](#connect-agents). |
+[Download the Windows x64 executable](https://github.com/4LPH7/Hive_Mind/releases/latest) and double-click it.
+Choose folders, optionally add the sample note and Start menu shortcut, then select **Install and check**.
+Use **Copy settings** to [connect one client](../README.md#2-connect-one-agent). The installer leaves client files and PATH alone.
+A console can remain open behind the wizard. Close the wizard when finished.
 
-Hive runs locally. Each client launches its own `hive serve` process and sends requests over
-standard input and output (stdio). You don't need a web server, a Hive account or an API key
-for Hive. Your AI client can send retrieved text to its model provider. Keep secrets out of the vault.
+Or use Node.js with npm on Windows x64:
 
-In this guide, `hive` means the executable. If it isn't on your PATH, use
-`& "$HOME\hive.exe" status` in PowerShell or `./target/release/hive status` from a Unix checkout.
+```powershell
+npx --yes https://github.com/4LPH7/Hive_Mind/releases/download/v2.14.0/hive-setup.tgz --demo
+```
+
+This versioned package contains the executable. No npm login or global package installation is required.
+Replace `--demo` with `--gui` for the window, `--help` for flags, or
+`--vault "D:\Notes" --projects "D:\Code"` to choose absolute folders on first install.
+Without Node, run the downloaded EXE with `install --demo` from PowerShell.
+
+Defaults are `~/Documents/Vault` and `~/Projects`. Existing configuration and environment overrides
+take precedence in setup. To change locked fields, edit [your settings](#configure-the-vault) and reopen setup.
+Choose a dedicated vault. Your AI client may send retrieved text to its provider.
+
+```powershell
+$hive = "$HOME\.local\share\hive\bin\hive.exe"
+& $hive status
+& $hive context demo   # look for SQLite if you added the sample
+& $hive setup          # reopen the wizard
+```
+
+Use the installed path in place of `hive` in the examples below. The agent runs `serve` over stdio.
+For macOS and Linux, [build from source](#build-and-verify).
+
+### Uninstall
+
+Close Hive clients and remove their Hive entries. Delete the installed executable and any Hive Mind shortcut
+from your Start menu. Your vault, settings and index remain in place.
 
 ### Verify a Windows download
 
@@ -21,7 +43,7 @@ Download the matching checksum from the [same release](https://github.com/4LPH7/
 Before renaming the executable, open PowerShell in the download folder and substitute the exact filename.
 
 ```powershell
-$file = "hive-2.13.0-x86_64-pc-windows-msvc.exe"
+$file = "hive-2.14.0-x86_64-pc-windows-msvc.exe"
 $expected = ((Get-Content -LiteralPath "$file.sha256" -Raw) -split '\s+')[0]
 if ((Get-FileHash -LiteralPath $file -Algorithm SHA256).Hash -ne $expected) {
     throw "Checksum mismatch. Do not run this download."
@@ -186,8 +208,8 @@ or your installed binary. Restart the client and confirm it can call `hive_statu
 
 | Symptom | What to check |
 |---|---|
-| Blank terminal after opening Hive | The default command waits for MCP input. Press Ctrl+C and run `hive --help` for interactive use. |
-| PowerShell cannot find the file | Run `Test-Path "$HOME\hive.exe"`. Check the folder and enable file extensions in Explorer to catch `hive.exe.exe`. |
+| No window | Run the downloaded EXE with `setup` in PowerShell. If WPF is unavailable use `install` instead. |
+| PowerShell cannot find the file | Run `Test-Path "$HOME\.local\share\hive\bin\hive.exe"`. Check the folder and enable file extensions in Explorer to catch `hive.exe.exe`. |
 | Vault does not exist | Create the directory named in the error or correct the configured path. Check `HIVE_VAULT` for an override. |
 | Search finds nothing | Save a Markdown file under the active vault, wait a few seconds and try `hive search SQLite demo` with the demo note. |
 | Agent has no Hive tools | Check the absolute path and `serve` argument, then restart the client. Verify the CLI works separately. |

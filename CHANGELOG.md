@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [2.14.0] - 2026-12-20
+
+- Open the Windows setup wizard on double-click. Piped input still starts MCP.
+- Install per user with `hive install` or the release's npx package. Includes an optional demo and client settings.
+
 ## [2.13.0] - 2026-12-20
 
 - Route the Untangle refactoring and code mapping skill through Hive and verify project context.

@@ -28,49 +28,38 @@ and ask another agent to find it later. You supply your own notes. The download 
 
 ## Quick start
 
-**Windows x64** · [Download the latest release](https://github.com/4LPH7/Hive_Mind/releases/latest).
-Under **Assets**, save the file ending in `.exe` to your Downloads folder. The `.sha256` file is an
-optional checksum. You can skip the source archives, Rust, Python, Git and Obsidian.
+### 1. Install on Windows x64
 
-**What does the EXE do?** Hive is a command-line program. With no arguments it waits for an AI client
-to send commands over standard input. A blank window after double-clicking is normal. Close it and
-use PowerShell for the steps below. Your agent will start Hive itself once connected.
+**[Download the latest Windows EXE](https://github.com/4LPH7/Hive_Mind/releases/latest)** and double-click it.
+Choose the file ending in `.exe`. The wizard uses Windows PowerShell and WPF, included on standard Windows desktops.
+No administrator access, Git, Python or Rust required.
 
-### 1. Install and try one note
+1. Choose a vault for Markdown notes and the parent folder of your code projects. Missing folders are created.
+2. Select **Add a demo note** for the walkthrough. Leave the Start menu shortcut checked to reopen setup later.
+3. Click **Install and check**. Wait for indexing to finish. Choose a client and copy its settings.
 
-Rename the downloaded executable to `hive.exe` and move it to your Windows home folder
-(type `%USERPROFILE%` in File Explorer's address bar). Open PowerShell and run this block.
-It creates a sample note only if that file doesn't exist.
+**Prefer the terminal?** With Node.js and npm installed, run this single command in PowerShell:
 
 ```powershell
-$hive = "$HOME\hive.exe"
-& $hive --version
-$folder = "$HOME\Documents\Vault\projects\demo"
-New-Item -ItemType Directory -Force -Path $folder | Out-Null
-$note = "$folder\_memory.md"
-if (!(Test-Path -LiteralPath $note)) {
-    New-Item -ItemType File -Path $note -Value "Demo uses SQLite for local storage." | Out-Null
-}
-& $hive status
-& $hive search SQLite demo
-& $hive context demo
+npx --yes https://github.com/4LPH7/Hive_Mind/releases/download/v2.14.0/hive-setup.tgz --demo
 ```
 
-Look for `projects/demo/_memory.md` and the sentence about SQLite. The vault is just a folder
-of Markdown files. Use a dedicated folder with notes you are comfortable sharing with your agent.
-[Already have a vault or use macOS/Linux?](docs/setup.md)
+This runs the Windows installer from the GitHub release. Omit `--demo` to skip the sample or replace it
+with `--gui` for the wizard. The CLI prints your client settings. Both routes install the same executable
+at `%USERPROFILE%\.local\share\hive\bin\hive.exe` and preserve existing settings and notes.
+
+[Custom folders, troubleshooting, upgrades, macOS and Linux](docs/setup.md)
 
 ### 2. Connect one agent
 
-Run `$hive` in the same PowerShell window to see the full path. Use that path in the examples below.
-On Windows, forward slashes work in both TOML and JSON, for example `C:/Users/Alex/hive.exe`.
-Merge the entry into your existing settings and restart the client.
+Merge the settings into the indicated file, keeping existing entries. Restart your agent.
+The examples below use Alex as the Windows username. Use your actual installed path.
 
 <details>
 <summary><img src="assets/readme/logos/claude.svg" height="16" alt=""> <b>Claude Code</b></summary>
 
-```bash
-claude mcp add hive -- "$HOME/hive.exe" serve
+```powershell
+claude mcp add hive -- "$HOME/.local/share/hive/bin/hive.exe" serve
 ```
 
 Hooks for traces and ACE checkpoints: [`examples/claude-settings-hooks.json`](examples/claude-settings-hooks.json).
@@ -82,7 +71,7 @@ Hooks for traces and ACE checkpoints: [`examples/claude-settings-hooks.json`](ex
 
 ```toml
 [mcp_servers.hive]
-command = "C:/Users/Alex/hive.exe"
+command = "C:/Users/Alex/.local/share/hive/bin/hive.exe"
 args = ["serve"]
 ```
 
@@ -96,7 +85,7 @@ See [`examples/codex-config.toml`](examples/codex-config.toml) and [`examples/co
 ```json
 {
   "mcpServers": {
-    "hive": { "command": "C:/Users/Alex/hive.exe", "args": ["serve"] }
+    "hive": { "command": "C:/Users/Alex/.local/share/hive/bin/hive.exe", "args": ["serve"] }
   }
 }
 ```
@@ -288,7 +277,9 @@ repositories, except `hive_context` and errors. Set `HIVE_ARTIFACTS` to choose i
 
 | Command | Purpose |
 |---|---|
-| `hive serve` | MCP stdio server (what agents launch; the default) |
+| `hive setup` | Windows setup wizard (also opens on double-click) |
+| `hive install --demo` | Install for this user and check a sample note |
+| `hive serve` | MCP stdio server (default with piped input) |
 | `hive --version` | Version and the commit it was built from (`2.10.0+<sha8>`), the same string MCP reports |
 | `hive context \| search \| graph \| lint` | The MCP tools, for humans and hooks |
 | `hive status` | Config file used, ledger path, notes indexed, graph freshness per active project |

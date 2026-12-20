@@ -11,17 +11,30 @@ use std::fs;
 use std::io::{self, Read};
 use std::path::PathBuf;
 
+mod setup;
 mod subcommands;
 use subcommands::*;
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let args: Vec<String> = std::env::args().collect();
     if args.len() <= 1 {
-        // Default to serve when invoked with no arguments
+        // Explorer opens a console. MCP clients supply pipes and must never get a GUI.
+        #[cfg(windows)]
+        if std::io::IsTerminal::is_terminal(&io::stdin()) {
+            return setup::window().map_err(Into::into);
+        }
         ai_hive::common::preflight(&ai_hive::common::active_config(), None)?;
         return serve(None, None).map_err(|e| e.into());
     } else {
         let cli = Cli::parse();
+        match cli.command {
+            Some(Commands::Install { demo }) => {
+                return setup::install(cli, demo).map_err(Into::into)
+            }
+            #[cfg(windows)]
+            Some(Commands::Setup) => return setup::window().map_err(Into::into),
+            _ => {}
+        }
         let cfg = load_config(cli.vault, cli.projects, cli.db, cli.config.as_deref());
         ai_hive::common::set_config(cfg.clone());
         let command = cli.command.unwrap_or(Commands::Serve {
@@ -49,6 +62,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             return Ok(());
         }
         match command {
+            Commands::Install { .. } => unreachable!(),
+            #[cfg(windows)]
+            Commands::Setup => unreachable!(),
             Commands::Serve { vault, db } => {
                 serve(vault.or(Some(cfg.vault)), db.or(Some(cfg.db)))?;
             }
