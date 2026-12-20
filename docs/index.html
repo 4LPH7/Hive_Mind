@@ -1,0 +1,101 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Hive Mind · Local memory for coding agents</title>
+<meta name="description" content="Choose your Windows install folders and build a Hive setup command for your coding agents.">
+<style>
+*{box-sizing:border-box}
+:root{color-scheme:dark;--line:#302941;--violet:#c4abff;--muted:#b5aec8}
+body{margin:0;background:#050507 radial-gradient(ellipse 70% 600px at 70% 420px,#211438,transparent) no-repeat;color:#f4f1fc;font:16px/1.55 system-ui,sans-serif}
+main,nav,footer{width:min(1120px,92%);margin:auto}
+a{color:var(--violet);text-underline-offset:4px}
+nav,footer,.actions,.row{display:flex;align-items:center;gap:20px;flex-wrap:wrap}
+nav,footer{padding:24px 0;font-size:14px}
+nav a{text-decoration:none;color:var(--muted)}
+strong{margin-right:auto;letter-spacing:.1em;color:#fff}
+strong span{color:var(--violet);font-size:22px;vertical-align:middle}
+img{width:100%;display:block;border-radius:18px}
+.actions{margin:24px 0 45px;justify-content:center}
+button,.cta{font:inherit;font-weight:650;text-decoration:none;border:1px solid #53426f;background:#1b142b;color:#eee5ff;border-radius:9px;padding:11px 18px;cursor:pointer}
+.cta,button{background:#cab4ff;color:#170b2b;border-color:transparent}
+a:hover,button:hover{filter:brightness(1.2);text-decoration:underline}
+#configure{border-top:1px solid var(--line);padding:36px 0;display:grid;grid-template-columns:1.2fr 1fr;gap:5%}
+small{font:600 12px/1.6 monospace;letter-spacing:.12em;color:var(--violet)}
+h1,h2{line-height:1.15;letter-spacing:-.035em;margin:10px 0}
+h1{font-size:clamp(30px,4vw,44px)}
+p,li,footer{color:var(--muted)}
+label{display:block;font-size:14px;font-weight:550}
+input{accent-color:#b99bff}
+input[type=text]{width:100%;font:14px monospace;background:#0e0c15;color:white;padding:12px;border:1px solid #443855;border-radius:7px;margin:5px 0 14px}
+fieldset{border:0;padding:0;margin:8px 0 18px}
+legend{padding:0;margin-bottom:10px}
+.row{gap:9px}
+.row label{background:#14101e;border:1px solid var(--line);padding:7px 10px;border-radius:8px;cursor:pointer}
+.row label:has(:checked){background:#2c1e47;border-color:#9972de}
+aside{align-self:start;background:#100e18;border:1px solid #3c3050;padding:clamp(16px,3vw,30px);border-radius:16px}
+code{display:block;overflow-wrap:anywhere;padding:16px;background:#060509;border-radius:9px;color:#ddcaff;font:14px/1.7 monospace;margin:18px 0}
+li{margin-bottom:10px}
+ol{padding-left:20px}
+footer{border-top:1px solid var(--line)}
+@media(max-width:760px){#configure{grid-template-columns:1fr;gap:24px}nav,.actions{gap:12px}.actions{margin-bottom:24px}.cta,.actions a{text-align:center;width:100%}nav{font-size:13px}}
+</style>
+</head>
+<body>
+<nav><strong><span>⬡</span> HIVE MIND</strong><a href="#configure">Setup</a><a href="playground/">Playground</a><a href="https://github.com/4LPH7/Hive_Mind">GitHub ↗</a></nav>
+<main>
+<img src="https://raw.githubusercontent.com/4LPH7/Hive_Mind/main/assets/readme/hero.svg" alt="Hive Mind. One shared memory for your coding agents.">
+<div class="actions"><a class="cta" href="https://github.com/4LPH7/Hive_Mind/releases/download/v2.15.0/hive-2.15.0-x86_64-pc-windows-msvc.exe">↓ Download for Windows x64</a><a href="#configure">Customize npx setup</a><a href="https://github.com/4LPH7/Hive_Mind/blob/main/docs/setup.md#build-and-verify">macOS &amp; Linux</a></div>
+<section id="configure"><form id="builder">
+<small>HIVE 2.15.0 &nbsp; / &nbsp; WINDOWS X64</small>
+<h1>Choose your setup</h1>
+<p>Give your agents the same local Markdown notes. Leave paths blank to use your current settings or the defaults shown. Your choices stay in this tab.</p>
+<label>Install folder<input type="text" name="install-dir" placeholder="~\.local\share\hive\bin"></label>
+<label>Notes vault<input type="text" name="vault" placeholder="~\Documents\Vault"></label>
+<label>Projects folder<input type="text" name="projects" placeholder="~\Projects"></label>
+<fieldset><legend>Export connection guides</legend><div class="row" id="clients"></div></fieldset>
+<label><input type="checkbox" id="demo"> Add a demo note about SQLite</label>
+</form>
+<aside><small>POWERSHELL &nbsp; / &nbsp; NODE.JS + NPM</small>
+<h2>Your install command</h2>
+<code id="command"></code>
+<button type="button" id="copy">Copy command</button>
+<p id="feedback" role="status"></p>
+<h2>Connect your agents</h2>
+<ol><li>Run the command in PowerShell. A plain npx launch opens the wizard. Custom options run in the terminal.</li>
+<li>Merge settings from the terminal or <b>hive-connections.txt</b> into each selected client. Hive leaves your client files alone.</li>
+<li>Restart each client and ask it to call <b>hive_status</b>. Check that the vault paths match.</li></ol>
+<a href="https://github.com/4LPH7/Hive_Mind/blob/main/docs/setup.md#agent-profiles">Client guides and troubleshooting →</a>
+</aside></section>
+</main>
+<footer><strong>HIVE MIND</strong><a href="https://github.com/4LPH7/Hive_Mind/releases">Releases</a><a href="https://github.com/4LPH7/Hive_Mind/blob/main/docs/setup.md#uninstall">Uninstall</a></footer>
+<script>
+const byId=id=>document.getElementById(id);
+const builder=byId('builder'), copy=byId('copy'), command=byId('command'), feedback=byId('feedback');
+for(const [id,name] of Object.entries({codex:'Codex',cursor:'Cursor',trae:'TRAE',claude:'Claude Code',antigravity:'Antigravity',vscode:'VS Code',stdio:'Other stdio'})){
+ const label=document.createElement('label'),box=document.createElement('input');
+ box.type='checkbox';box.value=id;box.name='agent';label.append(box,' '+name);byId('clients').append(label);
+}
+function update(){
+ const args=[];
+ feedback.textContent='';copy.disabled=false;
+ for(const input of builder.querySelectorAll('[type=text]')){
+  const path=input.value.trim();
+  if(!path)continue;
+  if(!/^[a-z]:[\\/]/i.test(path)||/["<>|?*\x00-\x1f\u2018-\u201b]/.test(path)){
+   feedback.textContent='Enter a full Windows path such as D:\\Hive.';command.textContent='';copy.disabled=true;return;
+  }
+  args.push('--'+input.name,"'"+path.replaceAll("'","''")+"'");
+ }
+ const agents=new FormData(builder).getAll('agent');
+ if(agents.length)args.push('--agents',agents.join(','));
+ if(byId('demo').checked)args.push('--demo');
+ command.textContent='npx --yes https://github.com/4LPH7/Hive_Mind/releases/download/v2.15.0/hive-setup.tgz'+(args.length?' install '+args.join(' '):'');
+}
+builder.oninput=update;
+builder.onsubmit=e=>e.preventDefault();
+copy.onclick=async()=>{try{await navigator.clipboard.writeText(command.textContent);feedback.textContent='Copied to clipboard.'}catch{feedback.textContent='Select the command and copy it manually.'}};
+update();
+</script>
+</body></html>

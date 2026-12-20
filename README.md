@@ -34,26 +34,34 @@ and ask another agent to find it later. You supply your own notes. The download 
 Choose the file ending in `.exe`. The wizard uses Windows PowerShell and WPF, included on standard Windows desktops.
 No administrator access, Git, Python or Rust required.
 
-1. Choose a vault for Markdown notes and the parent folder of your code projects. Missing folders are created.
-2. Select **Add a demo note** for the walkthrough. Leave the Start menu shortcut checked to reopen setup later.
-3. Click **Install and check**. Wait for indexing to finish. Choose a client and copy its settings.
+1. Choose your install folder, Markdown vault and parent folder for code projects.
+2. Select any connection guides you want. A demo note and Start menu shortcut are optional.
+3. Click **Install and check**. Copy the settings for each agent you use.
 
-**Prefer the terminal?** With Node.js and npm installed, run this single command in PowerShell:
+**One-line setup** with Node.js and npm on Windows x64 opens the same wizard:
 
 ```powershell
-npx --yes https://github.com/4LPH7/Hive_Mind/releases/download/v2.14.1/hive-setup.tgz --demo
+npx --yes https://github.com/4LPH7/Hive_Mind/releases/download/v2.15.0/hive-setup.tgz
 ```
 
-This runs the Windows installer from the GitHub release. Omit `--demo` to skip the sample or replace it
-with `--gui` for the wizard. The CLI prints your client settings. Both routes install the same executable
-at `%USERPROFILE%\.local\share\hive\bin\hive.exe` and preserve existing settings and notes.
+For a **guided terminal setup**, append `--cli` to the command above (Node.js 18+). It asks for folders, client guides and confirmation.
+
+**[Build a custom command on GitHub Pages](https://4lph7.github.io/Hive_Mind/#configure)** or run this PowerShell example without opening the wizard:
+
+```powershell
+npx --yes https://github.com/4LPH7/Hive_Mind/releases/download/v2.15.0/hive-setup.tgz install --install-dir "D:\Tools\Hive" --vault "D:\Notes" --projects "D:\Code" --agents cursor,trae,codex
+```
+
+No demo content is added unless you choose it. The CLI accepts `--demo` separately.
+The installer installs Hive only. Selected profiles are saved to `hive-connections.txt` beside Hive for you to review.
+Your agents, their config files and PATH stay untouched.
 
 [Custom folders, troubleshooting, upgrades, macOS and Linux](docs/setup.md)
 
 **[Uninstall](docs/setup.md#uninstall)** from the wizard or close your agents and run:
 
 ```powershell
-npx --yes https://github.com/4LPH7/Hive_Mind/releases/download/v2.14.1/hive-setup.tgz uninstall
+npx --yes https://github.com/4LPH7/Hive_Mind/releases/download/v2.15.0/hive-setup.tgz uninstall
 ```
 
 `remove` works too. Your vault and settings stay in place. Remove the Hive entry in each client.
@@ -61,7 +69,9 @@ npx --yes https://github.com/4LPH7/Hive_Mind/releases/download/v2.14.1/hive-setu
 ### 2. Connect one agent
 
 Merge the settings into the indicated file, keeping existing entries. Restart your agent.
-The examples below use Alex as the Windows username. Use your actual installed path.
+The examples use Alex and the default install folder. Use your installed path.
+For Cursor, merge the generated JSON in `~/.cursor/mcp.json`. For TRAE use its MCP settings to add
+a local server with your Hive executable and the argument `serve`. See [all profiles](docs/setup.md#agent-profiles).
 
 <details>
 <summary><img src="assets/readme/logos/claude.svg" height="16" alt=""> <b>Claude Code</b></summary>
@@ -123,8 +133,8 @@ See [`examples/antigravity-mcp_config.json`](examples/antigravity-mcp_config.jso
 
 ### 3. Check the connection
 
-Ask your agent to **call `hive_status`, then call `hive_context` for project `demo` and tell me
-which database it uses**. The answer should be SQLite. Check the reported executable and vault
+Ask your agent to **call `hive_status`, then, if you added the example, call `hive_context` for project `demo` and tell me
+which database it uses**. If you opted into the demo, the answer should be SQLite. Check the reported executable and vault
 if it finds different notes.
 
 For your own project, replace `demo` with its folder name in lowercase, using hyphens for spaces.

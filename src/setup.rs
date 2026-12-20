@@ -5,15 +5,24 @@ use std::fs;
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 
-fn destination() -> Result<PathBuf, String> {
+fn install_record() -> Result<PathBuf, String> {
     let home = std::env::var_os("USERPROFILE")
         .or_else(|| std::env::var_os("HOME"))
         .map(PathBuf::from)
         .filter(|p| p.is_absolute())
         .ok_or("Cannot locate your home folder")?;
-    Ok(home
-        .join(".local/share/hive/bin")
-        .join(format!("hive{}", std::env::consts::EXE_SUFFIX)))
+    Ok(home.join(".local/share/hive/install-dir.txt"))
+}
+
+fn destination() -> Result<PathBuf, String> {
+    let record = install_record()?;
+    let folder = match fs::read_to_string(&record) {
+        Ok(dir) => PathBuf::from(dir),
+        Err(e) if e.kind() == io::ErrorKind::NotFound => record.parent().unwrap().join("bin"),
+        Err(e) => return Err(e.to_string()),
+    };
+    quoted(&folder)?;
+    Ok(folder.join(format!("hive{}", std::env::consts::EXE_SUFFIX)))
 }
 
 fn new_file(path: &Path, contents: &str) -> io::Result<()> {
@@ -56,21 +65,67 @@ fn quoted(path: &Path) -> Result<String, String> {
     Ok(serde_json::to_string(&s.replace(std::path::MAIN_SEPARATOR, "/")).unwrap())
 }
 
-fn client_settings(dest: &Path) -> Result<String, String> {
-    let cmd = quoted(dest)?;
-    Ok(format!(
-        r#"Codex / ~/.codex/config.toml
-[mcp_servers.hive]
-command = {cmd}
-args = ["serve"]
+const CLIENTS: &[(&str, &str)] = &[
+    ("codex", "Codex / ~/.codex/config.toml"),
+    ("cursor", "Cursor / ~/.cursor/mcp.json"),
+    (
+        "trae",
+        "TRAE / MCP settings, add a local stdio server manually",
+    ),
+    ("claude", "Claude Code / .mcp.json"),
+    (
+        "antigravity",
+        "Antigravity / ~/.gemini/antigravity/mcp_config.json",
+    ),
+    ("vscode", "VS Code / .vscode/mcp.json"),
+    ("stdio", "Other MCP clients / stdio command and arguments"),
+];
 
-Claude Code / .mcp.json or Antigravity / ~/.gemini/antigravity/mcp_config.json
-{{"mcpServers":{{"hive":{{"command":{cmd},"args":["serve"]}}}}}}"#
-    ))
+fn profiles(dest: &Path, agents: &[String]) -> Result<String, String> {
+    let cmd = quoted(dest)?;
+    let mut entries = vec![];
+    for &(id, label) in CLIENTS {
+        if !agents.is_empty() && !agents.iter().any(|a| a == id) {
+            continue;
+        }
+        let server = format!(r#"{{"command":{cmd},"args":["serve"]}}"#);
+        let body = match id {
+            "codex" => format!("[mcp_servers.hive]\ncommand = {cmd}\nargs = [\"serve\"]"),
+            "vscode" => format!(
+                r#"{{"servers":{{"hive":{{"type":"stdio","command":{cmd},"args":["serve"]}}}}}}"#
+            ),
+            "stdio" => server,
+            _ => format!(r#"{{"mcpServers":{{"hive":{server}}}}}"#),
+        };
+        entries.push(format!("{label}\n{body}"));
+    }
+    Ok(entries.join("\n\n"))
 }
 
-pub fn install(cli: Cli, demo: bool) -> Result<(), String> {
-    let dest = destination()?;
+pub fn install(cli: Cli) -> Result<(), String> {
+    let Some(crate::subcommands::Commands::Install {
+        demo,
+        install_dir,
+        agents,
+    }) = cli.command
+    else {
+        unreachable!()
+    };
+    let old = destination()?;
+    let dest = match install_dir {
+        Some(dir) => dir.join(old.file_name().unwrap()),
+        None => old.clone(),
+    };
+    let settings = profiles(&dest, &agents)?;
+    if old != dest && old.exists() {
+        return Err(format!(
+            "Uninstall {} before moving Hive. Your notes will be kept.",
+            old.display()
+        ));
+    }
+    if dest.exists() {
+        verify_binary(&dest)?;
+    }
     if cli.db.is_some() || cli.config.is_some() {
         return Err("Install uses your default configuration. Set db in config.toml.".into());
     }
@@ -114,12 +169,36 @@ pub fn install(cli: Cli, demo: bool) -> Result<(), String> {
         )
         .map_err(|e| format!("Cannot add demo note: {e}"))?;
     }
+    let record = install_record()?;
+    new_file(&record, dest.parent().unwrap().to_str().unwrap()).map_err(|e| e.to_string())?;
+    if destination()? != dest {
+        return Err("A different install directory is registered. Run uninstall first.".into());
+    }
     copy_binary(&dest).map_err(|e| {
         format!(
             "Cannot install {}: {e}. Close running Hive clients and retry.",
             dest.display()
         )
     })?;
+    if !agents.is_empty() {
+        let file = dest.with_file_name("hive-connections.txt");
+        let text = format!("# Generated Hive connection settings\n{settings}\n");
+        if file.exists()
+            && !fs::read_to_string(&file)
+                .map_err(|e| e.to_string())?
+                .starts_with("# Generated Hive connection settings\n")
+        {
+            return Err(format!(
+                "Keeping existing {}. Move it before exporting.",
+                file.display()
+            ));
+        }
+        if file.is_symlink() {
+            return Err("Refusing to write through a symlink".into());
+        }
+        fs::write(&file, text).map_err(|e| e.to_string())?;
+        println!("Connection guide: {}", file.display());
+    }
     set_config(saved.clone());
     status(saved)?;
     println!(
@@ -137,21 +216,26 @@ pub fn install(cli: Cli, demo: bool) -> Result<(), String> {
     }
     println!(
         "\nMerge one entry into your client settings. Keep existing entries.\n\n{}",
-        client_settings(&dest)?
+        settings
     );
     println!("\nRestart the client and ask it to call hive_status.");
+    Ok(())
+}
+
+fn verify_binary(dest: &Path) -> Result<(), String> {
+    // Also recognize 2.14.0 installs, which predate the uninstall command.
+    let data = fs::read(dest).map_err(|e| e.to_string())?;
+    let signature = b"Restart the client and ask it to call hive_status.";
+    if !data.windows(signature.len()).any(|part| part == signature) {
+        return Err(format!("Unrecognized file, keeping {}", dest.display()));
+    }
     Ok(())
 }
 
 pub fn uninstall() -> Result<(), String> {
     let dest = destination()?;
     if dest.try_exists().map_err(|e| e.to_string())? {
-        // Also recognize 2.14.0 installs, which predate the uninstall command.
-        let data = fs::read(&dest).map_err(|e| e.to_string())?;
-        let signature = b"Restart the client and ask it to call hive_status.";
-        if !data.windows(signature.len()).any(|part| part == signature) {
-            return Err(format!("Unrecognized file, keeping {}", dest.display()));
-        }
+        verify_binary(&dest)?;
         #[cfg(not(windows))]
         fs::remove_file(&dest).map_err(|e| e.to_string())?;
     }
@@ -204,7 +288,7 @@ pub fn window() -> Result<(), String> {
         .env("HIVE_SETUP_VAULT", cfg.vault)
         .env("HIVE_SETUP_PROJECTS", cfg.projects)
         .env("HIVE_SETUP_CONFIG", cfg.config_source.unwrap_or_default())
-        .env("HIVE_SETUP_CLIENTS", client_settings(&dest)?)
+        .env("HIVE_SETUP_CLIENTS", profiles(&dest, &[])?)
         .status()
         .map_err(|e| format!("Cannot open Windows PowerShell: {e}"))?;
     if !result.success() {

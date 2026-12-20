@@ -161,6 +161,12 @@ pub enum Commands {
         /// Add a sample note without replacing existing notes
         #[arg(long)]
         demo: bool,
+        /// Absolute folder for the Hive executable
+        #[arg(long)]
+        install_dir: Option<PathBuf>,
+        /// Comma-separated client profiles to export beside Hive
+        #[arg(long, value_delimiter = ',', value_parser = ["codex","cursor","trae","claude","antigravity","vscode","stdio"])]
+        agents: Vec<String>,
     },
     /// Remove the per-user executable and shortcut, keeping all notes and settings
     #[command(visible_alias = "remove")]

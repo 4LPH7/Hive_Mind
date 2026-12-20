@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [2.15.0] - 2026-12-20
+
+- Open the wizard from npx by default. Choose the executable folder and export selected agent connection guides. Demo content stays opt-in.
+
 ## [2.14.1] - 2026-12-20
 
 - Add `uninstall` and `remove` to Hive and npx plus a confirmation button in Windows setup. Keep notes and settings.

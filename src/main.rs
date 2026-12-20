@@ -29,9 +29,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         let cli = Cli::parse();
         match cli.command {
             Some(Commands::Uninstall) => return setup::uninstall().map_err(Into::into),
-            Some(Commands::Install { demo }) => {
-                return setup::install(cli, demo).map_err(Into::into)
-            }
+            Some(Commands::Install { .. }) => return setup::install(cli).map_err(Into::into),
             #[cfg(windows)]
             Some(Commands::Setup) => return setup::window().map_err(Into::into),
             _ => {}

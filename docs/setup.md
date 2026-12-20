@@ -10,15 +10,23 @@ A console can remain open behind the wizard. Close the wizard when finished.
 Or use Node.js with npm on Windows x64:
 
 ```powershell
-npx --yes https://github.com/4LPH7/Hive_Mind/releases/download/v2.14.1/hive-setup.tgz --demo
+npx --yes https://github.com/4LPH7/Hive_Mind/releases/download/v2.15.0/hive-setup.tgz
 ```
 
 This versioned package contains the executable. No npm login or global package installation is required.
-Replace `--demo` with `--gui` for the window, `--help` for flags, or
-`--vault "D:\Notes" --projects "D:\Code"` to choose absolute folders on first install.
-Without Node, run the downloaded EXE with `install --demo` from PowerShell.
+No arguments opens the wizard. With Node.js 18+, append `--cli` for guided prompts in your terminal.
+Use `install` for unattended setup, or `--help` to see native installation flags.
+Without Node, pass the same arguments directly to the downloaded executable.
 
-Defaults are `~/Documents/Vault` and `~/Projects`. Existing configuration and environment overrides
+```powershell
+npx --yes https://github.com/4LPH7/Hive_Mind/releases/download/v2.15.0/hive-setup.tgz install --install-dir "D:\Apps\Hive" --vault "D:\Notes" --projects "D:\Code" --agents cursor,trae,vscode
+```
+
+All flags are optional. Choose absolute paths. `--install-dir` sets the executable folder
+(default `~/.local/share/hive/bin`). Hive remembers it in `~/.local/share/hive/install-dir.txt`
+for upgrades and removal. To move Hive, uninstall it first, reinstall and update your client paths.
+Use `--demo` only if you want a sample note. The Start menu shortcut is a wizard option.
+Default vault and project paths are `~/Documents/Vault` and `~/Projects`. Existing configuration and environment overrides
 take precedence in setup. To change locked fields, edit [your settings](#configure-the-vault) and reopen setup.
 Choose a dedicated vault. Your AI client may send retrieved text to its provider.
 
@@ -32,6 +40,27 @@ $hive = "$HOME\.local\share\hive\bin\hive.exe"
 Use the installed path in place of `hive` in the examples below. The agent runs `serve` over stdio.
 For macOS and Linux, [build from source](#build-and-verify).
 
+### Agent profiles
+
+One installation serves multiple clients. Pick any combination using `--agents` with comma-separated IDs
+or select names in the wizard. Hive writes the selected examples to `hive-connections.txt` in the install folder.
+A new export replaces that generated guide. With no selection, the CLI prints all examples without exporting.
+You can copy one entry at a time from the wizard. Keep existing entries when merging.
+
+| ID | Where to use the settings |
+|---|---|
+| codex | `~/.codex/config.toml` |
+| cursor | [Cursor](https://cursor.com/docs/context/mcp) user file `~/.cursor/mcp.json` |
+| trae | [TRAE](https://www.trae.ai/ide) MCP settings. If your version uses form fields, enter name `hive`, transport `stdio`, installed executable and one argument `serve`. |
+| claude | Claude Code project `.mcp.json` |
+| antigravity | `~/.gemini/antigravity/mcp_config.json` |
+| vscode | [VS Code](https://code.visualstudio.com/docs/agents/reference/mcp-configuration) workspace `.vscode/mcp.json` uses `servers` |
+| stdio | Other clients supporting local MCP processes. Copy command and arguments into the client's own format. |
+
+Avoid committing personal paths to shared projects. Restart each agent and ask it to call `hive_status`.
+Compare the vault paths before sharing notes. Remote-only clients need a different transport.
+These are configuration examples. Availability and approval prompts depend on your installed client.
+
 ### Uninstall
 
 Close your agents. Choose **Uninstall Hive** in the wizard or run one of these in PowerShell:
@@ -39,12 +68,12 @@ Close your agents. Choose **Uninstall Hive** in the wizard or run one of these i
 ```powershell
 & "$HOME\.local\share\hive\bin\hive.exe" uninstall
 # Or, including for older 2.14.0 installs
-npx --yes https://github.com/4LPH7/Hive_Mind/releases/download/v2.14.1/hive-setup.tgz remove
+npx --yes https://github.com/4LPH7/Hive_Mind/releases/download/v2.15.0/hive-setup.tgz remove
 ```
 
 `remove` and `uninstall` are aliases. The CLI runs without a prompt. It removes only the per-user
 Hive executable and its matching Start menu shortcut. Windows may take a moment to release the executable.
-Your downloaded installer, notes, settings, index and ledger remain. Remove the Hive entry from each
+Your downloaded installer, exported guide, notes, settings, index and ledger remain. Remove the Hive entry from each
 agent's settings so it stops launching Hive.
 
 ### Verify a Windows download
@@ -53,7 +82,7 @@ Download the matching checksum from the [same release](https://github.com/4LPH7/
 Before renaming the executable, open PowerShell in the download folder and substitute the exact filename.
 
 ```powershell
-$file = "hive-2.14.1-x86_64-pc-windows-msvc.exe"
+$file = "hive-2.15.0-x86_64-pc-windows-msvc.exe"
 $expected = ((Get-Content -LiteralPath "$file.sha256" -Raw) -split '\s+')[0]
 if ((Get-FileHash -LiteralPath $file -Algorithm SHA256).Hash -ne $expected) {
     throw "Checksum mismatch. Do not run this download."
