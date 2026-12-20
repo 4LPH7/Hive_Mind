@@ -23,8 +23,120 @@
 
 ## Overview
 
-Every coding agent starts each session with no memory of the last one. **Hive Mind** gives all of them a
-single, shared memory.
+**Hive gives coding agents a shared notebook on your computer.** Save a decision in a Markdown file
+and ask another agent to find it later. You supply your own notes. The download contains no personal vault.
+
+## Quick start
+
+**Windows x64** · [Download the latest release](https://github.com/4LPH7/Hive_Mind/releases/latest).
+Under **Assets**, save the file ending in `.exe` to your Downloads folder. The `.sha256` file is an
+optional checksum. You can skip the source archives, Rust, Python, Git and Obsidian.
+
+**What does the EXE do?** Hive is a command-line program. With no arguments it waits for an AI client
+to send commands over standard input. A blank window after double-clicking is normal. Close it and
+use PowerShell for the steps below. Your agent will start Hive itself once connected.
+
+### 1. Install and try one note
+
+Rename the downloaded executable to `hive.exe` and move it to your Windows home folder
+(type `%USERPROFILE%` in File Explorer's address bar). Open PowerShell and run this block.
+It creates a sample note only if that file doesn't exist.
+
+```powershell
+$hive = "$HOME\hive.exe"
+& $hive --version
+$folder = "$HOME\Documents\Vault\projects\demo"
+New-Item -ItemType Directory -Force -Path $folder | Out-Null
+$note = "$folder\_memory.md"
+if (!(Test-Path -LiteralPath $note)) {
+    New-Item -ItemType File -Path $note -Value "Demo uses SQLite for local storage." | Out-Null
+}
+& $hive status
+& $hive search SQLite demo
+& $hive context demo
+```
+
+Look for `projects/demo/_memory.md` and the sentence about SQLite. The vault is just a folder
+of Markdown files. Use a dedicated folder with notes you are comfortable sharing with your agent.
+[Already have a vault or use macOS/Linux?](docs/setup.md)
+
+### 2. Connect one agent
+
+Run `$hive` in the same PowerShell window to see the full path. Use that path in the examples below.
+On Windows, forward slashes work in both TOML and JSON, for example `C:/Users/Alex/hive.exe`.
+Merge the entry into your existing settings and restart the client.
+
+<details>
+<summary><img src="assets/readme/logos/claude.svg" height="16" alt=""> <b>Claude Code</b></summary>
+
+```bash
+claude mcp add hive -- "$HOME/hive.exe" serve
+```
+
+Hooks for traces and ACE checkpoints: [`examples/claude-settings-hooks.json`](examples/claude-settings-hooks.json).
+
+</details>
+
+<details>
+<summary><img src="assets/readme/logos/codex.svg" height="16" alt=""> <b>Codex</b> (<code>~/.codex/config.toml</code>)</summary>
+
+```toml
+[mcp_servers.hive]
+command = "C:/Users/Alex/hive.exe"
+args = ["serve"]
+```
+
+See [`examples/codex-config.toml`](examples/codex-config.toml) and [`examples/codex-hooks.json`](examples/codex-hooks.json).
+
+</details>
+
+<details>
+<summary><img src="assets/readme/logos/antigravity.svg" height="16" alt=""> <b>Antigravity</b> (<code>~/.gemini/antigravity/mcp_config.json</code>)</summary>
+
+```json
+{
+  "mcpServers": {
+    "hive": { "command": "C:/Users/Alex/hive.exe", "args": ["serve"] }
+  }
+}
+```
+
+See [`examples/antigravity-mcp_config.json`](examples/antigravity-mcp_config.json).
+
+</details>
+
+<details>
+<summary><b>Configuration</b> (CLI flag, then environment, then config file, then defaults)</summary>
+
+1. **CLI flags:** `--vault`, `--projects`, `--db`, `--config`
+2. **Environment:** `HIVE_VAULT`, `HIVE_PROJECTS`, `HIVE_DB`, `HIVE_LEDGER`, `HIVE_ARTIFACTS`, `HIVE_BIN`
+3. **`config.toml`** in `~/.config/hive/` (first), then `$XDG_CONFIG_HOME/hive/`, then legacy `%APPDATA%\hive\`;
+   `hive status` prints which file it used
+
+   ```toml
+   vault = "/path/to/Obsidian/Vault"
+   projects = "/path/to/Projects"
+   # optional: db = "...", ledger = "..." (index and session ledger)
+   ```
+
+4. **Defaults:** vault `~/Documents/Vault`, projects `~/Projects`; index and ledger in `~\.local\state\hive\`
+   on Windows or `~/.cache/hive/` elsewhere. hive stops with an error when the vault folder does not exist.
+
+</details>
+
+### 3. Check the connection
+
+Ask your agent to **call `hive_status`, then call `hive_context` for project `demo` and tell me
+which database it uses**. The answer should be SQLite. Check the reported executable and vault
+if it finds different notes.
+
+For your own project, replace `demo` with its folder name in lowercase, using hyphens for spaces.
+Edit `_memory.md` to record decisions and next steps. Connect a second client to the same vault
+to share them. Hive's MCP tools read notes. Saving new notes requires you or an agent with file access.
+
+[Setup, upgrades and troubleshooting](docs/setup.md) · [Build from source](docs/setup.md#build-and-verify)
+
+## How Hive shares memory
 
 Agents write plain Markdown notes into an Obsidian vault. Hive indexes them, ranks them and packs what
 matters into a fixed token budget, then serves that pack to <img src="assets/readme/logos/claude.svg" height="14" alt=""> **Claude Code**,
@@ -149,95 +261,6 @@ flowchart LR
 static, offline page: drag a trace through time, stack evidence from different sessions, and watch a
 lesson climb from scout to canonical or lose a conflict. Open it locally in any browser.
 
-## Quick start
-
-<details open>
-<summary><img src="assets/readme/logos/rust.svg" height="16" alt=""> <b>Build from source</b> (recommended)</summary>
-
-```bash
-git clone https://github.com/4LPH7/Hive_Mind.git
-cd Hive_Mind
-cargo build --release          # target/release/hive(.exe), SQLite bundled
-cargo test                     # unit and integration tests, no network
-cargo run --release -- status  # index the vault, report graph freshness
-```
-
-A prebuilt Windows x64 binary is attached to each [release](https://github.com/4LPH7/Hive_Mind/releases).
-
-</details>
-
-<details>
-<summary><img src="assets/readme/logos/python.svg" height="16" alt=""> <b>Python launchers</b> (stdlib only; they run the binary, they are not an engine)</summary>
-
-```bash
-python hive.py status           # runs the release binary (build it first)
-```
-
-`hive.py`, `ace.py` and `lint.py` only exec the native binary: `HIVE_BIN` first (a missing file is an error,
-never a fallback), then `target/release/hive(.exe)` in the checkout, then `hive` on `PATH`. `hive --version`
-prints the version and the commit it was built from.
-
-</details>
-
-### Connect your agents
-
-<details>
-<summary><img src="assets/readme/logos/claude.svg" height="16" alt=""> <b>Claude Code</b></summary>
-
-```bash
-claude mcp add hive -- /path/to/Hive_Mind/target/release/hive serve
-```
-
-Hooks for traces and ACE checkpoints: [`examples/claude-settings-hooks.json`](examples/claude-settings-hooks.json).
-
-</details>
-
-<details>
-<summary><img src="assets/readme/logos/codex.svg" height="16" alt=""> <b>Codex</b> (<code>~/.codex/config.toml</code>)</summary>
-
-```toml
-[mcp_servers.hive]
-command = "/path/to/Hive_Mind/target/release/hive"
-args = ["serve"]
-```
-
-See [`examples/codex-config.toml`](examples/codex-config.toml) and [`examples/codex-hooks.json`](examples/codex-hooks.json).
-
-</details>
-
-<details>
-<summary><img src="assets/readme/logos/antigravity.svg" height="16" alt=""> <b>Antigravity</b> (<code>~/.gemini/antigravity/mcp_config.json</code>)</summary>
-
-```json
-{
-  "mcpServers": {
-    "hive": { "command": "/path/to/Hive_Mind/target/release/hive", "args": ["serve"] }
-  }
-}
-```
-
-See [`examples/antigravity-mcp_config.json`](examples/antigravity-mcp_config.json).
-
-</details>
-
-<details>
-<summary><b>Configuration</b> (CLI flag, then environment, then config file, then defaults)</summary>
-
-1. **CLI flags:** `--vault`, `--projects`, `--db`, `--config`
-2. **Environment:** `HIVE_VAULT`, `HIVE_PROJECTS`, `HIVE_DB`, `HIVE_LEDGER`, `HIVE_ARTIFACTS`, `HIVE_BIN`
-3. **`config.toml`** in `~/.config/hive/` (first), then `$XDG_CONFIG_HOME/hive/`, then legacy `%APPDATA%\hive\`;
-   `hive status` prints which file it used
-
-   ```toml
-   vault = "/path/to/Obsidian/Vault"
-   projects = "/path/to/Projects"
-   # optional: db = "...", ledger = "..." (index and session ledger)
-   ```
-
-4. **Defaults:** vault `~/Documents/Vault`, projects `~/Projects`; index and ledger in `~\.local\state\hive\`
-   on Windows or `~/.cache/hive/` elsewhere. hive stops with an error when the vault folder does not exist.
-
-</details>
 
 ## MCP tools
 

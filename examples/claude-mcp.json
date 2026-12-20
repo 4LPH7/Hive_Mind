@@ -2,7 +2,7 @@
   "mcpServers": {
     "hive": {
       "type": "stdio",
-      "command": "hive",
+      "command": "C:/Users/Alex/hive.exe",
       "args": ["serve"],
       "env": {}
     }

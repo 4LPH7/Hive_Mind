@@ -1,22 +1,62 @@
 # Setup
 
-Set up the native Hive binary, a Markdown vault, and MCP connections for your agents.
+## Choose your setup
+
+| Starting point | What to do |
+|---|---|
+| Windows x64, first install | Follow the [PowerShell walkthrough](../README.md#quick-start). It uses the prebuilt executable and a sample note. |
+| Existing Markdown or Obsidian vault | [Set your paths](#configure-the-vault) before running `status`. Skip the demo if you already have notes. |
+| Linux, macOS or development | [Build from source](#build-and-verify), then [connect an agent](#connect-agents). |
+
+Hive runs locally. Each client launches its own `hive serve` process and sends requests over
+standard input and output (stdio). You don't need a web server, a Hive account or an API key
+for Hive. Your AI client can send retrieved text to its model provider. Keep secrets out of the vault.
+
+In this guide, `hive` means the executable. If it isn't on your PATH, use
+`& "$HOME\hive.exe" status` in PowerShell or `./target/release/hive status` from a Unix checkout.
+
+### Verify a Windows download
+
+Download the matching checksum from the [same release](https://github.com/4LPH7/Hive_Mind/releases/latest).
+Before renaming the executable, open PowerShell in the download folder and substitute the exact filename.
+
+```powershell
+$file = "hive-2.13.0-x86_64-pc-windows-msvc.exe"
+$expected = ((Get-Content -LiteralPath "$file.sha256" -Raw) -split '\s+')[0]
+if ((Get-FileHash -LiteralPath $file -Algorithm SHA256).Hash -ne $expected) {
+    throw "Checksum mismatch. Do not run this download."
+}
+```
+
+### Upgrade
+
+Close clients that use Hive before replacing the executable. Keep your vault and config.
+Run `hive --version`, restart each client, then ask it to call `hive_status`. Compare the
+version and executable path. A client configured with an absolute path ignores changes to PATH.
 
 ## Requirements
 
-- Rust stable and Cargo to build the engine.
-- Git.
+- Rust 1.89 or newer and Cargo for source builds only.
+- Git to clone the repository or use Git-based features.
 - Python 3.10+ only if you use the compatibility launchers (`hive.py`, `ace.py`, `lint.py`) or the test-cache helper.
 - Optional: [graphify](https://docs.graphify.com) for code-graph results.
 
 ## Build and verify
 
+Run in a POSIX shell. On Windows, use the Cargo commands followed by the [PowerShell example](../README.md#quick-start) with `$hive = "$PWD\target\release\hive.exe"`.
+
 ```sh
 git clone https://github.com/4LPH7/Hive_Mind.git
 cd Hive_Mind
 cargo test
-cargo build --release
-cargo run --release -- status
+cargo build --release --locked
+mkdir -p "$HOME/Documents/Vault/projects/demo"
+note="$HOME/Documents/Vault/projects/demo/_memory.md"
+if [ ! -e "$note" ]; then
+  echo "Demo uses SQLite for local storage." > "$note"
+fi
+./target/release/hive status
+./target/release/hive context demo
 ```
 
 The binary is `target/release/hive` (`target/release/hive.exe` on Windows). The tests use temporary data.
@@ -36,7 +76,11 @@ per-session summary, agent or timestamp, so new proposals require fresh evidence
 
 ## Configure the vault
 
-Set paths in `config.toml` or with environment variables. Precedence is CLI flags, environment, config file, then defaults.
+Create `~/.config/hive/config.toml` (including the parent folders) or edit the existing file.
+On Windows use `%USERPROFILE%\.config\hive\config.toml`. Use forward slashes in quoted paths.
+Set `vault` to the folder holding your notes and `projects` to the parent of your code repositories.
+For example, if the repository is `C:/Code/demo`, use `projects = "C:/Code"`.
+CLI flags take priority over environment variables, then the config file, then defaults.
 
 ```toml
 vault = "/absolute/path/to/your/vault"
@@ -134,7 +178,20 @@ Register the absolute path to the built `hive` binary as an MCP server with the 
 - [Codex MCP](../examples/codex-config.toml)
 - [Antigravity MCP](../examples/antigravity-mcp_config.json)
 
-Restart the client and confirm it can call `hive_status`.
+See the [client settings](../README.md#2-connect-one-agent) for where to put each entry.
+On Unix replace the Windows example path with the full path from `realpath target/release/hive`
+or your installed binary. Restart the client and confirm it can call `hive_status`.
+
+### Troubleshooting
+
+| Symptom | What to check |
+|---|---|
+| Blank terminal after opening Hive | The default command waits for MCP input. Press Ctrl+C and run `hive --help` for interactive use. |
+| PowerShell cannot find the file | Run `Test-Path "$HOME\hive.exe"`. Check the folder and enable file extensions in Explorer to catch `hive.exe.exe`. |
+| Vault does not exist | Create the directory named in the error or correct the configured path. Check `HIVE_VAULT` for an override. |
+| Search finds nothing | Save a Markdown file under the active vault, wait a few seconds and try `hive search SQLite demo` with the demo note. |
+| Agent has no Hive tools | Check the absolute path and `serve` argument, then restart the client. Verify the CLI works separately. |
+| No graph results | Graphs are optional. Markdown search works without graphify. |
 
 ## Optional session hooks
 

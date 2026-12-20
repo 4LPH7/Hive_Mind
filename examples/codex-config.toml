@@ -1,4 +1,4 @@
 # Append to ~/.codex/config.toml; replace with the absolute binary path.
 [mcp_servers.hive]
-command = '/absolute/path/to/hive'
+command = 'C:/Users/Alex/hive.exe'
 args = ['serve']

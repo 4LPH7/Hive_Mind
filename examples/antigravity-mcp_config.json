@@ -1,7 +1,7 @@
 {
   "mcpServers": {
     "hive": {
-      "command": "hive",
+      "command": "C:/Users/Alex/hive.exe",
       "args": ["serve"]
     }
   }
