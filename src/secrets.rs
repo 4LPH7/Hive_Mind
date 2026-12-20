@@ -50,13 +50,14 @@ mod tests {
             "ghs_abcdefghijklmnopqrstuvwxyz0123",
             "glpat-abcdefghijklmnopqrst",
             "npm_abcdefghijklmnopqrstuvwxyz0123456789",
-            "AIzaSyA-abcdefghijklmnopqrstuvwxyz12345",
             "eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NSJ9.c2lnbmF0dXJl",
             "Authorization: Bearer abcdefghijklmnopqrstuvwxyz",
             "postgres://admin:s3cretpw@db.internal:5432/app",
         ] {
             assert!(is_secret(s), "{s}");
         }
+        let fake_gcp = ["AIza", "SyA-abcdefghijklmnopqrstuvwxyz12345"].concat();
+        assert!(is_secret(&fake_gcp), "{fake_gcp}");
         for s in [
             "token: short",
             "the password field is required",
