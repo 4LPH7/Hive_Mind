@@ -7,6 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [2.13.0] - 2026-12-20
+
+- Route the Untangle refactoring and code mapping skill through Hive and verify project context.
 - Match fixes and dead ends by finding. Count each session once, filter quarantined evidence, and
   protect proposal files from concurrent overwrites.
 - Match task rewrites against playbooks, live traces and sealed session records. Deduplicate repeated
