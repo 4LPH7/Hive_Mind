@@ -239,6 +239,11 @@ fn test_challenger_needs_incumbent_plus_one_then_displaces() {
         text.contains("- `pit-00001` (quorum, 0) vs `cmd-00002` (canonical, 3): a, b"),
         "{text}"
     );
+    let mut mixed = pairs.clone();
+    mixed.push(("pit-00003".into(), "cmd-00004".into(), vec!["x".into()]));
+    write_report(&p, "demo", &mixed, &m2, "2026-11-25").unwrap();
+    let report = std::fs::read_to_string(&p).unwrap();
+    assert!(report.find("Check first").unwrap() < report.find("Verify the challenger").unwrap());
     write_report(&p, "demo", &[], &m2, "2026-11-25").unwrap();
     assert!(!p.exists(), "removed when no conflicts are left");
     let _ = std::fs::remove_dir_all(&dir);

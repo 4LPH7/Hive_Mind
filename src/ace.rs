@@ -614,6 +614,15 @@ pub fn verify_with_lock(
     }
     let meta_file = crate::quorum::meta_path(&path);
     let meta = crate::quorum::load(&meta_file);
+    if meta.get(bullet_id).is_some_and(|rec| {
+        rec.evidence
+            .iter()
+            .any(|e| e.kind == "verify" && e.artifact.as_deref() == Some(artifact_sha))
+    }) {
+        return Err(format!(
+            "verify: artifact already verified for {bullet_id}. Supply fresh evidence."
+        ));
+    }
     let pairs = crate::quorum::conflicts(&bullets);
     let tag = crate::quorum::Tag {
         id: bullet_id.to_string(),

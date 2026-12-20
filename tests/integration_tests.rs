@@ -1245,6 +1245,9 @@ fn test_verify_cli_cross_agent_weight() {
         out.contains("counted as verify") && out.contains("state canonical"),
         "{out}"
     );
+    let replay = run(&["verify", "demo", "pit-00001", a], "sess-d", "codex");
+    assert!(!replay.status.success());
+    assert!(String::from_utf8_lossy(&replay.stderr).contains("already verified"));
     assert!(!run(&["verify", "demo", "pit-99999", a], "sess-d", "codex")
         .status
         .success());

@@ -455,13 +455,32 @@ pub fn write_report(
         }
     }
     let old = sections.clone();
-    let lines: Vec<String> = pairs
+    // Keep detector order within each priority. Compute each lesson's score only once.
+    let mut labels = BTreeMap::new();
+    let mut ranked = Vec::with_capacity(pairs.len());
+    for (a, b, anchors) in pairs {
+        for id in [a, b] {
+            labels.entry(id).or_insert_with(|| fmt_one(meta, id));
+        }
+        let active = [a, b]
+            .iter()
+            .filter(|id| state_of(meta, id) == "canonical")
+            .count();
+        let action = match active {
+            2 => "Check first. Both lessons can guide agents. Test the conflicting advice.",
+            1 => "Verify the challenger against the canonical lesson before replacement.",
+            _ => "Collect independent evidence before promoting either lesson.",
+        };
+        ranked.push((active, a, b, anchors, action));
+    }
+    ranked.sort_by_key(|row| std::cmp::Reverse(row.0));
+    let lines: Vec<String> = ranked
         .iter()
-        .map(|(a, b, s)| {
+        .map(|(_, a, b, s, action)| {
             format!(
-                "- {} vs {}: {}",
-                fmt_one(meta, a),
-                fmt_one(meta, b),
+                "- {} vs {}: {} — {action}",
+                labels[a],
+                labels[b],
                 s.join(", ")
             )
         })

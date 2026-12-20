@@ -79,6 +79,19 @@ as scouts and reach agents only once canonical (2+ sessions, quorum score 1.5 or
 - The hook injects up to 12 bullets for the global scope and the scope of the current folder. Hook examples
   are provided for Claude Code and Codex.
 
+## Choosing what to review
+
+Open `_meta/_conflicts.md` after applying a delta or verifying a lesson.
+Within each scope, check pairs with two canonical lessons first because both can
+guide agents. Next compare challengers with incumbents, then gather evidence
+for pairs with no canonical lesson. Shared anchors are clues, not proof.
+The report keeps both lessons and never resolves a conflict by itself.
+
+Use `hive verify <scope> <bullet-id> <artifact>` with fresh output.
+Once a cross-agent verification is recorded, identical bytes for that lesson
+cannot earn credit again, even under a different filename or session.
+Earlier records stay intact. Different bytes alone cannot prove independence.
+
 ## Credit and staleness
 
 - Bullet ids are scope-qualified in the ledger (`ai-hive:pit-00003`).
