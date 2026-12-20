@@ -1,0 +1,3 @@
+interface:
+  display_name: "Untangle"
+  short_description: "Refactor, explain, and map a codebase with CodeGraph"
