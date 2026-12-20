@@ -523,15 +523,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     return Err("verify: artifact is empty".into());
                 }
                 let sha = ai_hive::common::sha256(&data);
-                let session = ai_hive::ledger::resolve_session(None);
                 let rec = ai_hive::ace::verify_with_lock(&cfg.vault, &scope, &bullet_id, &sha)?;
-                let kind = rec
-                    .evidence
-                    .iter()
-                    .rev()
-                    .find(|e| e.session == session || e.session == ai_hive::quorum::ANONYMOUS)
-                    .map(|e| e.kind.clone())
-                    .unwrap_or_default();
+                let kind = &rec.evidence.last().ok_or("verify: missing evidence")?.kind;
                 let note = if kind == "verify" {
                     ""
                 } else {

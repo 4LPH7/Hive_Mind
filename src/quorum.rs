@@ -441,7 +441,17 @@ pub fn write_report(
     today: &str,
 ) -> Result<(), String> {
     let mut sections: BTreeMap<String, Vec<String>> = BTreeMap::new();
-    if let Ok(text) = std::fs::read_to_string(path) {
+    if let Some(parent) = path.parent() {
+        std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+    }
+    // All scopes share this read-modify-write, even when their playbook locks differ.
+    let _lock = crate::ace::PlaybookLock::acquire(path, std::time::Duration::from_secs(30))?;
+    let text = match std::fs::read_to_string(path) {
+        Ok(text) => text,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => String::new(),
+        Err(e) => return Err(e.to_string()),
+    };
+    {
         let body = text.split_once("\n---\n").map(|(_, b)| b).unwrap_or(&text);
         let mut current: Option<String> = None;
         for line in body.lines() {
@@ -494,8 +504,7 @@ pub fn write_report(
         return Ok(());
     }
     if sections.is_empty() {
-        let _ = std::fs::remove_file(path);
-        return Ok(());
+        return std::fs::remove_file(path).map_err(|e| e.to_string());
     }
     let mut out: Vec<String> = [
         "---",
@@ -518,9 +527,6 @@ pub fn write_report(
         out.push(String::new());
         out.push(format!("## {name}"));
         out.extend(ls.iter().cloned());
-    }
-    if let Some(parent) = path.parent() {
-        std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
     }
     let tmp = path.with_extension("md.tmp");
     std::fs::write(&tmp, out.join("\n") + "\n").map_err(|e| e.to_string())?;

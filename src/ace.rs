@@ -2,8 +2,7 @@ use crate::common::validate_slug;
 use regex::Regex;
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
-use std::fs::{self, OpenOptions};
-use std::io::Write;
+use std::fs;
 use std::path::{Path, PathBuf};
 
 mod delta;
@@ -582,14 +581,23 @@ pub fn apply_with_lock(
     if touched || dropped || !demoted.is_empty() {
         crate::quorum::save(&meta_file, &meta)?;
     }
+    refresh_report(vault, scope, &pairs, &meta)?;
+    Ok(changed)
+}
+
+fn refresh_report(
+    vault: &Path,
+    scope: &str,
+    pairs: &[crate::quorum::Conflict],
+    meta: &crate::quorum::MetaMap,
+) -> Result<(), String> {
     crate::quorum::write_report(
         &vault.join("_meta").join("_conflicts.md"),
         &crate::common::slugify(scope),
-        &pairs,
-        &meta,
+        pairs,
+        meta,
         &chrono::Local::now().format("%Y-%m-%d").to_string(),
-    )?;
-    Ok(changed)
+    )
 }
 
 /// QUOR-06: record a cross-agent verification of `bullet_id` backed by an artifact sha256. Counts as `verify`
@@ -614,16 +622,17 @@ pub fn verify_with_lock(
     }
     let meta_file = crate::quorum::meta_path(&path);
     let meta = crate::quorum::load(&meta_file);
+    let pairs = crate::quorum::conflicts(&bullets);
     if meta.get(bullet_id).is_some_and(|rec| {
         rec.evidence
             .iter()
             .any(|e| e.kind == "verify" && e.artifact.as_deref() == Some(artifact_sha))
     }) {
+        refresh_report(vault, scope, &pairs, &meta)?;
         return Err(format!(
             "verify: artifact already verified for {bullet_id}. Supply fresh evidence."
         ));
     }
-    let pairs = crate::quorum::conflicts(&bullets);
     let tag = crate::quorum::Tag {
         id: bullet_id.to_string(),
         session: crate::ledger::resolve_session(None),
@@ -633,19 +642,19 @@ pub fn verify_with_lock(
         head: None,
     };
     let gates = crate::quorum::gates(&meta, &pairs);
-    let meta = crate::quorum::displace(
-        &meta,
-        &crate::quorum::add_evidence(&meta, &[tag], &gates),
-        &pairs,
-    );
+    let updated = crate::quorum::add_evidence(&meta, &[tag], &gates);
+    let previous = meta.get(bullet_id).map_or(0, |r| r.evidence.len());
+    if updated[bullet_id].evidence.len() == previous {
+        refresh_report(vault, scope, &pairs, &meta)?;
+        return Err(format!(
+            "verify: session already recorded this evidence kind for {bullet_id}; no credit added"
+        ));
+    }
+    let meta = crate::quorum::displace(&meta, &updated, &pairs);
     crate::quorum::save(&meta_file, &meta)?;
-    crate::quorum::write_report(
-        &vault.join("_meta").join("_conflicts.md"),
-        &crate::common::slugify(scope),
-        &pairs,
-        &meta,
-        &chrono::Local::now().format("%Y-%m-%d").to_string(),
-    )?;
+    if let Err(e) = refresh_report(vault, scope, &pairs, &meta) {
+        eprintln!("warning: verification saved, conflict report refresh failed: {e}. Retry to refresh without extra credit.");
+    }
     meta.get(bullet_id)
         .cloned()
         .ok_or_else(|| format!("verify: {bullet_id} has no record"))

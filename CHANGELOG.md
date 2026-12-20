@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+- Use OS locks for playbooks and serialize cross-project updates to the shared conflict report.
+- Reject duplicate verification receipts and let retries repair the report without adding credit.
+- Switch date handling to the API-compatible sad-chrono fork.
+
 ## [2.15.0] - 2026-12-20
 
 - Open the wizard from npx by default. Choose the executable folder and export selected agent connection guides. Demo content stays opt-in.

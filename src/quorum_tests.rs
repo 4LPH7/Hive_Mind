@@ -246,6 +246,19 @@ fn test_challenger_needs_incumbent_plus_one_then_displaces() {
     assert!(report.find("Check first").unwrap() < report.find("Verify the challenger").unwrap());
     write_report(&p, "demo", &[], &m2, "2026-11-25").unwrap();
     assert!(!p.exists(), "removed when no conflicts are left");
+    let barrier = std::sync::Barrier::new(8);
+    std::thread::scope(|threads| {
+        for i in 0..8 {
+            let scope = format!("project-{i}");
+            let (barrier, path, pairs, meta) = (&barrier, &p, &pairs, &m2);
+            threads.spawn(move || {
+                barrier.wait();
+                write_report(path, &scope, pairs, meta, "2026-11-25").unwrap();
+            });
+        }
+    });
+    let report = std::fs::read_to_string(&p).unwrap();
+    assert_eq!(report.matches("## project-").count(), 8);
     let _ = std::fs::remove_dir_all(&dir);
 }
 

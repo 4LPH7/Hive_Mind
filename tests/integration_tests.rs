@@ -265,7 +265,12 @@ fn test_rust_stale_lockfile_recovery_dead_pid() {
     let lock = ai_hive::ace::PlaybookLock::acquire(&path, std::time::Duration::from_millis(1500));
     assert!(lock.is_ok(), "Expected dead-PID stale lock to be stolen");
 
+    let wait = std::time::Duration::from_millis(550);
+    std::thread::sleep(wait);
+    assert!(ai_hive::ace::PlaybookLock::acquire(&path, wait).is_err());
     drop(lock);
+    assert!(ai_hive::ace::PlaybookLock::acquire(&path, wait).is_ok());
+    assert!(ai_hive::ace::PlaybookLock::acquire(&tmp.join("missing/book.md"), wait).is_err());
     let _ = std::fs::remove_dir_all(&tmp);
 }
 
@@ -1239,7 +1244,13 @@ fn test_verify_cli_cross_agent_weight() {
         "{out}{}",
         String::from_utf8_lossy(&same.stderr)
     );
+    let report = vault.join("_meta/_conflicts.md");
+    std::fs::create_dir_all(&report).unwrap();
     let cross = run(&["verify", "demo", "pit-00001", a], "sess-c", "codex");
+    assert!(cross.status.success());
+    assert!(String::from_utf8_lossy(&cross.stderr).contains("verification saved"));
+    std::fs::remove_dir(&report).unwrap();
+    std::fs::write(&report, "## demo\n- stale\n").unwrap();
     let out = String::from_utf8_lossy(&cross.stdout);
     assert!(
         out.contains("counted as verify") && out.contains("state canonical"),
@@ -1248,6 +1259,14 @@ fn test_verify_cli_cross_agent_weight() {
     let replay = run(&["verify", "demo", "pit-00001", a], "sess-d", "codex");
     assert!(!replay.status.success());
     assert!(String::from_utf8_lossy(&replay.stderr).contains("already verified"));
+    assert!(!report.exists(), "retry repairs the stale report");
+    std::fs::write(&artifact, "a different review").unwrap();
+    let duplicate = run(&["verify", "demo", "pit-00001", a], "sess-c", "codex");
+    assert!(!duplicate.status.success());
+    assert!(String::from_utf8_lossy(&duplicate.stderr).contains("no credit added"));
+    assert!(run(&["verify", "demo", "pit-00001", a], "sess-d", "codex")
+        .status
+        .success());
     assert!(!run(&["verify", "demo", "pit-99999", a], "sess-d", "codex")
         .status
         .success());

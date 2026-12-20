@@ -92,6 +92,18 @@ Once a cross-agent verification is recorded, identical bytes for that lesson
 cannot earn credit again, even under a different filename or session.
 Earlier records stay intact. Different bytes alone cannot prove independence.
 
+## Concurrent writers and verification retries
+
+Writers take an OS file lock per playbook, then a shared lock while updating the conflict report.
+The empty `playbook.lock` and `_conflicts.lock` files stay in place. Ignore them in version control.
+Deleting or replacing one while clients are running can break mutual exclusion.
+Use a filesystem that supports file locks and restart all clients together when upgrading from PID locks.
+
+Each session gets one entry per evidence kind for a lesson. A second verification in that session
+returns a no-credit error even with a different artifact. A saved verification remains valid if the
+report update fails. After correcting the reported I/O problem, repeat the same command to refresh
+the report. The duplicate still returns a nonzero exit status and adds no credit.
+
 ## Credit and staleness
 
 - Bullet ids are scope-qualified in the ledger (`ai-hive:pit-00003`).
