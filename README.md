@@ -41,7 +41,7 @@ No administrator access, Git, Python or Rust required.
 **Prefer the terminal?** With Node.js and npm installed, run this single command in PowerShell:
 
 ```powershell
-npx --yes https://github.com/4LPH7/Hive_Mind/releases/download/v2.14.0/hive-setup.tgz --demo
+npx --yes https://github.com/4LPH7/Hive_Mind/releases/download/v2.14.1/hive-setup.tgz --demo
 ```
 
 This runs the Windows installer from the GitHub release. Omit `--demo` to skip the sample or replace it
@@ -49,6 +49,14 @@ with `--gui` for the wizard. The CLI prints your client settings. Both routes in
 at `%USERPROFILE%\.local\share\hive\bin\hive.exe` and preserve existing settings and notes.
 
 [Custom folders, troubleshooting, upgrades, macOS and Linux](docs/setup.md)
+
+**[Uninstall](docs/setup.md#uninstall)** from the wizard or close your agents and run:
+
+```powershell
+npx --yes https://github.com/4LPH7/Hive_Mind/releases/download/v2.14.1/hive-setup.tgz uninstall
+```
+
+`remove` works too. Your vault and settings stay in place. Remove the Hive entry in each client.
 
 ### 2. Connect one agent
 

@@ -30,6 +30,7 @@ $window = [Windows.Markup.XamlReader]::Parse(@'
 <TextBlock Name="location"/>
 <TextBox Name="settings" IsReadOnly="True" FontFamily="Consolas" TextWrapping="Wrap"/>
 <TextBlock Text="Save project decisions in projects/&lt;project-name&gt;/_memory.md inside your vault. Hive reads notes through MCP. You or an agent with file access can edit them."/>
+<Button Name="remove" HorizontalAlignment="Left" Margin="0,16,0,0">Uninstall Hive</Button>
 </StackPanel></ScrollViewer></DockPanel></Window>
 '@)
 foreach ($name in 'brand','vault','projects','pickVault','pickProjects','info','demo','shortcut','install','state','log','copy','client','location','settings') {
@@ -81,5 +82,14 @@ $install.Add_Click({
         }
     } catch { $log.Text += [Environment]::NewLine + $_.Exception.Message; $state.Text = 'Check the details below.' }
     finally { $install.IsEnabled = $true }
+})
+$remove = $window.FindName('remove')
+$remove.Add_Click({
+    if ([Windows.MessageBox]::Show('Remove the installed Hive executable and Start menu shortcut? Notes, state and settings will be kept. Close your agents first.', 'Uninstall Hive', 'YesNo', 'Question', 'No') -ne 'Yes') { return }
+    $ErrorActionPreference = 'Continue'
+    $output = & $env:HIVE_SETUP_EXE uninstall 2>&1
+    $ok = $LASTEXITCODE -eq 0
+    [void][Windows.MessageBox]::Show(($output -join [Environment]::NewLine), 'Uninstall Hive')
+    if ($ok) { $window.Close() }
 })
 $null = $window.ShowDialog()

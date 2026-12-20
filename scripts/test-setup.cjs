@@ -28,6 +28,13 @@ try {
   fs.writeFileSync(note,'keep me');
   assert.match(run(exe,['install','--demo']),/mcp_servers.hive/);
   assert.equal(fs.readFileSync(note,'utf8'),'keep me');
+  assert.match(run(dest,['remove']),/uninstalled/);
+  assert.ok(!fs.existsSync(dest));
+  run(exe,['install']);
+  assert.match(run(exe,['uninstall']),/uninstalled/);
+  assert.ok(!fs.existsSync(dest));
+  assert.equal(fs.readFileSync(note,'utf8'),'keep me');
+  assert.ok(fs.existsSync(path.join(root,'.config/hive/config.toml')));
   console.log('Setup smoke passed');
 } finally {
   fs.rmSync(root,{recursive:true,force:true});

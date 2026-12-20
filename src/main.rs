@@ -28,6 +28,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     } else {
         let cli = Cli::parse();
         match cli.command {
+            Some(Commands::Uninstall) => return setup::uninstall().map_err(Into::into),
             Some(Commands::Install { demo }) => {
                 return setup::install(cli, demo).map_err(Into::into)
             }
@@ -62,7 +63,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             return Ok(());
         }
         match command {
-            Commands::Install { .. } => unreachable!(),
+            Commands::Install { .. } | Commands::Uninstall => unreachable!(),
             #[cfg(windows)]
             Commands::Setup => unreachable!(),
             Commands::Serve { vault, db } => {

@@ -162,6 +162,9 @@ pub enum Commands {
         #[arg(long)]
         demo: bool,
     },
+    /// Remove the per-user executable and shortcut, keeping all notes and settings
+    #[command(visible_alias = "remove")]
+    Uninstall,
     /// Open the graphical setup and connection guide
     #[cfg(windows)]
     Setup,

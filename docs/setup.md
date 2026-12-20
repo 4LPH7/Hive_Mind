@@ -10,7 +10,7 @@ A console can remain open behind the wizard. Close the wizard when finished.
 Or use Node.js with npm on Windows x64:
 
 ```powershell
-npx --yes https://github.com/4LPH7/Hive_Mind/releases/download/v2.14.0/hive-setup.tgz --demo
+npx --yes https://github.com/4LPH7/Hive_Mind/releases/download/v2.14.1/hive-setup.tgz --demo
 ```
 
 This versioned package contains the executable. No npm login or global package installation is required.
@@ -34,8 +34,18 @@ For macOS and Linux, [build from source](#build-and-verify).
 
 ### Uninstall
 
-Close Hive clients and remove their Hive entries. Delete the installed executable and any Hive Mind shortcut
-from your Start menu. Your vault, settings and index remain in place.
+Close your agents. Choose **Uninstall Hive** in the wizard or run one of these in PowerShell:
+
+```powershell
+& "$HOME\.local\share\hive\bin\hive.exe" uninstall
+# Or, including for older 2.14.0 installs
+npx --yes https://github.com/4LPH7/Hive_Mind/releases/download/v2.14.1/hive-setup.tgz remove
+```
+
+`remove` and `uninstall` are aliases. The CLI runs without a prompt. It removes only the per-user
+Hive executable and its matching Start menu shortcut. Windows may take a moment to release the executable.
+Your downloaded installer, notes, settings, index and ledger remain. Remove the Hive entry from each
+agent's settings so it stops launching Hive.
 
 ### Verify a Windows download
 
@@ -43,7 +53,7 @@ Download the matching checksum from the [same release](https://github.com/4LPH7/
 Before renaming the executable, open PowerShell in the download folder and substitute the exact filename.
 
 ```powershell
-$file = "hive-2.14.0-x86_64-pc-windows-msvc.exe"
+$file = "hive-2.14.1-x86_64-pc-windows-msvc.exe"
 $expected = ((Get-Content -LiteralPath "$file.sha256" -Raw) -split '\s+')[0]
 if ((Get-FileHash -LiteralPath $file -Algorithm SHA256).Hash -ne $expected) {
     throw "Checksum mismatch. Do not run this download."

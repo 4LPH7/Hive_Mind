@@ -143,13 +143,51 @@ pub fn install(cli: Cli, demo: bool) -> Result<(), String> {
     Ok(())
 }
 
+pub fn uninstall() -> Result<(), String> {
+    let dest = destination()?;
+    if dest.try_exists().map_err(|e| e.to_string())? {
+        // Also recognize 2.14.0 installs, which predate the uninstall command.
+        let data = fs::read(&dest).map_err(|e| e.to_string())?;
+        let signature = b"Restart the client and ask it to call hive_status.";
+        if !data.windows(signature.len()).any(|part| part == signature) {
+            return Err(format!("Unrecognized file, keeping {}", dest.display()));
+        }
+        #[cfg(not(windows))]
+        fs::remove_file(&dest).map_err(|e| e.to_string())?;
+    }
+    #[cfg(windows)]
+    {
+        let result = powershell()?
+            .args(["-NoProfile", "-Command", include_str!("uninstall.ps1")])
+            .env("HIVE_SETUP_DEST", &dest)
+            .env(
+                "HIVE_SETUP_EXE",
+                std::env::current_exe().map_err(|e| e.to_string())?,
+            )
+            .status()
+            .map_err(|e| e.to_string())?;
+        if !result.success() {
+            return Err("Uninstall incomplete. Close Hive clients and retry.".into());
+        }
+    }
+    println!(
+        "Hive uninstalled. Notes, settings and state kept. Remove the Hive entry from each agent."
+    );
+    Ok(())
+}
+
+#[cfg(windows)]
+fn powershell() -> Result<std::process::Command, String> {
+    let shell = PathBuf::from(std::env::var_os("SystemRoot").ok_or("Missing SystemRoot")?)
+        .join("System32/WindowsPowerShell/v1.0/powershell.exe");
+    Ok(std::process::Command::new(shell))
+}
+
 #[cfg(windows)]
 pub fn window() -> Result<(), String> {
     let cfg = load_config(None, None, None, None);
     let dest = destination()?;
-    let shell = PathBuf::from(std::env::var_os("SystemRoot").ok_or("Missing SystemRoot")?)
-        .join("System32/WindowsPowerShell/v1.0/powershell.exe");
-    let result = std::process::Command::new(shell)
+    let result = powershell()?
         .args([
             "-NoLogo",
             "-NoProfile",
