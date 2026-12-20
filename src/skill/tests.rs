@@ -3,6 +3,22 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 #[test]
+fn untangle_routes_to_the_combined_workflow() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("skills");
+    let skills = scan_skills(Some(&[(root, "bundled".into())]));
+    for task in [
+        "untangle",
+        "$untangle --audit",
+        "/untangle src",
+        "untangle this codebase",
+    ] {
+        let result = match_skill(task, &skills, 0.65);
+        assert!(result.is_match, "{task}");
+        assert_eq!(result.skill.unwrap().name, "untangle");
+    }
+}
+
+#[test]
 fn test_parse_skill_md_and_matching() {
     let tmp = std::env::temp_dir().join(format!("hive_skill_test_{}", std::process::id()));
     let skill_dir = tmp.join("postgres-tools");

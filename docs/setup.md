@@ -147,6 +147,18 @@ Review and trust changed Codex hooks in Codex's `/hooks` screen before relying o
 
 SessionStart adds relevant playbook lessons. Stop asks for an ACE checkpoint after enough tool calls and edits; `HIVE_ACE_DISABLE=1` turns off that prompt.
 
+## Untangle with Hive (optional)
+
+Follow the [dependency setup](../skills/untangle/references/setup.md). Put the complete
+`skills/untangle` directory in `~/.codex/skills/untangle` or `~/.claude/skills/untangle`.
+For shared installs link those paths to one maintained copy. Antigravity uses
+`~/.gemini/antigravity/skills/untangle` and Hive also scans `~/.gemini/config/skills`.
+
+Verify with `hive skill "untangle" --scope local --auto-install false`. This returns
+instructions. Ask the agent to run `$untangle` to refactor, explain and map the worktree,
+or `$untangle --audit` to leave source untouched. Hive supplies project decisions and
+checks the result against Graphify. CodeGraph and Understand Anything keep separate local indexes.
+
 ## Frontend skill (optional)
 
 Copy `skills/polish/` to `~/.claude/skills/`, `~/.codex/skills/` and `~/.gemini/antigravity/skills/`.
