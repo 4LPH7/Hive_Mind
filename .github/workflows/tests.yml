@@ -78,7 +78,7 @@ jobs:
       - name: Run cargo fmt check
         run: cargo fmt --check
       - name: Run cargo clippy
-        run: python scripts/testcache.py run $env:TESTCACHE_FORCE -- cargo clippy --all-targets -- -D warnings
+        run: python scripts/testcache.py run $env:TESTCACHE_FORCE -- cargo clippy --locked --all-targets --all-features -- -D warnings
       - name: Run Rust unit and integration tests
         run: python scripts/testcache.py run $env:TESTCACHE_FORCE -- cargo test --verbose
       # taiki-e/install-action needs `unzip`, which the windows-latest bash no longer has (2026-12-15:

@@ -1442,8 +1442,8 @@ fn test_config_ledger_override_reaches_mcp_records() {
         ),
     )
     .unwrap();
-    let mut child = std::process::Command::new(env!("CARGO_BIN_EXE_hive"))
-        .args(["--config", cfg.to_str().unwrap(), "serve"])
+    let mut child = configured_hive(&cfg)
+        .arg("serve")
         .env("HIVE_SESSION_ID", "cfg-test")
         .env("HIVE_AGENT", "claude")
         .stdin(std::process::Stdio::piped())
@@ -1465,6 +1465,15 @@ fn test_config_ledger_override_reaches_mcp_records() {
         "ledger at --config path got: {written}"
     );
     let _ = std::fs::remove_dir_all(&tmp);
+}
+
+fn configured_hive(cfg: &std::path::Path) -> std::process::Command {
+    let mut cmd = std::process::Command::new(env!("CARGO_BIN_EXE_hive"));
+    cmd.arg("--config").arg(cfg);
+    for key in ["HIVE_VAULT", "HIVE_DB", "HIVE_LEDGER"] {
+        cmd.env_remove(key);
+    }
+    cmd
 }
 
 #[test]
@@ -1562,8 +1571,8 @@ fn test_mcp_hive_skill_default_spawns_nothing() {
         ),
     )
     .unwrap();
-    let mut child = std::process::Command::new(env!("CARGO_BIN_EXE_hive"))
-        .args(["--config", cfg.to_str().unwrap(), "serve"])
+    let mut child = configured_hive(&cfg)
+        .arg("serve")
         .current_dir(&tmp)
         .env("PATH", &bin)
         .env("HIVE_SESSION_ID", "nospawn-test")
@@ -1618,10 +1627,8 @@ fn test_mcp_hive_skill_default_spawns_nothing() {
 
     // Positive control: the CLI with --scope all runs remote discovery, so the fake npx must leave its
     // marker. Without this, a fake that never runs would make the assertions above pass vacuously.
-    let cli = std::process::Command::new(env!("CARGO_BIN_EXE_hive"))
+    let cli = configured_hive(&cfg)
         .args([
-            "--config",
-            cfg.to_str().unwrap(),
             "skill",
             "zebra quantum ledger check",
             "--scope",
@@ -1702,13 +1709,8 @@ fn test_cli_hive_skill_never_installs_by_default() {
     )
     .unwrap();
     let run = |extra: &[&str]| {
-        let cli = std::process::Command::new(env!("CARGO_BIN_EXE_hive"))
-            .args([
-                "--config",
-                cfg.to_str().unwrap(),
-                "skill",
-                "zebra quantum ledger check",
-            ])
+        let cli = configured_hive(&cfg)
+            .args(["skill", "zebra quantum ledger check"])
             .args(extra)
             .current_dir(&tmp)
             .env("PATH", &bin)

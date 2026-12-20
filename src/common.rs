@@ -535,18 +535,22 @@ mod tests {
         projects = "/toml/projects"
         db = "/toml/db"
         "#;
-        let tmp = std::env::temp_dir().join("test_hive_config.toml");
+        let tmp =
+            std::env::temp_dir().join(format!("test_hive_config_{}.toml", std::process::id()));
         fs::write(&tmp, toml_content).unwrap();
 
-        // 1. TOML fallback when no CLI or ENV
+        // Developers may already have Hive configured. Never mutate the process environment.
+        let expected =
+            |key, fallback| PathBuf::from(std::env::var(key).as_deref().unwrap_or(fallback));
         let cfg1 = load_config(None, None, None, Some(&tmp));
-        assert_eq!(cfg1.vault, PathBuf::from("/toml/vault"));
-        assert_eq!(cfg1.projects, PathBuf::from("/toml/projects"));
+        assert_eq!(cfg1.vault, expected("HIVE_VAULT", "/toml/vault"));
+        assert_eq!(cfg1.projects, expected("HIVE_PROJECTS", "/toml/projects"));
+        assert_eq!(cfg1.db, expected("HIVE_DB", "/toml/db"));
 
         // 2. CLI overrides TOML
         let cfg2 = load_config(Some(PathBuf::from("/cli/vault")), None, None, Some(&tmp));
         assert_eq!(cfg2.vault, PathBuf::from("/cli/vault"));
-        assert_eq!(cfg2.projects, PathBuf::from("/toml/projects"));
+        assert_eq!(cfg2.projects, cfg1.projects);
 
         let _ = fs::remove_file(tmp);
     }

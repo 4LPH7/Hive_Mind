@@ -71,6 +71,8 @@ pub fn vault_rel(vault: &Path, path: &Path) -> Option<String> {
                 || s == ".."
                 || s.eq_ignore_ascii_case(".obsidian")
                 || s.eq_ignore_ascii_case(".git")
+                || s.eq_ignore_ascii_case("playbook.lock")
+                || s.eq_ignore_ascii_case("_conflicts.lock")
         });
     (!blocked).then_some(rel)
 }
@@ -188,6 +190,8 @@ mod tests {
         }
         assert_eq!(vault_rel(&v, &v.join(".obsidian/graph.json")), None);
         assert_eq!(vault_rel(&v, &v.join(".git/config")), None);
+        assert_eq!(vault_rel(&v, Path::new("projects/a/playbook.lock")), None);
+        assert_eq!(vault_rel(&v, Path::new("_meta/_conflicts.lock")), None);
         assert_eq!(vault_rel(&v, Path::new("../outside.md")), None);
         assert_eq!(vault_rel(&v, &std::env::temp_dir().join("x.md")), None);
         let _ = std::fs::remove_dir_all(&v);
