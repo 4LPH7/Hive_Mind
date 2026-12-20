@@ -41,7 +41,7 @@ No administrator access, Git, Python or Rust required.
 **One-line setup** with Node.js and npm on Windows x64 opens the same wizard:
 
 ```powershell
-npx --yes https://github.com/4LPH7/Hive_Mind/releases/download/v2.15.0/hive-setup.tgz
+npx --yes https://github.com/4LPH7/Hive_Mind/releases/download/v2.15.1/hive-setup.tgz
 ```
 
 For a **guided terminal setup**, append `--cli` to the command above (Node.js 18+). It asks for folders, client guides and confirmation.
@@ -49,7 +49,7 @@ For a **guided terminal setup**, append `--cli` to the command above (Node.js 18
 **[Build a custom command on GitHub Pages](https://4lph7.github.io/Hive_Mind/#configure)** or run this PowerShell example without opening the wizard:
 
 ```powershell
-npx --yes https://github.com/4LPH7/Hive_Mind/releases/download/v2.15.0/hive-setup.tgz install --install-dir "D:\Tools\Hive" --vault "D:\Notes" --projects "D:\Code" --agents cursor,trae,codex
+npx --yes https://github.com/4LPH7/Hive_Mind/releases/download/v2.15.1/hive-setup.tgz install --install-dir "D:\Tools\Hive" --vault "D:\Notes" --projects "D:\Code" --agents cursor,trae,codex
 ```
 
 No demo content is added unless you choose it. The CLI accepts `--demo` separately.
@@ -61,7 +61,7 @@ Your agents, their config files and PATH stay untouched.
 **[Uninstall](docs/setup.md#uninstall)** from the wizard or close your agents and run:
 
 ```powershell
-npx --yes https://github.com/4LPH7/Hive_Mind/releases/download/v2.15.0/hive-setup.tgz uninstall
+npx --yes https://github.com/4LPH7/Hive_Mind/releases/download/v2.15.1/hive-setup.tgz uninstall
 ```
 
 `remove` works too. Your vault and settings stay in place. Remove the Hive entry in each client.
