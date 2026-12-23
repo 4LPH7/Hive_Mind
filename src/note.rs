@@ -47,7 +47,8 @@ pub fn missing_memory(vault: &Path, slug: &str) -> String {
     )
 }
 
-/// The first `# ` heading outside a fenced block, where `# ...` is a comment.
+/// The first `# ` heading outside a fenced block, where `# ...` is a comment. Always one line: U+2028 and the like,
+/// which `lines` does not split at, become spaces.
 fn title(body: &str) -> String {
     let mut fenced = false;
     for line in body.lines() {
@@ -55,7 +56,7 @@ fn title(body: &str) -> String {
             fenced = !fenced;
         } else if let Some(text) = line.strip_prefix('#').filter(|_| !fenced) {
             if text.starts_with(char::is_whitespace) && !text.trim().is_empty() {
-                return text.trim().to_string();
+                return text.split_whitespace().collect::<Vec<_>>().join(" ");
             }
         }
     }

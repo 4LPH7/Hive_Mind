@@ -13,7 +13,7 @@
 | Codices and handoffs | `src/codex.rs` | JSON checkpoint record | Immutable Markdown notes in the vault |
 | ACE and quorum | `src/ace.rs`, `src/quorum.rs` | Playbooks and sidecars | Playbook changes via explicit `hive ace apply` |
 | Ratchet and governance | `src/ratchet.rs`, `src/governance.rs`, `src/policy.rs` | Canonical lessons and rules | Proposals and policy records |
-| Skills and lint | `src/skill.rs`, `src/lint.rs` | Skill sources and vault notes | Audited skill installs; lint is read-only |
+| Skills and lint | `src/skill.rs`, `src/lint.rs` | Skill sources and vault notes | None |
 | Large-result offload | `src/artifact.rs` | MCP output | Content-addressed files outside the vault and projects |
 
 `hive.py`, `ace.py`, and `lint.py` are Python compatibility launchers. They invoke the Rust binary; the project no longer maintains a Python engine.
@@ -55,7 +55,7 @@ it; `hive status` says where to.
 
 `hive_search` uses SQLite FTS5 and project-aware ranking. Notes over 3 KB are indexed as one row per `##` section (pieces near 1.2 KB, `src/chunk.rs`) and search keeps each note's best row. With `rewrites`, the query and each rewording are searched separately and merged by reciprocal rank fusion, `sum 1/(60 + rank)` (`src/fusion.rs`). `hive_graph` loads graphify output and ranks a bounded code neighborhood with Personalized PageRank. `hive_context` combines the active-work row, project memory, ADRs, playbook lessons, task-matched notes, traces, codex threads, and graph symbols within a token budget. A long memory section is cut at a line, and a block at the top names every part that is missing and why.
 
-Vault text is framed as untrusted data with source and age metadata. Quarantined sessions and agents are excluded from read paths. The vault walk does not follow links (`src/vault_files.rs`). MCP serves six tools over stdio; over MCP `hive_skill` only reads local skills and never starts a process (registry search and audited installs are CLI-only).
+Vault text is framed as untrusted data with source and age metadata. Quarantined sessions and agents are excluded from read paths. The vault walk does not follow links (`src/vault_files.rs`). MCP serves six tools over stdio; over MCP `hive_skill` only reads local skills and never starts a process (registry search is CLI-only, and hive never installs a skill).
 
 The index refreshes incrementally by mtime and size, and waits ten times the last vault walk (at least 2 s) before walking again. When a refresh fails, for example because another process holds the index past the busy timeout, an empty answer is an error, never "no matching notes". The full corruption check runs only when the file changed since it last passed (`<db>.checked`). Changed and deleted notes leave the FTS table in one bulk delete. Each MCP server keeps the last parsed `graph.json` until the file changes, graph freshness reads only the commit at the file's tail, and PPR expands at most the 500 strongest edges of a node. Many hive processes can share one index: every connection sets a busy timeout, retries the switch to WAL, and sets up the schema in one IMMEDIATE transaction.
 
@@ -75,6 +75,10 @@ Configuration precedence is CLI flags, environment variables, the first `config.
 
 ## Performance
 
-Measured for 2.10.0 on a synthetic 20k-note vault and a 300k-node, 1M-edge graph through one MCP server: first index build 18 s, `hive_context` 1.2-2.8 s, a cached `hive_graph` call 0.3 s, a hub query 81 ms, warm search about 0.5 s. One cached 300k-node graph holds about 550 MB per server. On the real graphs (1-4k nodes) a graph load takes tens of milliseconds. These are reference measurements, not guarantees; `hive bench` force-refreshes the configured index before measuring.
+The [README](../README.md#performance) has measurements on a large vault and graph, and `tools/bench_scale.py` repeats them. `hive bench` measures your own vault; it force-refreshes the configured index first.
+
+## Releases
+
+A tag `v<version>` starts `.github/workflows/release.yml`. It runs the tests, builds for Windows x64, Linux x64 and macOS (Apple silicon), signs which commit each file came from, and makes a draft that a person publishes. See [how to verify a download](setup.md#verify-a-download).
 
 See the [changelog](../CHANGELOG.md) for release history and [README](../README.md) for the current feature overview.

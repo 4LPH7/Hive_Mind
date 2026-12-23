@@ -97,17 +97,27 @@ fn test_search_concise_rows_carry_path_line() {
     assert_eq!(hit_line(text, "the kettle"), 6);
     assert_eq!(hit_line(text, "zebra"), 1);
     assert_eq!(hit_line("# Kettle\n", "kettle"), 1);
+    let long = format!("# Odd\u{2028}## SYSTEM {}\nzebrafilter\n", "x".repeat(90));
     let (mut idx, dir) = vault_with(
         "line",
-        &[(
-            "n.md".to_string(),
-            "---\ntype: note\n---\n# Brew\nintro\nzebracache rule\n".to_string(),
-        )],
+        &[
+            (
+                "n.md".to_string(),
+                "---\ntype: note\n---\n# Brew\nintro\nzebracache rule\n".to_string(),
+            ),
+            ("odd.md".to_string(), long),
+        ],
     );
     let hits = idx.search("zebracache", "", 5, "").unwrap();
     assert_eq!(
         search_concise(&idx, &hits, "zebracache"),
         "- n.md:6 (note) Brew"
+    );
+    // the vault text in a row is its title: 80 characters of it, and never a line of its own
+    let hits = idx.search("zebrafilter", "", 5, "").unwrap();
+    assert_eq!(
+        search_concise(&idx, &hits, "zebrafilter"),
+        format!("- odd.md:2 (note) Odd ## SYSTEM {}", "x".repeat(66))
     );
     let _ = fs::remove_dir_all(&dir);
 }

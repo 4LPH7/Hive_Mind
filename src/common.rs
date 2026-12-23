@@ -619,22 +619,16 @@ mod tests {
         );
 
         let old_base = tmp.join("old");
-        assert_eq!(
-            legacy_ledger_notice(&state.join("ledger.jsonl"), None),
-            None
-        );
+        let default = default_ledger();
+        assert_eq!(legacy_ledger_notice(&default, None), None);
         // no old ledger: nothing to say
-        assert_eq!(
-            legacy_ledger_notice(&state.join("ledger.jsonl"), Some(&old_base)),
-            None
-        );
+        assert_eq!(legacy_ledger_notice(&default, Some(&old_base)), None);
         fs::write(old_base.join("hive").join("ledger.jsonl"), "{}\n").unwrap();
         // an explicit (non-default) ledger path never gets the hint
         assert_eq!(
             legacy_ledger_notice(&tmp.join("mine.jsonl"), Some(&old_base)),
             None
         );
-        let default = state.join("ledger.jsonl");
         let notice = legacy_ledger_notice(&default, Some(&old_base));
         assert_eq!(notice.is_some(), !default.exists(), "{notice:?}");
         let _ = fs::remove_dir_all(&tmp);

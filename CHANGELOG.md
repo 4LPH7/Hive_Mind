@@ -37,11 +37,20 @@ Outside Windows, `hive status` tells you when your ledger is still in the cache 
   place stays in use until you move it.
 - Links in the vault are not followed. `hive lint` names the ones that lead out of it.
 - `hive lint --staged` and the ratchet gate stop with an error when git cannot say what is staged.
+- The docs no longer claim more than hive does: it never installs a skill, a checksum finds an edited codex but not a
+  forged one, and a lesson that loses a conflict is not hidden. The performance table is measured again.
+- CI runs with a read-only token and actions pinned to a commit. It also tests macOS, the Windows installer and the
+  5 ms limit for session start.
 
 ### Added
 - `hive_context` names every part that is missing from the pack and why, with the budget that would fit it.
 - Lint codes `unreadable`, `trust-file-damaged`, `lesson-id-twice`, `lesson-unrecorded`, `lesson-unread` and
   `link-outside-vault`.
+- Downloads for Linux x64 and macOS on Apple silicon. GitHub builds every release file from the tag and signs which
+  commit it came from. The setup guide says how to check that.
+- `SECURITY.md`: how to report a problem, and the tests behind every row of the README's safety model. The README now also
+  says what hive does not protect against.
+- 50 public questions about 48 made-up notes to measure search, and `tools/bench_scale.py` to measure speed.
 
 ### Security
 - Lesson states, quarantine rules and ratchet rules that cannot be read are an error. One bad byte used to make every
@@ -81,7 +90,10 @@ Outside Windows, `hive status` tells you when your ledger is still in the cache 
   too, and the project memory template has its `source:` line.
 - `HIVE_ALLOWED_REPOS` also accepts the system's path separator, and `roots.toml` a list on one line.
 - A misspelled project name gets the closest names instead of an empty memory.
-- A `# comment` in a code block is not a note's title.
+- A `# comment` in a code block is not a note's title, and a title is always one line. A Unicode line separator in it
+  could make one short search result look like two.
+- The tool descriptions agents read no longer promise a check for orphaned notes, or skill installs from the command line.
+- The tests no longer add a row to your own ledger.
 - `hive ace apply` keeps playbook text it did not write: your intro, header keys, sections and list items were deleted.
 - A long memory section is cut at a line instead of being dropped whole.
 - One byte that is not UTF-8 in the ledger costs one row instead of the whole history.

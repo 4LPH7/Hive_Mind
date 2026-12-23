@@ -38,7 +38,7 @@ $hive = "$HOME\.local\share\hive\bin\hive.exe"
 ```
 
 Use the installed path in place of `hive` in the examples below. The agent runs `serve` over stdio.
-For macOS and Linux, [build from source](#build-and-verify).
+There are also downloads for [Linux and macOS](#linux-and-macos).
 
 ### Agent profiles
 
@@ -76,10 +76,45 @@ Hive executable and its matching Start menu shortcut. Windows may take a moment 
 Your downloaded installer, exported guide, notes, settings, index and ledger remain. Remove the Hive entry from each
 agent's settings so it stops launching Hive.
 
-### Verify a Windows download
+### Upgrade
 
-Download the matching checksum from the [same release](https://github.com/4LPH7/Hive_Mind/releases/latest).
-Before renaming the executable, open PowerShell in the download folder and substitute the exact filename.
+Close clients that use Hive before replacing the executable. Keep your vault and config.
+Run `hive --version`, restart each client, then ask it to call `hive_status`. Compare the
+version and executable path. A client configured with an absolute path ignores changes to PATH.
+
+## Linux and macOS
+
+Releases after 2.15.1 have a download for Linux x64 (a static binary, so any distribution works) and for macOS on Apple
+silicon. [Check the file](#verify-a-download), then run this in the download folder:
+
+```sh
+tar -xzf hive-*.tar.gz
+./hive-*/hive install --vault "$HOME/Notes" --projects "$HOME/Code" --agents claude,codex
+```
+
+`install` copies Hive to `~/.local/share/hive/bin` and prints the settings for your agents. It takes the same flags as
+[on Windows](#windows-installation). To upgrade, run `install` from the new download. To remove Hive, run
+`~/.local/share/hive/bin/hive uninstall`. Notes and settings stay.
+
+If macOS refuses a file you got with a browser, remove the browser's mark with
+`xattr -d com.apple.quarantine hive-*.tar.gz` and unpack it again. On Intel Macs and ARM Linux,
+[build from source](#build-and-verify).
+
+## Verify a download
+
+GitHub builds every release after 2.15.1 from the tagged commit and signs which commit and workflow each file came from.
+Check that with the [GitHub CLI](https://cli.github.com), signed in to any account:
+
+```sh
+gh attestation verify <file> --repo 4LPH7/Hive_Mind
+```
+
+It fails for a file that this repository's workflow did not build. It says where a file comes from, not that the code has
+no bugs. The programs are not signed with a Microsoft or Apple certificate, so your system may still warn you.
+
+Each file also has a `.sha256` next to it in the release. That finds a damaged download, but not a swapped one: whoever
+can replace the file can replace the checksum too. On Linux run `sha256sum -c <file>.sha256`, on macOS
+`shasum -a 256 -c <file>.sha256`, and on Windows, before you rename the file, this in PowerShell:
 
 ```powershell
 $file = "hive-2.15.1-x86_64-pc-windows-msvc.exe"
@@ -89,11 +124,7 @@ if ((Get-FileHash -LiteralPath $file -Algorithm SHA256).Hash -ne $expected) {
 }
 ```
 
-### Upgrade
-
-Close clients that use Hive before replacing the executable. Keep your vault and config.
-Run `hive --version`, restart each client, then ask it to call `hive_status`. Compare the
-version and executable path. A client configured with an absolute path ignores changes to PATH.
+Files up to 2.15.1 have only the checksum.
 
 ## Requirements
 
@@ -163,16 +194,16 @@ with an error instead of falling back to defaults.
 ### Large and messy projects
 
 hive is built for vaults of tens of thousands of notes and monorepo graphs of hundreds of thousands of symbols
-(measured on a synthetic 20k-note vault and a 300k-node, 1M-edge graph):
+([measurements](../README.md#performance)):
 
 - The index refreshes incrementally (mtime and size), and waits ten times the last vault walk before walking
   again, so a vault whose listing takes seconds does not slow every search. New notes can take up to that long
-  to appear (about 30 s on a 20k-note vault; 2 s on small vaults). The first index build is a one-time cost
-  (~20 s for 20k notes).
+  to appear: 2 s in most vaults, and about 30 s on Windows with 20,000 notes, where a walk takes 3 s. The first index
+  build is a one-time cost.
 - An MCP server keeps the last parsed `graph.json` and reuses it until the file changes; graph freshness reads
   only the file's tail. A hub symbol (a logger or config wired to half the repo) expands through at most its
   500 strongest edges.
-- Memory: one cached 300k-node graph holds ~550 MB per MCP server, and each client runs its own server.
+- Memory: a cached graph with 300,000 symbols takes about 750 MB per MCP server, and each client runs its own server.
   `hive_context(project)` uses the graph in the project's top-level folder (`<projects>/<folder>/graphify-out`).
   Per-package graphs in a monorepo work with `hive_graph(repo="<full path to the package>")` only, so keep one
   graph at the repo root if you want the code-graph section in `hive_context`.
@@ -298,6 +329,8 @@ python -I ~/.claude/skills/polish/scripts/slopcheck.py src/
 | Check the vault | `hive lint` |
 | Measure the learning loop on a ledger copy | `hive replay` with `HIVE_LEDGER` and `HIVE_VAULT` pointed at copies |
 | Evaluate retrieval with your private question set | `hive eval [path/to/eval_golden.json]` |
+| Rehearse a release | Start the `release` workflow by hand in GitHub Actions: it tests, builds and packs, and drafts nothing |
+| Release | Set the version in `Cargo.toml` (then run `cargo check`, which updates `Cargo.lock`), `pyproject.toml` and the download links in the docs. Give the changelog section its number and push the tag `v<version>`. The `release` workflow makes a draft with all files. Read it, then publish it |
 | Refresh a repository graph | `graphify update .` |
 
 `hive bench` force-refreshes the configured index before measuring. It updates the local disposable index, so expect a refresh when you run it.

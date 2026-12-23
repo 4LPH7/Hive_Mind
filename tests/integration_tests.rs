@@ -820,7 +820,10 @@ fn test_codex_review_fixes_rust() {
     assert!(canary.is_file());
     assert_eq!(std::fs::read_to_string(&canary).unwrap(), "safe data");
 
-    // 4. Default scope in MCP search when project is provided
+    // 4. Default scope in MCP search when project is provided. The call is logged: not in the developer's own ledger.
+    let mut cfg = ai_hive::common::load_config(None, None, None, None);
+    cfg.ledger = std::path::Path::new(env!("CARGO_TARGET_TMPDIR")).join("ledger.jsonl");
+    ai_hive::common::set_config(cfg);
     let rpc_req = serde_json::json!({
         "jsonrpc": "2.0",
         "id": 1,
@@ -1766,23 +1769,14 @@ fn test_cli_hive_skill_never_installs_by_default() {
     let _ = std::fs::remove_dir_all(&tmp);
 }
 
-/// EVAL CI gate: `hive eval` on the synthetic fixture vault must not drop below the pinned baseline.
+/// EVAL CI gate: `hive eval` on the public question set must not drop below what README.md says it finds.
 #[test]
 fn test_eval_fixture_meets_pinned_baseline() {
-    // Pinned from the first run on this fixture (Phase 2 harness, before ranking changes).
-    // The `semantic` build holds the same floors: as a rescue path (ADR 0012) it measured R@5 1.0, MRR 1.000 and
-    // nDCG@5 0.971, equal to BM25; the RRF fusion it replaced scored 0.944 / 0.942 and needed lower floors.
-    const MIN_RECALL: f64 = 1.0;
-    const MIN_MRR: f64 = 1.0;
-    const MIN_NDCG5: f64 = 0.97;
-    const MIN_P3: f64 = 0.94;
-    const CATEGORIES: [&str; 5] = [
-        "cross_project",
-        "exact",
-        "journal_playbook",
-        "paraphrase",
-        "symptom",
-    ];
+    // Recall@5, MRR, nDCG@5 and P@3, rounded down from the first run on these 50 questions: plain, and with the
+    // rewordings an agent would send. The `semantic` build does at least as well, so it holds the same floors.
+    const METRICS: [&str; 4] = ["recall", "mrr", "ndcg5", "p3"];
+    let plain: (&[&str], [f64; 4]) = (&[], [0.94, 0.82, 0.84, 0.85]);
+    let reworded: (&[&str], [f64; 4]) = (&["--multi"], [0.98, 0.91, 0.92, 0.96]);
 
     let fixtures = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures");
     let tmp = std::env::temp_dir().join(format!("hive_eval_fixture_{}", std::process::id()));
@@ -1807,23 +1801,24 @@ fn test_eval_fixture_meets_pinned_baseline() {
             .unwrap()
     };
 
-    let out = run(&["--json", out_json.to_str().unwrap()]);
-    assert!(
-        out.status.success(),
-        "{}",
-        String::from_utf8_lossy(&out.stderr)
-    );
-    let report: serde_json::Value =
-        serde_json::from_str(&std::fs::read_to_string(&out_json).unwrap()).unwrap();
-    let overall = &report["overall"];
-    let metric = |k: &str| overall[k].as_f64().unwrap();
-    assert_eq!(overall["n"], 9, "{overall}");
-    assert!(metric("recall") >= MIN_RECALL, "{overall}");
-    assert!(metric("mrr") >= MIN_MRR, "{overall}");
-    assert!(metric("ndcg5") >= MIN_NDCG5, "{overall}");
-    assert!(metric("p3") >= MIN_P3, "{overall}");
-    for cat in CATEGORIES {
-        assert_eq!(report["categories"][cat]["recall"], 1.0, "{cat}: {report}");
+    for (mode, floors) in [reworded, plain] {
+        let out = run(&[mode, &["--json", out_json.to_str().unwrap()]].concat());
+        assert!(
+            out.status.success(),
+            "{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        let report: serde_json::Value =
+            serde_json::from_str(&std::fs::read_to_string(&out_json).unwrap()).unwrap();
+        let overall = &report["overall"];
+        assert_eq!(overall["n"], 50, "{overall}");
+        for (metric, floor) in METRICS.iter().zip(floors) {
+            let got = overall[metric].as_f64().unwrap();
+            assert!(got >= floor, "{mode:?} {metric} < {floor}: {overall}");
+        }
+        for cat in ["cross_project", "exact", "how", "journal_playbook", "why"] {
+            assert_eq!(report["categories"][cat]["recall"], 1.0, "{cat}: {report}");
+        }
     }
 
     let diff = run(&["--baseline", out_json.to_str().unwrap()]);

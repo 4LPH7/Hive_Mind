@@ -101,7 +101,7 @@ pub fn tool_list() -> Value {
         }),
         json!({
             "name": "hive_lint",
-            "description": "Vault health against AGENTS.md rules: frontmatter, line caps, broken links, stale memory, superseded ADRs without successor, ambiguous names, orphans. Returns a count line, ERROR rows and per-code WARN/INFO counts; detailed lists every finding.",
+            "description": "Vault health against AGENTS.md rules: frontmatter, line caps, broken links, stale memory, superseded ADRs without successor, ambiguous names. Returns a count line, ERROR rows and per-code WARN/INFO counts; detailed lists every finding.",
             "inputSchema": {
                 "type": "object",
                 "required": [],
@@ -112,7 +112,7 @@ pub fn tool_list() -> Value {
         }),
         json!({
             "name": "hive_skill",
-            "description": "Returns the best installed skill's instructions for a task, or a no-match line. Local only; remote install is CLI-only.",
+            "description": "Returns the best installed skill's instructions for a task, or a no-match line. Local only.",
             "inputSchema": {
                 "type": "object",
                 "required": ["task"],

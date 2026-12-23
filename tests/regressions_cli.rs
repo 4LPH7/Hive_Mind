@@ -1,7 +1,9 @@
 //! One test per bug found in the 2.15.1 review, each run against the real binary in a throwaway vault. Bugs that need
 //! a database connection have theirs next to the code: `index_tests.rs`, `codex/tests.rs`, `mcp.rs`. So do the secret
-//! search (`secrets.rs`) and the graph's view of changed files (`graph_impact_tests.rs`).
+//! search (`secrets.rs`) and the graph's view of changed files (`graph_impact_tests.rs`). The last tests here are for
+//! safety claims in README.md that had none; SECURITY.md lists the tests behind every claim.
 
+use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -126,11 +128,11 @@ impl Lab {
             .collect()
     }
 
-    /// The text `hive serve` answers one tool call with.
-    fn mcp(&self, tool: &str, args: serde_json::Value) -> String {
+    /// What `hive serve` answers one request with.
+    fn rpc(&self, method: &str, params: serde_json::Value) -> serde_json::Value {
         use std::io::Write;
-        let call = serde_json::json!({"jsonrpc": "2.0", "id": 1, "method": "tools/call",
-            "params": {"name": tool, "arguments": args}});
+        let call =
+            serde_json::json!({"jsonrpc": "2.0", "id": 1, "method": method, "params": params});
         let mut server = self
             .hive(&["serve"])
             .stdin(Stdio::piped())
@@ -139,8 +141,15 @@ impl Lab {
             .unwrap();
         writeln!(server.stdin.take().unwrap(), "{call}").unwrap();
         let out = server.wait_with_output().unwrap();
-        let reply: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
-        let text = &reply["result"]["content"][0]["text"];
+        let mut reply: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+        reply["result"].take()
+    }
+
+    /// The text of one tool call.
+    fn mcp(&self, tool: &str, args: serde_json::Value) -> String {
+        let params = serde_json::json!({"name": tool, "arguments": args});
+        let result = self.rpc("tools/call", params);
+        let text = &result["content"][0]["text"];
         text.as_str().unwrap().to_string()
     }
 
@@ -164,6 +173,20 @@ fn output(cmd: &mut Command) -> (bool, String) {
         out.status.success(),
         String::from_utf8_lossy(&text).into_owned(),
     )
+}
+
+/// Every file under a folder with its content.
+fn files(dir: &Path) -> BTreeMap<PathBuf, Vec<u8>> {
+    let mut found = BTreeMap::new();
+    for entry in fs::read_dir(dir).unwrap() {
+        let path = entry.unwrap().path();
+        if path.is_dir() {
+            found.append(&mut files(&path));
+        } else {
+            found.insert(path.clone(), fs::read(&path).unwrap());
+        }
+    }
+    found
 }
 
 /// A file of this repo, with `\n` line ends also in a Windows checkout.
@@ -1309,4 +1332,274 @@ fn test_warnings_survive_a_deleted_index() {
     assert!(traces.contains("the wombat lock deadlocks"), "{traces}");
     let (_, pack) = lab.run(&["context", "demo", "wombat lock"]);
     assert!(pack.contains("the wombat lock deadlocks"), "{pack}");
+}
+
+/// Safety claim: MCP only reads. Every tool there is gets called, and no file of the vault or the project changes.
+#[test]
+fn test_mcp_tools_change_no_file_of_yours() {
+    let lab = Lab::new("readonly");
+    lab.note(
+        "projects/demo/_memory.md",
+        "project-memory",
+        "demo",
+        "active",
+        "# demo\n\n## What it is\nA gearbox.",
+    );
+    lab.prove("Grease the gearbox before the first test drive of the season");
+    lab.write("projects/demo/src/gear.rs", "fn gear() {}\n");
+    lab.git("projects/demo", &["add", "src"]);
+    lab.git("projects/demo", &["commit", "-qm", "gear"]);
+    lab.write("projects/demo/src/gear.rs", "fn gear() -> u8 { 1 }\n");
+    let graph = r#"{"nodes": [{"id": "g", "label": "gear", "file_type": "code", "source_file": "src/gear.rs", "source_location": "L1"}], "links": [], "built_at_commit": "0000000"}"#;
+    lab.write("projects/demo/graphify-out/graph.json", graph);
+
+    let calls = [
+        (
+            "hive_context",
+            serde_json::json!({"project": "demo", "task": "grease the gearbox", "rewrites": ["gearbox grease"]}),
+        ),
+        (
+            "hive_search",
+            serde_json::json!({"query": "gearbox", "detail": "detailed"}),
+        ),
+        (
+            "hive_graph",
+            serde_json::json!({"repo": "demo", "query": "gear"}),
+        ),
+        (
+            "hive_graph",
+            serde_json::json!({"repo": "demo", "mode": "architecture"}),
+        ),
+        (
+            "hive_graph",
+            serde_json::json!({"repo": "demo", "mode": "impact"}),
+        ),
+        ("hive_skill", serde_json::json!({"task": "gearbox"})),
+        ("hive_status", serde_json::json!({})),
+        ("hive_lint", serde_json::json!({"detail": "detailed"})),
+    ];
+    let list = lab.rpc("tools/list", serde_json::json!({}));
+    for tool in list["tools"].as_array().unwrap() {
+        let tried = calls.iter().any(|(name, _)| tool["name"] == *name);
+        assert!(tried, "call this tool here too: {}", tool["name"]);
+    }
+
+    let yours = || {
+        let mut all = files(&lab.root.join("vault"));
+        all.append(&mut files(&lab.root.join("projects")));
+        all
+    };
+    let before = yours();
+    for (tool, args) in calls {
+        let answer = lab.mcp(tool, args.clone());
+        assert!(!answer.is_empty(), "{tool} {args}");
+        let after = yours();
+        let changed = after
+            .iter()
+            .filter(|(path, text)| before.get(*path) != Some(*text));
+        let changed: Vec<_> = changed.map(|(path, _)| path).collect();
+        assert!(
+            changed.is_empty() && after.len() == before.len(),
+            "{tool} {args} changed {changed:?}"
+        );
+    }
+}
+
+/// Safety claim: no model requests and no listening port. hive has no code that could open a connection. Of the
+/// programs it starts, only `npx` does, and `test_cli_hive_skill_never_installs_by_default` shows when.
+#[test]
+fn test_hive_has_no_network_code() {
+    let repo = Path::new(env!("CARGO_MANIFEST_DIR"));
+    for (path, text) in files(&repo.join("src")) {
+        let text = String::from_utf8_lossy(&text);
+        for api in ["std::net", "os::unix::net", "TcpStream", "UdpSocket"] {
+            assert!(!text.contains(api), "{} uses {api}", path.display());
+        }
+    }
+    let network = [
+        "async-std",
+        "attohttpc",
+        "curl",
+        "h2",
+        "hf-hub",
+        "http",
+        "hyper",
+        "isahc",
+        "minreq",
+        "mio",
+        "native-tls",
+        "openssl",
+        "quinn",
+        "reqwest",
+        "rustls",
+        "smol",
+        "socket2",
+        "tiny_http",
+        "tokio",
+        "tungstenite",
+        "ureq",
+    ];
+    let lock = repo_file("Cargo.lock");
+    let crates = lock.lines().filter_map(|l| l.strip_prefix("name = "));
+    let used: Vec<&str> = crates
+        .map(|name| name.trim_matches('"'))
+        .filter(|name| network.contains(name))
+        .collect();
+    assert!(used.is_empty(), "{used:?} can open connections");
+}
+
+/// Safety claim: a query cannot inject search syntax. Read as FTS5 syntax, each of these would fail or miss the note.
+#[test]
+fn test_search_syntax_in_a_query_is_plain_text() {
+    let lab = Lab::new("syntax");
+    let body = "# Gearbox\n\nThe gearbox has a clutch.";
+    lab.note(
+        "projects/demo/notes/gear.md",
+        "note",
+        "demo",
+        "active",
+        body,
+    );
+    for query in [
+        "gearbox NOT clutch",
+        "gearbox AND wheel",
+        "NEAR(gearbox wheel, 1)",
+        "wheel: gearbox",
+        "{wheel}: gearbox",
+        "gearbox\"",
+        "(gearbox",
+        "gearbox' OR 1=1 --",
+    ] {
+        let (ok, found) = lab.run(&["search", query]);
+        assert!(
+            ok && found.contains("projects/demo/notes/gear.md"),
+            "{query}: {found}"
+        );
+    }
+}
+
+/// Safety claim: a project or repo name cannot lead out of the configured folders, as a path or through a link.
+#[test]
+fn test_names_do_not_lead_out_of_your_folders() {
+    let lab = Lab::new("outside");
+    let graph = format!(r#"{{"nodes":{GRAPH_NODES},"links":[]}}"#);
+    for repo in ["projects/demo", "outside/secret"] {
+        lab.write(&format!("{repo}/graphify-out/graph.json"), &graph);
+    }
+    #[cfg(unix)]
+    std::os::unix::fs::symlink(
+        lab.root.join("outside/secret"),
+        lab.root.join("projects/linked"),
+    )
+    .unwrap();
+    let path = |rel: &str| lab.root.join(rel).display().to_string();
+    let outside = [
+        path("outside/secret"),
+        path("projects/../outside/secret"),
+        "../outside/secret".to_string(),
+        "secret".to_string(),
+        "..".to_string(),
+        "linked".to_string(),
+    ];
+    let symbols = |repo: &str| {
+        let args = serde_json::json!({"repo": repo, "query": "parse invoice"});
+        lab.mcp("hive_graph", args)
+    };
+    assert!(symbols("demo").contains("parse_invoice"));
+    for repo in outside {
+        let said = symbols(&repo);
+        assert!(said.contains("no repo folder matching"), "{repo}: {said}");
+    }
+
+    lab.write("outside/_memory.md", "# outside\n\n## What it is\nA plan.");
+    for project in ["../../outside", "demo/../../../outside", ".."] {
+        let said = lab.mcp("hive_context", serde_json::json!({"project": project}));
+        assert!(
+            said.contains("bad slug") && !said.contains("A plan."),
+            "{project}: {said}"
+        );
+    }
+}
+
+/// Safety claim: an edited codex is a lint error, shows in `hive audit`, and is no longer passed to agents.
+#[test]
+fn test_an_edited_record_is_reported_and_no_longer_used() {
+    let lab = Lab::new("sealed");
+    let record = r#"{"goal": "grease the gearbox", "outcome": "done: it runs quietly", "files": ["src/gear.rs"],
+        "dead_ends": [], "invariants": [], "open_threads": ["order more grease for the gearbox"]}"#;
+    lab.write("record.json", record);
+    let path = lab.root.join("record.json");
+    let (ok, said) = lab.run(&["codex", "write", "demo", path.to_str().unwrap()]);
+    assert!(ok, "{said}");
+    let written = files(&lab.root.join("vault/codices"));
+    let codex = written.keys().next().unwrap();
+    let stem = codex.file_stem().unwrap().to_str().unwrap();
+    let look = || {
+        let tampered = lab
+            .lint_errors()
+            .iter()
+            .any(|e| e.contains("codex-tampered") && e.contains(stem));
+        let task =
+            serde_json::json!({"project": "demo", "task": "grease the parts in src/gear.rs"});
+        (
+            tampered,
+            lab.run(&["audit", stem]).1,
+            lab.mcp("hive_context", task),
+        )
+    };
+
+    let (tampered, audit, context) = look();
+    assert!(!tampered && audit.contains("integrity: ok"), "{audit}");
+    assert!(context.contains("order more grease"), "{context}");
+
+    let text = fs::read_to_string(codex).unwrap();
+    fs::write(codex, text.replace("order more grease", "order no grease")).unwrap();
+    let (tampered, audit, context) = look();
+    assert!(tampered && audit.contains("was edited"), "{audit}");
+    assert!(!context.contains("order no grease"), "{context}");
+}
+
+/// SECURITY.md names the tests behind every row of README.md's safety table. A claim without a test fails here, and so
+/// does a test that was renamed or removed.
+#[test]
+fn test_every_safety_claim_names_its_tests() {
+    let table = |file: &str, heading: &str| -> Vec<(String, String)> {
+        let text = repo_file(file);
+        let (_, section) = text.split_once(heading).expect(heading);
+        let rows = section
+            .lines()
+            .skip_while(|l| !l.starts_with('|'))
+            .take_while(|l| l.starts_with('|'));
+        rows.skip(2)
+            .map(|row| {
+                let (threat, rest) = row.trim_matches('|').split_once('|').unwrap();
+                (threat.trim().to_string(), rest.trim().to_string())
+            })
+            .collect()
+    };
+    let claims = table("README.md", "\n## Safety model\n");
+    let tested = table("SECURITY.md", "\n## The test behind every claim\n");
+    let threats = |rows: &[(String, String)]| -> Vec<String> {
+        rows.iter().map(|(threat, _)| threat.clone()).collect()
+    };
+    assert_eq!(threats(&claims), threats(&tested));
+
+    let repo = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let mut code = String::new();
+    for dir in ["src", "tests"] {
+        for (path, text) in files(&repo.join(dir)) {
+            if path.extension().is_some_and(|e| e == "rs") {
+                let text = String::from_utf8(text).unwrap();
+                code.extend(text.lines().flat_map(|l| [l.trim(), "\n"]));
+            }
+        }
+    }
+    for (threat, tests) in &tested {
+        let names: Vec<&str> = tests.split('`').skip(1).step_by(2).collect();
+        assert!(!names.is_empty(), "no test for: {threat}");
+        for name in names {
+            let test = format!("#[test]\nfn {name}(");
+            assert!(code.contains(&test), "{threat}: there is no test {name}");
+        }
+    }
 }
