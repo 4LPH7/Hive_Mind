@@ -1,0 +1,153 @@
+/* Flat ink on flat colour: violet, black, lilac, white. No gradients, no glow, no shadows, no cards. The black mass is the
+   memory. creature.js draws it, and where that cannot run the plain black shapes marked `:not(.alive)` stand in for it. */
+@font-face{font-family:"Erica One";src:url(fonts/erica-one.woff) format("woff");font-display:swap}
+@font-face{font-family:"National Park";src:url(fonts/national-park.woff) format("woff");font-weight:400;font-display:swap}
+@font-face{font-family:"National Park";src:url(fonts/national-park-bold.woff) format("woff");font-weight:700;font-display:swap}
+:root{
+  color-scheme:only light;
+  --violet:#6d28ff; --ink:#0a0610; --lilac:#d9c8ff; --white:#fff;
+  --big:"Erica One","Arial Black",sans-serif;
+  --text:"National Park","Segoe UI",sans-serif;
+  --code:"Cascadia Code",Consolas,monospace;
+  --edge:clamp(20px,5vw,80px);
+  --gap:clamp(28px,4.6vw,76px);
+  --out:cubic-bezier(.2,0,0,1);
+}
+*{box-sizing:border-box}
+html{scroll-behavior:smooth;scrollbar-color:var(--ink) var(--lilac)}
+body{margin:0;background:var(--ink);color:var(--white);font:400 18px/1.5 var(--text);-webkit-text-size-adjust:100%}
+h1,h2,h3,p,ol,ul,dl,dd,figure,pre,fieldset,legend{margin:0;padding:0;border:0}
+ol,ul{list-style:none}
+h1,h2{font:400 1em/.98 var(--big);text-wrap:balance}
+h1{font-size:clamp(42px,7.35vw,132px)}
+h2{font-size:clamp(36px,4.7vw,80px)}
+h3{font:700 clamp(21px,1.75vw,26px)/1.25 var(--text)}
+p{text-wrap:pretty}
+a{color:inherit;text-underline-offset:.2em;text-decoration-thickness:2px}
+a:hover{text-decoration-thickness:4px}
+pre,code{font-family:var(--code);font-size:16px}
+pre{white-space:pre-wrap;overflow-wrap:anywhere;line-height:1.55}
+::selection{background:var(--ink);color:var(--white)}
+:focus-visible{outline:3px solid currentColor;outline-offset:4px;border-radius:2px}
+.skip{position:absolute;left:-9999px}
+.skip:focus{left:16px;top:12px;z-index:9;background:var(--ink);color:var(--white);padding:12px 16px}
+
+.get,button{display:block;width:max-content;max-width:100%;font:400 24px/1 var(--big);background:var(--ink);color:var(--white);border:0;border-radius:0;padding:20px 26px 21px;text-decoration:none;cursor:pointer;transition:background-color .15s var(--out),color .15s var(--out),scale .15s var(--out)}
+.get:hover,button:hover{background:var(--white);color:var(--ink)}
+.get:active,button:active{scale:.96}
+button:disabled{background:none;color:var(--ink);box-shadow:inset 0 0 0 2px var(--ink);cursor:not-allowed;scale:none}
+
+/* ---------------------------------------------------------------- the first screen */
+.hero{position:relative;isolation:isolate;overflow:clip;background:var(--violet);display:grid;grid-template-columns:minmax(0,4.1fr) minmax(0,2.9fr) minmax(0,4.2fr);grid-template-rows:auto auto 1fr;column-gap:var(--gap);padding:0 var(--edge) 132px;min-height:min(100svh,1040px)}
+#creature,.strike{position:absolute;inset:0;width:100%;height:100%;z-index:-1;pointer-events:none}
+#bolt{fill:var(--white);opacity:0}
+.hero nav{grid-column:1/-1;display:flex;flex-wrap:wrap;gap:0 30px;align-items:center;min-height:84px}
+.hero nav a{text-decoration:none;font-weight:700;padding:12px 0}
+.hero nav a:hover{text-decoration:underline;text-decoration-thickness:3px}
+.name{font:400 28px/1 var(--big);margin-right:auto}
+.hero h1{grid-column:1/-1;margin:clamp(12px,2.4vw,36px) 0 clamp(30px,4vw,64px)}
+.pitch{max-width:34ch}
+.pitch .get{margin:28px 0 14px}
+.alive .hero .get:hover{background:var(--ink);color:var(--white)}
+.hosts legend,.carry figcaption{font-weight:700;margin-bottom:10px}
+.hosts label{display:block;position:relative;width:max-content;font:400 clamp(27px,2.4vw,38px)/1 var(--big);padding:11px 0;cursor:pointer}
+.hosts input{position:absolute;opacity:0;width:1px;height:1px}
+.hosts span{display:block;padding:2px 4px}
+.hosts label:hover input:not(:checked)+span{text-decoration:underline;text-decoration-thickness:4px;text-underline-offset:.14em}
+.hosts input:focus-visible+span{outline:3px solid var(--white);outline-offset:6px;border-radius:2px}
+.carry{align-self:center;justify-self:end;width:min(100%,400px)}
+.alive .carry{margin:0 14px 0 0}
+html:not(.alive) .hosts input:checked+span{background:var(--ink)}
+html:not(.alive) .carry{background:var(--ink);padding:26px 28px}
+
+/* ---------------------------------------------------------------- the folder */
+.folder{background:var(--ink);display:grid;grid-template-columns:minmax(0,5fr) minmax(0,2.4fr) minmax(0,4.2fr);column-gap:var(--gap);align-items:end;padding:clamp(64px,8vw,128px) var(--edge) clamp(72px,9vw,150px)}
+.say>*+*{margin-top:22px}
+.say p{max-width:46ch}
+.folder h2{max-width:11ch}
+.tree{color:var(--lilac);white-space:pre;overflow-x:auto}
+.tree b{color:var(--white);font-weight:400;text-decoration:underline;text-decoration-thickness:2px;text-underline-offset:5px}
+.paper pre{background:var(--lilac);color:var(--ink);padding:30px 32px 34px}
+.paper figcaption{font-size:16px;margin-top:12px;color:var(--lilac)}
+
+/* ---------------------------------------------------------------- doubt */
+.doubt{--full:330px;background:var(--violet);display:grid;grid-template-columns:minmax(0,5fr) minmax(0,7fr);column-gap:var(--gap);padding:0 var(--edge) clamp(72px,9vw,140px)}
+.fade{position:relative;grid-column:1/-1;padding-top:26px;margin:0 calc(var(--edge)*-1);padding-inline:var(--edge)}
+.fade canvas{position:absolute;inset:0;width:100%;height:100%;pointer-events:none}
+.fade ol{position:relative;display:grid;grid-template-columns:repeat(4,minmax(0,1fr));margin-left:calc((100% - var(--gap))*5/12 + var(--gap));min-height:calc(var(--full) + 96px)}
+.fade li{padding-top:calc(var(--w)*var(--full) + 18px)}
+.fade b{display:block}
+html:not(.alive) .fade li{background:linear-gradient(var(--ink),var(--ink)) 18px 0/56px calc(var(--w)*var(--full)) no-repeat}
+html:not(.alive) .fade{border-top:26px solid var(--ink);padding-top:0}
+.doubt>.say{margin-top:calc(-1*(var(--full) - 60px));grid-column:1}
+.doubt h2{max-width:9ch}
+.backing{grid-column:1/-1;margin-top:clamp(56px,7vw,110px);display:grid;grid-template-columns:subgrid;grid-template-rows:auto auto 1fr;row-gap:18px}
+.backing>*{grid-column:1;max-width:40ch}
+.backing .proof{grid-column:2;grid-row:1/4;max-width:none}
+.proof pre{font-size:clamp(18px,1.8vw,28px);line-height:1.42;margin-bottom:26px}
+.proof div{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:4px 24px;padding:14px 0;border-top:2px solid var(--white)}
+.proof dt{font-weight:700}
+
+/* ---------------------------------------------------------------- install */
+.install{position:relative;isolation:isolate;background:var(--lilac);color:var(--ink);display:grid;grid-template-columns:minmax(0,5fr) minmax(0,6fr);column-gap:calc(var(--gap)*1.6);align-items:start;padding:clamp(64px,8vw,128px) var(--edge) clamp(190px,17vw,270px)}
+#floor{position:absolute;left:0;bottom:0;width:100%;height:150px;z-index:-1;pointer-events:none}
+.steps ol{counter-reset:step;margin:clamp(28px,3vw,44px) 0 36px}
+.steps li{counter-increment:step;position:relative;padding:10px 0 10px 62px;max-width:46ch}
+.steps li::before{content:counter(step);position:absolute;left:0;top:8px;font:400 44px/1 var(--big);color:var(--violet)}
+.steps .get{margin-bottom:18px}
+.steps p{max-width:46ch}
+form h3{margin-bottom:8px}
+form>label:not(.tick){display:block;font-weight:700;margin-top:18px}
+form input[type=text]{display:block;width:100%;height:50px;margin-top:6px;padding:0 14px;font:16px var(--code);color:var(--ink);background:var(--white);border:2px solid var(--ink);border-radius:0}
+form input[type=text]::placeholder{color:#6a6075;opacity:1}
+form input[aria-invalid=true]{outline:3px solid var(--violet);outline-offset:0}
+form fieldset{margin:24px 0 10px}
+form legend{font-weight:700;margin-bottom:6px}
+.picks{display:flex;flex-wrap:wrap;gap:0 26px}
+.tick{display:inline-flex;align-items:center;gap:10px;min-height:44px;cursor:pointer}
+.tick input{appearance:none;flex:none;width:22px;height:22px;margin:0;border:2px solid var(--ink);background:var(--white);cursor:pointer;display:grid;place-content:center}
+.tick input::before{content:"";width:12px;height:12px;background:var(--white);clip-path:polygon(0 52%,16% 36%,38% 60%,84% 8%,100% 22%,40% 92%)}
+.tick input:checked{background:var(--ink)}
+#command{background:var(--ink);color:var(--white);padding:22px 24px;margin:16px 0;min-height:96px}
+#feedback{min-height:1.5em;margin-top:12px;font-weight:700}
+
+/* ---------------------------------------------------------------- the end */
+footer{background:var(--ink);display:grid;grid-template-columns:minmax(0,5fr) minmax(0,7fr);gap:clamp(36px,5vw,72px) var(--gap);padding:clamp(40px,5vw,80px) var(--edge) 48px}
+footer h2{max-width:9ch}
+footer li{padding:14px 0;border-top:2px solid var(--violet);max-width:62ch}
+footer nav{grid-column:1/-1;display:flex;flex-wrap:wrap;gap:4px 30px}
+footer nav a{padding:10px 0;font-weight:700}
+footer>p{grid-column:1/-1;font-size:16px;color:var(--lilac);max-width:96ch}
+
+@media(max-width:1100px){
+  .folder{grid-template-columns:minmax(0,1fr) minmax(0,1fr);row-gap:48px}
+  .folder .say{grid-column:1/-1}
+  .folder h2{max-width:none}
+}
+@media(max-width:860px){
+  .hero{display:block;min-height:0;padding-bottom:44px}
+  .hero nav{gap:0 22px;min-height:70px}
+  .hero nav a[href="#doubt"],.hero nav a[href="playground/"]{display:none}
+  .pitch{max-width:none}
+  .hosts{margin-top:46px}
+  .carry,.alive .carry{width:auto;margin:112px 0 0}
+  .doubt,.install,footer{display:block}
+  .doubt{--full:230px}
+  .fade ol{margin-left:0;font-size:16px;line-height:1.3}
+  .fade li{padding-right:8px}
+  .doubt>.say{margin-top:12px}
+  .doubt h2{max-width:none}
+  .backing{display:block}
+  .backing>*+*{margin-top:16px}
+  .install form{margin-top:72px}
+  footer>*+*{margin-top:30px}
+}
+@media(max-width:600px){
+  .get,button{font-size:21px;padding:18px 20px 19px}
+  .folder{display:block}
+  .folder>*+*{margin-top:40px}
+  .paper pre{padding:22px 20px 26px}
+  .proof div{grid-template-columns:1fr}
+}
+@media(prefers-reduced-motion:reduce){html{scroll-behavior:auto}*{transition-duration:.01ms!important}}
+@media(forced-colors:active){#creature,.strike,.fade canvas,#floor{display:none}}
