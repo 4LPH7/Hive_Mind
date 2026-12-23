@@ -136,8 +136,15 @@ fn enforce_cap(
         .filter(|b| !fresh.contains(&b.id))
         .map(|b| {
             let rec = meta.get(&b.id);
+            // nobody has judged a lesson without a record yet: it keeps the rank it had before 3.0 until
+            // `hive ace approve`, or the first ADD after an update would delete it
+            let unjudged = rec.is_none_or(crate::quorum::Meta::unknown);
             (
-                rank(crate::quorum::state_of(meta, &b.id)),
+                if unjudged {
+                    rank("canonical")
+                } else {
+                    rank(crate::quorum::state_of(meta, &b.id))
+                },
                 rec.map(crate::quorum::score).unwrap_or(0.0),
                 b.helpful - b.harmful,
                 rec.map(|r| r.origin_ts).unwrap_or(0),

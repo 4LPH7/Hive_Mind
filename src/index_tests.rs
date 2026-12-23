@@ -669,3 +669,49 @@ fn test_a_long_question_is_searched_by_its_rarest_pieces() {
     drop(idx);
     let _ = fs::remove_dir_all(&dir);
 }
+
+/// While another process holds the lock, only the first call of a request waits for it.
+#[test]
+fn test_a_slow_failed_refresh_is_not_repeated_at_once() {
+    let root = std::env::temp_dir().join(format!("hive-busy-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&root);
+    fs::create_dir_all(&root).unwrap();
+    let db = root.join("t.sqlite");
+    let mut idx = Index::new(Some(root.clone()), Some(db.clone())).unwrap();
+    idx.conn
+        .busy_timeout(std::time::Duration::from_millis(1200))
+        .unwrap();
+    let other = Connection::open(&db).unwrap();
+    other.execute_batch("BEGIN IMMEDIATE").unwrap();
+    let first = idx.refresh(false).unwrap_err();
+    let start = Instant::now();
+    assert_eq!(idx.refresh(false).unwrap_err(), first, "still an error");
+    assert!(start.elapsed().as_millis() < 600, "{:?}", start.elapsed());
+    other.execute_batch("ROLLBACK").unwrap();
+    assert!(idx.refresh(true).is_ok(), "a forced refresh always tries");
+    assert!(idx.refresh(false).is_ok());
+    drop((idx, other));
+    let _ = fs::remove_dir_all(&root);
+}
+
+/// SQLite found damage that did not change the file's time or size: the stamp of the last check must not hide it.
+#[test]
+fn test_recover_does_not_trust_the_stamp() {
+    let root = std::env::temp_dir().join(format!("hive-stamp-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&root);
+    fs::create_dir_all(&root).unwrap();
+    let mut idx = Index::new(Some(root.clone()), Some(root.join("a.sqlite"))).unwrap();
+    let bad = root.join("b.sqlite");
+    fs::write(
+        &bad,
+        [b"SQLite format 3\x00".as_slice(), &[0xff; 4096]].concat(),
+    )
+    .unwrap();
+    let stamp = format!("{:?}", db::stat_key(&fs::metadata(&bad).unwrap()));
+    fs::write(root.join("b.sqlite.checked"), stamp).unwrap();
+    idx.requested = Some(bad);
+    idx.recover().unwrap();
+    assert!(idx.refresh(true).is_ok());
+    drop(idx);
+    let _ = fs::remove_dir_all(&root);
+}

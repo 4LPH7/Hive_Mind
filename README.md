@@ -27,8 +27,8 @@ folders. You need no administrator rights. With Node.js, one line opens the same
 npx --yes https://github.com/4LPH7/Hive_Mind/releases/download/v3.0.0/hive-setup.tgz
 ```
 
-**Linux x64 and macOS on Apple silicon:** there is [a download](docs/setup.md#linux-and-macos) too. Everything else
-[builds from source](docs/setup.md#build-and-verify).
+**Linux and macOS:** no downloads, and I only work on Windows. Hive [builds from source](docs/setup.md#linux-and-macos) there,
+and contributors who want to look after either one are welcome.
 
 [Check a download](docs/setup.md#verify-a-download) · [All setup options](docs/setup.md) ·
 [Upgrade](docs/setup.md#upgrade) · [Uninstall](docs/setup.md#uninstall)
@@ -36,10 +36,10 @@ npx --yes https://github.com/4LPH7/Hive_Mind/releases/download/v3.0.0/hive-setup
 ## Connect an agent
 
 The installer prints the settings for your client and changes none of its files. For <img src="assets/readme/logos/claude.svg" height="14" alt="">
-**Claude Code** it is one command (without `.exe` on Linux and macOS):
+**Claude Code** it is one command:
 
 ```powershell
-claude mcp add hive -- "$HOME/.local/share/hive/bin/hive.exe" serve
+claude mcp add --scope user hive -- "$HOME/.local/share/hive/bin/hive.exe" serve
 ```
 
 <img src="assets/readme/logos/codex.svg" height="14" alt=""> **Codex**, <img src="assets/readme/logos/antigravity.svg" height="14" alt=""> **Antigravity**, Cursor, TRAE, VS Code and others need

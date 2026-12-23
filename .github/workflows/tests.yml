@@ -41,6 +41,8 @@ jobs:
 
   rust-arch:
     name: rust (archlinux)
+    # Windows is the supported platform. This shows contributors what breaks here, and stops neither a merge nor a release.
+    continue-on-error: true
     runs-on: ubuntu-latest
     timeout-minutes: 45
     container:
@@ -125,6 +127,8 @@ jobs:
 
   rust-macos:
     name: rust (macos)
+    # Windows is the supported platform. This shows contributors what breaks here, and stops neither a merge nor a release.
+    continue-on-error: true
     runs-on: macos-latest
     timeout-minutes: 45
     steps:

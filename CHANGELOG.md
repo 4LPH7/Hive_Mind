@@ -41,7 +41,7 @@ new `PostToolUse` entry it gets no ACE checkpoints. Antigravity and VS Code read
 - The installer prints the current settings for Antigravity (`~/.gemini/config/mcp_config.json`) and VS Code
   (`~/.copilot/mcp-config.json`). VS Code removes the mode that reads `.vscode/mcp.json` in February 2027.
 - A lesson without a state record is unproven instead of canonical. `hive ace approve <scope> --yes` accepts the lessons
-  of an old playbook.
+  of an old playbook. Until then they keep their place when a playbook is full.
 - One delta is one vote `helpful` and one `harmful` per lesson, whatever number it gives, and `"remove"` needs a
   `"reason"`, which `hive audit <id>` shows.
 - The ledger's default place is `~/.local/state/hive` instead of `~/.cache/hive`, outside Windows. A ledger in the old
@@ -52,6 +52,8 @@ new `PostToolUse` entry it gets no ACE checkpoints. Antigravity and VS Code read
   loses a conflict is not hidden. The performance table is measured again.
 - The README fits on one page. All tools and commands are in `docs/commands.md`, measurements in `docs/performance.md`,
   and the safety model in `SECURITY.md`.
+- Windows is the supported platform. Linux and macOS build from source and need contributors: their CI results are shown,
+  but block nothing.
 - CI runs with a read-only token and actions pinned to a commit. It also tests macOS, the Windows installer and the
   5 ms limit for session start.
 
@@ -68,8 +70,7 @@ new `PostToolUse` entry it gets no ACE checkpoints. Antigravity and VS Code read
 - `hive_context` names every part that is missing from the pack and why, with the budget that would fit it.
 - Lint codes `unreadable`, `trust-file-damaged`, `lesson-id-twice`, `lesson-unrecorded`, `lesson-unread` and
   `link-outside-vault`.
-- Downloads for Linux x64 and macOS on Apple silicon. GitHub builds every release file from the tag and signs which
-  commit it came from. The setup guide says how to check that.
+- GitHub builds every release file from the tag and signs which commit it came from. The setup guide says how to check that.
 - `SECURITY.md`: how to report a problem, the safety model with the tests behind every row, and what hive does not
   protect against.
 - 50 public questions about 48 made-up notes to measure search, and `tools/bench_scale.py` to measure speed.
@@ -126,6 +127,10 @@ new `PostToolUse` entry it gets no ACE checkpoints. Antigravity and VS Code read
 - Loops of links no longer list notes many times over or hang `hive status` and `hive lint`.
 - The ratchet gate and `hive graph --mode impact` see renamed files and names that are not ASCII.
 - A damaged `_conflicts.md` no longer makes `hive ace apply` report a failure after it has saved.
+- While another process holds the index, a request waits for it once instead of once per search.
+- An index that SQLite reports as damaged is rebuilt even when its last check had passed.
+- A key in another section of `config.toml` no longer sets `vault`, `projects`, `db` or `ledger`. They belong at the top or
+  under `[hive]`.
 
 ### Removed
 - The `hive_skill` tool and the `hive skill` command. Hive is a memory, and Claude Code and Codex load skills themselves.

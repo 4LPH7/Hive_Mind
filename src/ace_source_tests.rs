@@ -164,3 +164,49 @@ fn test_invented_and_uppercase_shas_are_refused() {
     assert_eq!(commit_found(&vault, &projects, "global", &sha), Ok(()));
     let _ = std::fs::remove_dir_all(&base);
 }
+
+/// A full playbook from before 2.7: its unrecorded lessons used to rank as canonical in the cap. They must not become
+/// the first to go before the owner had a chance to run `hive ace approve`, not even after a tag gave them a record.
+#[test]
+fn test_cap_keeps_lessons_without_a_record_over_scouts() {
+    let mut sections: HashMap<String, Vec<Bullet>> = SECTIONS
+        .iter()
+        .map(|&(name, _)| (name.to_string(), Vec::new()))
+        .collect();
+    let mut meta = crate::quorum::MetaMap::new();
+    for i in 1..=MAX_BULLETS {
+        let id = format!("pit-{i:05}");
+        if i <= 2 {
+            let mut scout = crate::quorum::Meta::unrecorded(&id);
+            scout.origin_session = "s".into();
+            meta.insert(id.clone(), scout);
+        } else if i == 3 {
+            meta.insert(id.clone(), crate::quorum::Meta::unrecorded(&id));
+        }
+        sections.entry("pitfalls".into()).or_default().push(Bullet {
+            content: format!("lesson {i}"),
+            id,
+            seen: 1,
+            updated: Some("2026-11-01".into()),
+            explicit_updated: None,
+            helpful: i64::from(i <= 2),
+            harmful: 0,
+        });
+    }
+    let ops = parse_delta(
+        r#"{"add":[{"section":"strategies","content":"fresh rule for widget caches"},
+                   {"section":"commands","content":"another thing about pumps"}]}"#,
+    )
+    .unwrap();
+    apply_reserving(
+        &mut sections,
+        &ops,
+        &meta,
+        &mut vec![],
+        &mut Default::default(),
+    )
+    .unwrap();
+    let ids: Vec<&str> = sections["pitfalls"].iter().map(|b| b.id.as_str()).collect();
+    assert_eq!(ids.len(), MAX_BULLETS - 2);
+    assert_eq!(ids[0], "pit-00003", "the two recorded scouts went first");
+}
