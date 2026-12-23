@@ -79,7 +79,8 @@ pub fn candidates(vault: &Path, scope: &str) -> Result<Vec<Candidate>, String> {
 /// task-term overlap as a multiplier, ties by id; with a task, bullets sharing no content word with it are
 /// dropped, except the PINNED_GLOBAL best global ones. Then ADR 0011 decision 5: EXPLORE_SLOTS slots go to
 /// the best deterministic UCB score over the last 14 days of exposures (`exposure::explore`). The one
-/// selection used by hooks, `ace show` and `hive_context`.
+/// selection used by hooks, `ace show` and `hive_context`. The section of a lesson that is not injectable yet ends
+/// in `, UNVERIFIED`, so a reader can tell a proven lesson from one session's claim.
 pub fn select(
     vault: &Path,
     ledger: &Path,
@@ -179,7 +180,14 @@ pub fn select_at(
         .into_iter()
         .chain(refill)
         .chain(explored)
-        .map(|c| (c.scope, c.section, c.bullet))
+        .map(|c| {
+            let section = if crate::quorum::injectable(&c.state) {
+                c.section
+            } else {
+                format!("{}, UNVERIFIED", c.section)
+            };
+            (c.scope, section, c.bullet)
+        })
         .collect()
 }
 

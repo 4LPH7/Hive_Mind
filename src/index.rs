@@ -267,7 +267,6 @@ impl Index {
                 }
             }
         }
-        self.last_refresh = Some(now);
 
         let known = db::known_notes(&self.conn)?;
         // F5: a long note counts as indexed only with this chunker's mark for its sha (2.10 rewrites it whole)
@@ -372,13 +371,7 @@ impl Index {
                     .to_string()
             };
 
-            let project = if let Some(p) = meta.get("project") {
-                p.clone()
-            } else if rel.starts_with("projects/") {
-                rel.split('/').nth(1).unwrap_or("").to_string()
-            } else {
-                String::new()
-            };
+            let project = crate::note::project_of(&rel, meta.get("project"));
 
             let ntype = meta
                 .get("type")
@@ -423,6 +416,7 @@ impl Index {
         tx.commit().map_err(|e| e.to_string())?;
         #[cfg(feature = "semantic")]
         self.embed_missing()?;
+        self.last_refresh = Some(now);
         Ok(changed)
     }
 
@@ -553,9 +547,10 @@ impl Index {
         scope: &str,
     ) -> Result<Vec<Hit>, String> {
         let limit = limit.min(MAX_SEARCH_LIMIT);
-        match self.search_inner(query, project, limit, scope) {
+        let project = crate::common::slugify(project); // as the index stores it
+        match self.search_inner(query, &project, limit, scope) {
             Err(e) if is_corruption(&e) && self.recover().is_ok() => {
-                self.search_inner(query, project, limit, scope)
+                self.search_inner(query, &project, limit, scope)
             }
             other => other,
         }
@@ -568,7 +563,7 @@ impl Index {
         limit: usize,
         scope: &str,
     ) -> Result<Vec<Hit>, String> {
-        let _ = self.refresh(false);
+        let refreshed = self.refresh(false);
 
         static TERMS: std::sync::LazyLock<Regex> =
             std::sync::LazyLock::new(|| Regex::new(r"\w+").unwrap());
@@ -655,7 +650,8 @@ impl Index {
         let rules = crate::policy::load_rules(&self.vault);
         let visible = |h: &Hit| {
             rules.is_empty()
-                || !crate::policy::note_hidden(&rules, &h.path, &h.source, &h.agent, &h.updated)
+                || !(crate::policy::note_hidden(&rules, &h.path, &h.source, &h.agent, &h.updated)
+                    || crate::policy::playbook_hidden(&self.vault, &rules, &h.path))
         };
         hits.retain(&visible);
 
@@ -705,7 +701,7 @@ impl Index {
                 h.snippet = s.split_whitespace().collect::<Vec<_>>().join(" ");
             }
         }
-        Ok(hits)
+        db::up_to_date(hits, refreshed)
     }
 
     /// Fraction of the distinct query words (stopwords dropped unless that leaves none) each note matches, by
@@ -758,7 +754,7 @@ impl Index {
         project: &str,
         ntype: &str,
     ) -> Result<Vec<(String, String, String, String)>, String> {
-        let _ = self.refresh(false);
+        let refreshed = self.refresh(false);
         let mut stmt = self.conn.prepare(
             "SELECT path, title, status, updated FROM notes WHERE project=? AND type=? ORDER BY path"
         ).map_err(|e| e.to_string())?;
@@ -773,7 +769,7 @@ impl Index {
                 ))
             })
             .map_err(|e| e.to_string())?;
-        Ok(rows.flatten().collect())
+        db::up_to_date(rows.flatten().collect(), refreshed)
     }
 }
 

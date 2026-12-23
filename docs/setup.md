@@ -114,7 +114,8 @@ cargo build --release --locked
 mkdir -p "$HOME/Documents/Vault/projects/demo"
 note="$HOME/Documents/Vault/projects/demo/_memory.md"
 if [ ! -e "$note" ]; then
-  echo "Demo uses SQLite for local storage." > "$note"
+  printf '%s\n' --- 'type: project-memory' 'project: demo' 'agent: user' 'status: active' \
+    "updated: $(date +%F)" --- '# Demo' '' '## What it is' 'Demo uses SQLite for local storage.' > "$note"
 fi
 ./target/release/hive status
 ./target/release/hive context demo
@@ -184,6 +185,7 @@ Set these environment variables when you prefer not to edit the config file:
 |---|---|
 | `HIVE_VAULT` | Markdown vault root |
 | `HIVE_PROJECTS` | Parent directory containing code repositories |
+| `HIVE_ALLOWED_REPOS` | More folders that contain repositories for `hive_graph`, separated by `:` (`;` on Windows). Same as `roots = ["..."]` in `roots.toml` |
 | `HIVE_DB` | Disposable SQLite index path |
 | `HIVE_LEDGER` | Session telemetry path |
 | `HIVE_ARTIFACTS` | Large-result cache directory |

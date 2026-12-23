@@ -40,6 +40,110 @@ fn test_corrupt_index_is_moved_aside_and_rebuilt() {
     let _ = fs::remove_dir_all(&root);
 }
 
+/// The full check runs again only when the file changed since it last passed: it cost most of every search on a big
+/// vault. Damage always changes the file, so it is still found at the next open.
+#[test]
+fn test_unchanged_index_is_not_checked_again() {
+    let root = std::env::temp_dir().join(format!("hive-checked-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&root);
+    fs::create_dir_all(root.join("vault")).unwrap();
+    let db = root.join("hive.sqlite");
+    drop(Index::new(Some(root.join("vault")), Some(db.clone())).unwrap());
+    assert!(healthy(&db));
+
+    let passed = fs::metadata(&db).unwrap();
+    let garbage = vec![0xffu8; usize::try_from(passed.len()).unwrap()];
+    fs::write(&db, garbage).unwrap();
+    let touch = |t| {
+        fs::File::options()
+            .write(true)
+            .open(&db)
+            .unwrap()
+            .set_modified(t)
+    };
+    touch(passed.modified().unwrap()).unwrap();
+    assert!(healthy(&db), "same size and time: the check is skipped");
+    touch(std::time::SystemTime::now()).unwrap();
+    assert!(
+        !healthy(&db),
+        "a changed file is checked, and this one is damaged"
+    );
+    let _ = fs::remove_dir_all(&root);
+}
+
+/// An index built by 2.15.1 stores project names as typed. It is rebuilt once, and still looks current to 2.15.1, which
+/// reads only the `chunker` key: otherwise two versions on one index would rebuild it for each other at every start.
+#[test]
+fn test_index_with_old_project_names_is_rebuilt_once() {
+    let root = std::env::temp_dir().join(format!("hive-fields-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&root);
+    fs::create_dir_all(root.join("projects/demo")).unwrap();
+    let text = "---\ntype: note\nproject: Demo\nstatus: active\n---\n# Plan\nnarwhal";
+    fs::write(root.join("projects/demo/plan.md"), text).unwrap();
+    let open = || Index::new(Some(root.clone()), Some(root.join("t.sqlite"))).unwrap();
+    let mut idx = open();
+    idx.refresh(true).unwrap();
+    idx.conn
+        .execute_batch(
+            "UPDATE notes SET project = 'Demo'; DELETE FROM index_meta WHERE key != 'chunker'",
+        )
+        .unwrap();
+    drop(idx);
+
+    let mut idx = open();
+    assert_eq!(
+        idx.search("narwhal", "demo", 5, "project").unwrap().len(),
+        1
+    );
+    let meta = |key: &str| -> String {
+        let sql = "SELECT value FROM index_meta WHERE key = ?1";
+        idx.conn.query_row(sql, [key], |r| r.get(0)).unwrap()
+    };
+    assert_eq!(meta("chunker"), crate::chunk::CHUNKER_VERSION);
+    let _ = fs::remove_dir_all(&root);
+}
+
+/// Another process can hold the index for longer than the busy timeout. "No matching notes" from an index that could
+/// not be refreshed told agents that nothing is known, so an empty answer is an error then; real hits still count.
+#[test]
+fn test_empty_answer_from_a_stale_index_is_an_error() {
+    let root = std::env::temp_dir().join(format!("hive-stale-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&root);
+    fs::create_dir_all(root.join("projects/demo")).unwrap();
+    let note = |name: &str, body: &str| {
+        let head = "---\ntype: adr\nproject: demo\nstatus: active\n---\n";
+        fs::write(
+            root.join("projects/demo").join(name),
+            format!("{head}{body}"),
+        )
+        .unwrap();
+    };
+    note("a.md", "# Old\nwombat");
+    let mut idx = Index::new(Some(root.clone()), Some(root.join("t.sqlite"))).unwrap();
+    assert_eq!(idx.search("wombat", "demo", 5, "project").unwrap().len(), 1);
+
+    note("b.md", "# New\nnarwhal");
+    idx.last_refresh = None;
+    idx.conn.execute_batch("PRAGMA query_only=ON").unwrap(); // every write fails, as on a locked index
+    assert_eq!(idx.search("wombat", "demo", 5, "project").unwrap().len(), 1);
+    let err = idx.search("narwhal", "demo", 5, "project").unwrap_err();
+    assert!(err.contains("could not be refreshed"), "{err}");
+    let pack = crate::mcp::tool_context(&mut idx, "other", "narwhal", &[], 1500, "").unwrap();
+    assert!(
+        pack.contains("## ADRs\n(not listed: ") && pack.contains("(not searched: "),
+        "hive_context says what it could not read: {pack}"
+    );
+
+    idx.conn.execute_batch("PRAGMA query_only=OFF").unwrap();
+    assert_eq!(
+        idx.search("narwhal", "demo", 5, "project").unwrap().len(),
+        1,
+        "retried at once"
+    );
+    drop(idx);
+    let _ = fs::remove_dir_all(&root);
+}
+
 #[test]
 fn test_fts5_in_memory() {
     let temp_dir = std::env::temp_dir().join(format!("hive_test_{}", std::process::id()));

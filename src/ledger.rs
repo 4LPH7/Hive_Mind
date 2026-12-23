@@ -198,7 +198,7 @@ pub fn record(
         agent: resolve_agent(agent),
         project: project.to_string(),
         event: event.to_string(),
-        query: query.to_string(),
+        query: crate::secrets::scrub_secrets(query),
         hits: hits.to_vec(),
         injected_bullets: injected_bullets.to_vec(),
         duration_ms: (duration_ms * 100.0).round() / 100.0,

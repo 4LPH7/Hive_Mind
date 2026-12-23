@@ -165,7 +165,7 @@ pub fn frame_section(section: &str, origin: &str) -> String {
 
 /// Characters a reader may render as a line break (Unicode mandatory breaks, plus the FS/GS/RS separators
 /// Python's `splitlines` honours). `str::lines` breaks only at LF.
-const LINE_BREAKS: [char; 10] = [
+pub(crate) const LINE_BREAKS: [char; 10] = [
     '\n', '\r', '\u{0B}', '\u{0C}', '\u{1C}', '\u{1D}', '\u{1E}', '\u{85}', '\u{2028}', '\u{2029}',
 ];
 

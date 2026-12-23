@@ -61,19 +61,44 @@ pub fn bullet_decay(b: &Bullet, today: chrono::NaiveDate) -> i64 {
     0
 }
 
-pub fn tokenize_words(text: &str) -> HashSet<String> {
-    crate::tokens::alnum_words(text, 2).into_iter().collect()
+/// Lowercased words of any script, without single Latin letters but with every number.
+fn claim_words(text: &str) -> HashSet<String> {
+    text.split(|c: char| !c.is_alphanumeric())
+        .filter(|w| w.len() > 1 || w.contains(|c: char| c.is_ascii_digit()))
+        .map(str::to_lowercase)
+        .collect()
 }
 
-pub fn jaccard_similarity(a: &str, b: &str) -> f64 {
-    let set_a = tokenize_words(a);
-    let set_b = tokenize_words(b);
-    if set_a.is_empty() || set_b.is_empty() {
-        return 0.0;
+/// `quorum::polarity` plus the plain negations it leaves out.
+fn negated(text: &str) -> bool {
+    static NEGATION: std::sync::LazyLock<Regex> = std::sync::LazyLock::new(|| {
+        Regex::new(r"(?i)\b(?:not|no|nor|without)\b|n['\u{2019}]t\b").unwrap()
+    });
+    crate::quorum::polarity(text) || NEGATION.is_match(text)
+}
+
+/// One lesson has every word of the other and at most a quarter more. A swapped word ("never" for "always", another
+/// port, crate or environment) makes it a different lesson, not one more vote for this one.
+fn near_duplicate(a: &str, b: &str) -> bool {
+    let (mut small, mut large) = (claim_words(a), claim_words(b));
+    if small.len() > large.len() {
+        std::mem::swap(&mut small, &mut large);
     }
-    let intersection = set_a.intersection(&set_b).count();
-    let union = set_a.union(&set_b).count();
-    (intersection as f64) / (union as f64)
+    !small.is_empty()
+        && small.is_subset(&large)
+        && small.len() as f64 >= DUP_JACCARD * large.len() as f64
+        && negated(a) == negated(b)
+}
+
+/// Each names a number the other lacks: "port 5432" and "port 6432" are two claims.
+fn numbers_disagree(a: &str, b: &str) -> bool {
+    let numbers = |s: &str| -> HashSet<String> {
+        let mut words = claim_words(s);
+        words.retain(|w| w.contains(|c: char| c.is_ascii_digit()));
+        words
+    };
+    let (a, b) = (numbers(a), numbers(b));
+    !a.is_subset(&b) && !b.is_subset(&a)
 }
 
 pub fn scope_path(vault: &Path, scope: &str) -> Result<PathBuf, String> {
@@ -224,20 +249,17 @@ pub fn apply_reserving(
 
         for a in add_slice {
             let sec_name = a.section.to_lowercase();
-            if !SECTIONS.iter().any(|&(s, _)| s == sec_name) {
-                continue;
-            }
             let content = a.content.trim();
-            if content.is_empty() || content.len() > MAX_BULLET_CHARS || is_secret(content) {
-                continue;
+            if add_problem(&sec_name, content).is_some() {
+                continue; // `check_adds` has refused the delta with the reason
             }
 
             let bullets = sections.get_mut(&sec_name).unwrap();
 
-            // Deduplication via Jaccard: reinforce seen counter, NOT helpful
+            // Near-duplicate: reinforce seen counter, NOT helpful
             if let Some(existing) = bullets
                 .iter_mut()
-                .find(|b| jaccard_similarity(&b.content, content) >= DUP_JACCARD)
+                .find(|b| near_duplicate(&b.content, content))
             {
                 existing.seen += 1;
                 reinforced.push(existing.id.clone());
@@ -293,30 +315,23 @@ pub fn apply_reserving(
     Ok(changed)
 }
 
-/// The ADDs of `ops` that `apply_reserving` acts on, as (section, add, near_duplicate): a valid section,
-/// non-empty secret-free content, within MAX_ADDS_PER_APPLY. `near_duplicate` is true when the content is a
-/// Jaccard near-duplicate of a bullet in its section, which reinforces that bullet instead of minting one.
-fn eligible_adds<'a>(
-    sections: &HashMap<String, Vec<Bullet>>,
-    ops: &'a DeltaOps,
-) -> Vec<(String, &'a AddOp, bool)> {
-    let adds = ops.add.as_deref().unwrap_or_default();
-    adds.iter()
-        .take(MAX_ADDS_PER_APPLY)
-        .filter_map(|a| {
-            let sec = a.section.to_lowercase();
-            let content = a.content.trim();
-            let ok = SECTIONS.iter().any(|&(s, _)| s == sec)
-                && !content.is_empty()
-                && content.len() <= MAX_BULLET_CHARS
-                && !is_secret(content);
-            let near_duplicate = ok
-                && sections[&sec]
-                    .iter()
-                    .any(|b| jaccard_similarity(&b.content, content) >= DUP_JACCARD);
-            ok.then_some((sec, a, near_duplicate))
-        })
-        .collect()
+/// Why an ADD cannot be stored; None when it can.
+fn add_problem(section: &str, content: &str) -> Option<String> {
+    let length = content.chars().count();
+    if !SECTIONS.iter().any(|&(s, _)| s == section) {
+        let known: Vec<&str> = SECTIONS.iter().map(|&(s, _)| s).collect();
+        Some(format!("unknown section; use {}", known.join(", ")))
+    } else if content.is_empty() {
+        Some("empty lesson".into())
+    } else if content.contains(crate::common::LINE_BREAKS) {
+        Some("a lesson is one line; remove the line breaks".into())
+    } else if length > MAX_BULLET_CHARS {
+        Some(format!("{length} characters; max {MAX_BULLET_CHARS}"))
+    } else if is_secret(content) {
+        Some("looks like it holds a secret; name where the secret lives instead".into())
+    } else {
+        None
+    }
 }
 
 fn snippet(content: &str) -> String {
@@ -329,7 +344,8 @@ fn snippet(content: &str) -> String {
 }
 
 /// ADR 0011 decision 9: the first bullet in any section (SECTIONS order, then playbook order) with the same
-/// polarity as `content` and >= MIN_SHARED_ANCHORS shared anchors, as (section, id, shared anchors).
+/// polarity as `content`, no contradicting number and >= MIN_SHARED_ANCHORS shared anchors, as (section, id,
+/// shared anchors).
 fn duplicate_of(
     sections: &HashMap<String, Vec<Bullet>>,
     content: &str,
@@ -338,7 +354,7 @@ fn duplicate_of(
     if mine.len() < crate::quorum::MIN_SHARED_ANCHORS {
         return None;
     }
-    let neg = crate::quorum::polarity(content);
+    let neg = negated(content);
     SECTIONS.iter().find_map(|&(name, _)| {
         sections.get(name).into_iter().flatten().find_map(|b| {
             let shared: Vec<String> = crate::quorum::anchors(&b.content)
@@ -346,8 +362,9 @@ fn duplicate_of(
                 .cloned()
                 .collect();
             (shared.len() >= crate::quorum::MIN_SHARED_ANCHORS
-                && crate::quorum::polarity(&b.content) == neg)
-                .then(|| (name, b.id.clone(), shared))
+                && negated(&b.content) == neg
+                && !numbers_disagree(&b.content, content))
+            .then(|| (name, b.id.clone(), shared))
         })
     })
 }
@@ -358,10 +375,10 @@ const NOTHING_APPLIED: &str = "ace: nothing was applied";
 /// The refusal of every failure_ref that is not a commit sha (`err:`, `session:`, `PR#8`, empty, any other token).
 const SOURCE_REFUSED: &str = "only a commit sha is accepted as a lesson source (commit:<7-40 hex>, in the vault or the scope's project repo); to record a failing run, use hive ledger score-run, which counts as credit only";
 
-/// ADR 0011 decisions 7 and 9: every ADD must cite its failure, a new lesson and a near-duplicate that would
-/// reinforce a bullet alike; a new lesson must not restate a bullet of any section. The only accepted source is
-/// a commit sha that exists in the vault's own repo or the scope's project repo. All problems are reported at once and
-/// nothing is applied.
+/// ADR 0011 decisions 7 and 9: every ADD must be storable (`add_problem`) and cite its failure, a new lesson and a
+/// near-duplicate that would reinforce a bullet alike; a new lesson must not restate a bullet of any section. The
+/// only accepted source is a commit sha that exists in the vault's own repo or the scope's project repo. All
+/// problems are reported at once and nothing is applied.
 ///
 /// Threat model: this stops an honest agent from adding an unsourced lesson by mistake. It authenticates
 /// nothing: a local agent with shell access can forge a commit or any ledger row. Failing runs are credit only
@@ -380,27 +397,42 @@ fn check_adds(
         bullets.retain(|b| !ops.remove.iter().flatten().any(|r| *r == b.id));
     }
     let sections = &view;
+    let adds = ops.add.as_deref().unwrap_or_default();
     let mut errors = Vec::new();
-    // every eligible ADD is checked, near-duplicates included (they reinforce, but must cite a source too)
-    for (sec, a, near_duplicate) in eligible_adds(sections, ops) {
+    if adds.len() > MAX_ADDS_PER_APPLY {
+        errors.push(format!(
+            "ace: {} ADDs in one delta; max {MAX_ADDS_PER_APPLY}",
+            adds.len()
+        ));
+    }
+    // every ADD is checked, near-duplicates included (they reinforce, but must cite a source too)
+    for a in adds {
+        let (sec, content) = (a.section.to_lowercase(), a.content.trim());
+        let what = format!(
+            "{ADD_REJECTED}{sec}: {:?})",
+            snippet(&scrub_secrets(content))
+        );
+        if let Some(why) = add_problem(&sec, content) {
+            errors.push(format!("{what}: {why}"));
+            continue;
+        }
         let r = a.failure_ref.as_deref().unwrap_or("").trim();
         // a near-duplicate is not a restated lesson (it reinforces): only a new ADD gets the duplicate check
-        if let Some((dsec, id, shared)) =
-            duplicate_of(sections, &a.content).filter(|_| !near_duplicate)
-        {
+        let reinforces = sections[&sec]
+            .iter()
+            .any(|b| near_duplicate(&b.content, content));
+        if let Some((dsec, id, shared)) = duplicate_of(sections, content).filter(|_| !reinforces) {
             let shared = shared
                 .iter()
                 .map(|s| format!("`{s}`"))
                 .collect::<Vec<_>>()
                 .join(", ");
             errors.push(format!(
-                "{ADD_REJECTED}{sec}: \"{}\"): duplicates {id} ({dsec}), same polarity, shares {shared}; \
-                 TAG {id} helpful instead of adding a second lesson",
-                snippet(&a.content)
+                "{what}: duplicates {id} ({dsec}), same polarity, shares {shared}; \
+                 TAG {id} helpful instead of adding a second lesson"
             ));
             continue;
         }
-        let what = format!("{ADD_REJECTED}{sec}: \"{}\")", snippet(&a.content));
         if !crate::quorum::strict_source(r) {
             errors.push(format!("{what}: failure_ref {r:?}: {SOURCE_REFUSED}"));
             continue;

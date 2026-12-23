@@ -160,6 +160,15 @@ pub fn note_hidden(
         && is_quarantined(rules, &source_session(source), agent, date_ts(updated))
 }
 
+/// A playbook.md that still holds a quarantined bullet. Search quotes the file, so the whole file is hidden; its
+/// other lessons still reach agents through lesson selection.
+pub fn playbook_hidden(vault: &Path, rules: &[Rule], rel_path: &str) -> bool {
+    rel_path.ends_with("playbook.md")
+        && crate::quorum::load(&crate::quorum::meta_path(&vault.join(rel_path)))
+            .values()
+            .any(|m| bullet_hidden(rules, Some(m)))
+}
+
 /// A scout/quorum bullet whose origin an active rule matches.
 pub fn bullet_hidden(rules: &[Rule], rec: Option<&crate::quorum::Meta>) -> bool {
     rec.is_some_and(|m| {

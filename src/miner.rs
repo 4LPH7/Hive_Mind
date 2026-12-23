@@ -1,6 +1,7 @@
 use serde::{Deserialize, Serialize};
 use std::collections::HashSet;
 use std::fs;
+use std::io::Write;
 use std::path::Path;
 
 use crate::tokens::STOPWORDS;
@@ -91,24 +92,39 @@ impl GapCluster {
         res[..8].to_string()
     }
 
-    pub fn render_markdown(&self) -> String {
+    /// An inbox note that passes `hive lint`. `agent` is the one running `hive mine`.
+    pub fn render_markdown(&self, agent: &str) -> String {
+        let agent = if crate::lint::ALLOWED_AGENT.contains(&agent) {
+            agent
+        } else {
+            "user"
+        };
+        // the project every query named, when there is one; the ledger holds what a caller typed, so it is checked
+        let first = &self.entries[0].project;
+        let project = crate::common::validate_slug(first)
+            .ok()
+            .filter(|_| self.entries.iter().all(|e| e.project == *first))
+            .unwrap_or_else(|| "all".to_string());
+        let name: String = self.representative.chars().take(100).collect();
         let slug = regex::Regex::new(r"[^a-z0-9]+")
             .unwrap()
-            .replace_all(&self.representative.to_lowercase(), "-")
+            .replace_all(&name.to_lowercase(), "-")
             .trim_matches('-')
             .to_string();
 
         let mut lines = vec![
             "---".to_string(),
-            "type: proposal".to_string(),
-            "status: inbox".to_string(),
-            "source: hive-miner".to_string(),
-            format!("cluster: {}", self.representative),
+            "type: note".to_string(),
+            format!("project: {project}"),
+            format!("agent: {agent}"),
+            "status: active".to_string(),
+            format!("updated: {}", chrono::Local::now().format("%Y-%m-%d")),
+            "source: hive mine, from the queries in ledger.jsonl".to_string(),
             format!("first_seen: {}", self.first_seen),
             format!("last_seen: {}", self.last_seen),
             format!("count: {}", self.queries.len()),
             "---".to_string(),
-            format!("# Gap Proposal: {}", self.representative),
+            format!("# Gap Proposal: {name}"),
             "".to_string(),
             "> Automatically mined from ledger zero-hit queries and misses.".to_string(),
             "> Review and convert to a permanent note, alias, or skill.".to_string(),
@@ -163,7 +179,9 @@ pub fn scan_ledger_gaps(
                 continue;
             }
         }
-        let q = e.query.trim().to_string();
+        // one line, and scrubbed here too: a row written by an older hive can hold a secret
+        let one_line = e.query.split_whitespace().collect::<Vec<_>>().join(" ");
+        let q = crate::secrets::scrub_secrets(&one_line);
         if q.is_empty() {
             continue;
         }
@@ -217,21 +235,27 @@ pub fn mine_gaps(
         fs::create_dir_all(&inbox_dir).map_err(|e| e.to_string())?;
     }
 
+    let agent = crate::ledger::resolve_agent(None);
     let mut proposals = Vec::new();
     for c in qualified {
         let hash = c.hash_id();
-        let content = c.render_markdown();
+        let content = c.render_markdown(&agent);
         let target_file = inbox_dir.join(format!("gap-{}.md", hash));
+        if !dry_run {
+            match fs::File::create_new(&target_file) {
+                Ok(mut f) => f.write_all(content.as_bytes()).map_err(|e| e.to_string())?,
+                // proposed before, and maybe edited since: leave it alone
+                Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
+                Err(e) => return Err(e.to_string()),
+            }
+        }
         proposals.push(MineProposal {
             hash,
             representative: c.representative.clone(),
             count: c.queries.len(),
             file: target_file.to_string_lossy().to_string(),
-            content: content.clone(),
+            content,
         });
-        if !dry_run {
-            fs::write(&target_file, content).map_err(|e| e.to_string())?;
-        }
     }
 
     Ok(MineResult {

@@ -1,4 +1,4 @@
-use crate::common::default_projects;
+use crate::common::{default_projects, frame_vault_text};
 use crate::index::Index;
 use crate::lint::{format_report, lint};
 use serde_json::{json, Value};
@@ -35,12 +35,12 @@ pub fn handle_rpc(idx: &mut Index, req: &Value) -> Option<Value> {
                 .and_then(|v| v.as_str())
                 .unwrap_or("2024-11-05");
 
-            let supported_ver =
-                if MODERN_VERSIONS.contains(&client_ver) || LEGACY_VERSIONS.contains(&client_ver) {
-                    client_ver
-                } else {
-                    "2024-11-05"
-                };
+            // an unknown version is answered with the newest one hive speaks, as the spec asks
+            let supported_ver = if PROTOCOL_VERSIONS.contains(&client_ver) {
+                client_ver
+            } else {
+                PROTOCOL_VERSIONS[0]
+            };
 
             Some(json!({
                 "jsonrpc": "2.0",
@@ -128,8 +128,15 @@ pub fn handle_rpc(idx: &mut Index, req: &Value) -> Option<Value> {
                     });
                     let limit = limit_arg(tool_args, 8);
                     let rewrites = rewrites_arg(tool_args);
-                    match crate::fusion::search_multi(idx, query, &rewrites, project, limit, scope)
-                    {
+                    match crate::fusion::search_recorded(
+                        idx,
+                        &crate::ledger::default_ledger_path(),
+                        query,
+                        &rewrites,
+                        project,
+                        limit,
+                        scope,
+                    ) {
                         Ok(hits) => {
                             if hits.is_empty() {
                                 Ok("no matching notes".to_string())
@@ -150,7 +157,7 @@ pub fn handle_rpc(idx: &mut Index, req: &Value) -> Option<Value> {
                                         )
                                     })
                                     .collect();
-                                Ok(lines.join("\n"))
+                                Ok(frame_vault_text("vault search", &lines.join("\n")))
                             }
                         }
                         Err(e) => Err(e),
@@ -171,7 +178,7 @@ pub fn handle_rpc(idx: &mut Index, req: &Value) -> Option<Value> {
                 }
                 "hive_status" => {
                     // mtime/size check: a forced refresh re-read every note (7 s on a 20k-note vault)
-                    let _ = idx.refresh(false);
+                    let refreshed = idx.refresh(false);
                     let mut lines = Vec::new();
                     lines.push(format!("hive {SERVER_VERSION}"));
                     if let Ok(exe) = std::env::current_exe() {
@@ -190,6 +197,9 @@ pub fn handle_rpc(idx: &mut Index, req: &Value) -> Option<Value> {
                             .as_deref()
                             .map_or("in-memory".into(), |p| p.display().to_string())
                     ));
+                    if let Err(e) = refreshed {
+                        lines.push(format!("index not refreshed, the count may be old: {e}"));
+                    }
                     Ok(lines.join("\n"))
                 }
                 "hive_lint" => {
@@ -332,10 +342,15 @@ mod tests {
             "jsonrpc": "2.0",
             "id": 1,
             "method": "initialize",
-            "params": {"protocolVersion": "2026-07-28"}
+            "params": {"protocolVersion": "2025-06-18"}
         });
         let resp = handle_rpc(&mut idx, &init_req).unwrap();
-        assert_eq!(resp["result"]["protocolVersion"], "2026-07-28");
+        assert_eq!(resp["result"]["protocolVersion"], "2025-06-18");
+        // a version hive does not implement is never echoed back as supported
+        let newer = json!({"jsonrpc": "2.0", "id": 1, "method": "initialize",
+            "params": {"protocolVersion": "2026-07-28"}});
+        let answered = handle_rpc(&mut idx, &newer).unwrap();
+        assert_eq!(answered["result"]["protocolVersion"], "2025-11-25");
         assert_eq!(resp["result"]["serverInfo"]["name"], "hive");
         let version = resp["result"]["serverInfo"]["version"].as_str().unwrap();
         assert_eq!(

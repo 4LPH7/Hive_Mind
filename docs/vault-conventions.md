@@ -40,6 +40,8 @@ source: <commit SHA, session, URL or file path>
 
 - `type` and `status` feed search ranking (ADRs and project memory rank higher; superseded and archived notes
   rank lower) and Obsidian Bases dashboards.
+- Inside `projects/<slug>/` the folder decides which project a note belongs to, whatever `project` says. Elsewhere
+  `project: all` shows the note in every project.
 - `updated` decides conflicts: if two notes disagree, the newer one wins and the older is fixed or superseded.
 - `source` is required on ADRs and notes that agents write under `projects/` or `inbox/`: a claim nobody can
   trace becomes a wrong prior for every later session.

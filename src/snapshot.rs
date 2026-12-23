@@ -73,6 +73,7 @@ pub fn vault_rel(vault: &Path, path: &Path) -> Option<String> {
                 || s.eq_ignore_ascii_case(".git")
                 || s.eq_ignore_ascii_case("playbook.lock")
                 || s.eq_ignore_ascii_case("_conflicts.lock")
+                || s.eq_ignore_ascii_case("quarantine.lock")
         });
     (!blocked).then_some(rel)
 }

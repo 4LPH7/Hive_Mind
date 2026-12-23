@@ -582,10 +582,17 @@ fn test_miner_rust_clusters_and_proposals() {
     assert_eq!(prop.count, 2);
     assert!(std::path::Path::new(&prop.file).is_file());
 
-    let content = std::fs::read_to_string(&prop.file).unwrap();
-    assert!(content.contains("type: proposal"));
-    assert!(content.contains("status: inbox"));
-    assert!(content.contains("source: hive-miner"));
+    let errors: Vec<_> = ai_hive::lint::lint(&vault, None)
+        .into_iter()
+        .filter(|f| f.severity == "ERROR")
+        .collect();
+    assert!(errors.is_empty(), "hive's own note fails lint: {errors:?}");
+
+    // a second run never overwrites what the user did with the first proposal
+    std::fs::write(&prop.file, "triaged").unwrap();
+    let again = ai_hive::miner::mine_gaps(&ledger, &vault, 2, false).unwrap();
+    assert_eq!(again.proposals_generated, 0);
+    assert_eq!(std::fs::read_to_string(&prop.file).unwrap(), "triaged");
 
     let _ = std::fs::remove_dir_all(&tmp);
 }
@@ -1029,7 +1036,9 @@ fn test_mcp_serve_concise_search_and_graph() {
         );
     }
     assert!(
-        detailed.contains("\n  ") && detailed.contains("active"),
+        detailed.starts_with("> [!NOTE] Untrusted vault text: from=\"vault search\"\n> - ")
+            && detailed.contains("\n>   ")
+            && detailed.contains("active"),
         "{detailed}"
     );
     let (g_concise, g_detailed) = (&texts[2].0, &texts[3].0);
@@ -1653,7 +1662,8 @@ fn test_mcp_hive_skill_default_spawns_nothing() {
     let _ = std::fs::remove_dir_all(&tmp);
 }
 
-/// F3 (review 2026-12-09): CLI `hive skill <task>` lists remote candidates but never installs one, not even with
+/// F3 (review 2026-12-09): CLI `hive skill <task>` stays on this machine. With `--scope all` it lists remote
+/// candidates but never installs one, not even with
 /// `--auto-install true` (the pinned skills@1.10.1 ignores `--dest`, so hive could not audit first). Every npx
 /// call names the pinned package, runs outside the caller's folder (whose .npmrc could swap the package) and
 /// gets the public registry through `npm_config_registry`. The fake npx logs argv, registry and cwd.
@@ -1723,8 +1733,10 @@ fn test_cli_hive_skill_never_installs_by_default() {
             String::from_utf8_lossy(&cli.stderr)
         )
     };
-    let out = run(&[]);
-    let asked = run(&["--auto-install", "true"]);
+    let local = run(&[]);
+    assert!(!log.exists(), "the task text left the machine: {local}");
+    let out = run(&["--scope", "all"]);
+    let asked = run(&["--scope", "all", "--auto-install", "true"]);
     let argv = std::fs::read_to_string(&log).unwrap_or_default();
     assert!(argv.contains("skills@1.10.1 find"), "{argv}\n{out}");
     assert!(!argv.contains(" add "), "installed: {argv}\n{out}\n{asked}");

@@ -32,6 +32,24 @@ fn test_writes_immutable_hashed_note_and_dead_end_traces() {
     let _ = std::fs::remove_dir_all(&tmp);
 }
 
+/// When the dead ends could not be stored (a busy database), the note stayed behind: every retry then failed with
+/// "already exists" and the warnings were lost.
+#[test]
+fn test_failed_write_can_be_retried() {
+    let tmp = std::env::temp_dir().join(format!("hive-codex-retry-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&tmp);
+    let conn = Connection::open_in_memory().unwrap();
+    crate::trace::ensure_table(&conn).unwrap();
+    let rec = parse(REC).unwrap();
+    let go = || write(&tmp, &conn, "demo", &rec, "claude", "s1", "2026-11-25", 0);
+    conn.execute_batch("PRAGMA query_only=ON").unwrap(); // every write fails, as on a locked database
+    assert!(go().is_err());
+    conn.execute_batch("PRAGMA query_only=OFF").unwrap();
+    assert!(go().unwrap().is_file());
+    assert_eq!(crate::trace::active(&conn, "demo", 0).unwrap().len(), 1);
+    let _ = std::fs::remove_dir_all(&tmp);
+}
+
 #[test]
 fn test_rejects_bad_records() {
     for bad in [

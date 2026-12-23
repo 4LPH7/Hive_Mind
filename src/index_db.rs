@@ -8,9 +8,17 @@ use std::path::{Path, PathBuf};
 
 /// True when the SQLite file is absent (it will be created), passes PRAGMA quick_check, or cannot be checked
 /// for a reason other than corruption: a file busy or locked by another hive process is in use, not broken,
-/// and must never be moved aside.
+/// and must never be moved aside. The check reads every page (most of a search's time on a big vault), so
+/// `<path>.checked` keeps the mtime and size that last passed and an unchanged file is not checked again.
 pub(crate) fn healthy(path: &Path) -> bool {
-    if !path.exists() {
+    let Ok(meta) = fs::metadata(path) else {
+        return true;
+    };
+    let (stamp, passed) = (
+        format!("{:?}", stat_key(&meta)),
+        format!("{}.checked", path.display()),
+    );
+    if fs::read_to_string(&passed).is_ok_and(|s| s == stamp) {
         return true;
     }
     let checked = Connection::open(path).and_then(|c| {
@@ -18,7 +26,11 @@ pub(crate) fn healthy(path: &Path) -> bool {
         c.query_row("PRAGMA quick_check", [], |r| r.get::<_, String>(0))
     });
     match checked {
-        Ok(s) => s == "ok",
+        Ok(s) if s == "ok" => {
+            let _ = fs::write(passed, stamp);
+            true
+        }
+        Ok(_) => false,
         Err(e) => !is_corruption(&e.to_string()),
     }
 }
@@ -125,8 +137,12 @@ pub(crate) fn init_schema(conn: &Connection, schema: &str) -> Result<(), String>
     done.map_err(|e| e.to_string())
 }
 
-/// An index built by another chunker version (or before chunking) is emptied once so the next refresh
-/// re-indexes every note with the current chunk boundaries. The version lives in its own table instead of
+/// Bump when the project or title stored for a note is worked out differently. A key of its own beside `chunker`: an
+/// older hive on the same index reads only that one, so the two do not rebuild the index in turn.
+const FIELDS_VERSION: &str = "1";
+
+/// An index built by another chunker version (or before chunking), or with other note fields, is emptied once so the
+/// next refresh re-indexes every note with the current rules. The version lives in its own table instead of
 /// `user_version`: an older binary sharing the DB would drop the tables on an unknown version, and the two
 /// would rebuild in turn. The older binary still searches the chunked rows (it does not merge chunks).
 pub(crate) fn ensure_chunker(conn: &Connection, version: &str) -> Result<(), String> {
@@ -140,14 +156,13 @@ pub(crate) fn ensure_chunker(conn: &Connection, version: &str) -> Result<(), Str
         if has_table == 0 {
             return Ok(false);
         }
-        let v: Option<String> = conn
-            .query_row(
-                "SELECT value FROM index_meta WHERE key = 'chunker'",
-                [],
-                |r| r.get(0),
-            )
-            .ok();
-        Ok(v.as_deref() == Some(version))
+        let same: i64 = conn.query_row(
+            "SELECT count(*) FROM index_meta
+             WHERE (key = 'chunker' AND value = ?1) OR (key = 'fields' AND value = ?2)",
+            [version, FIELDS_VERSION],
+            |r| r.get(0),
+        )?;
+        Ok(same == 2)
     };
     if current().map_err(e)? {
         return Ok(());
@@ -159,8 +174,8 @@ pub(crate) fn ensure_chunker(conn: &Connection, version: &str) -> Result<(), Str
              DELETE FROM notes; DELETE FROM notes_fts; DELETE FROM note_chunked;",
         )?;
         conn.execute(
-            "INSERT OR REPLACE INTO index_meta VALUES('chunker', ?1)",
-            [version],
+            "INSERT OR REPLACE INTO index_meta VALUES('chunker', ?1), ('fields', ?2)",
+            [version, FIELDS_VERSION],
         )?;
         conn.execute_batch("COMMIT")
     })();
@@ -262,6 +277,24 @@ pub(crate) fn forget_marks(conn: &Connection, gone: &[&String]) -> Result<(), St
     )
     .map(|_| ())
     .map_err(|e| e.to_string())
+}
+
+/// `rows` read after a refresh that may have failed (another process can hold the index for longer than the busy
+/// timeout). What was found is still good, but an empty answer from an index that is behind proves nothing.
+pub(crate) fn up_to_date<T>(
+    rows: Vec<T>,
+    refreshed: Result<usize, String>,
+) -> Result<Vec<T>, String> {
+    match refreshed {
+        Err(e) if rows.is_empty() || is_corruption(&e) => Err(format!(
+            "the note index could not be refreshed ({e}), so notes may be missing from it; try again"
+        )),
+        Err(e) => {
+            eprintln!("hive: index not refreshed, results may be out of date: {e}");
+            Ok(rows)
+        }
+        Ok(_) => Ok(rows),
+    }
 }
 
 /// Errors SQLite raises for a damaged file (not for a busy or locked one).

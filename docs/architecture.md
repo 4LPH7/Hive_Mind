@@ -55,16 +55,16 @@ there to a private store that other clients cannot see.
 
 Vault text is framed as untrusted data with source and age metadata. Quarantined sessions and agents are excluded from read paths. MCP serves six tools over stdio; over MCP `hive_skill` only reads local skills and never starts a process (registry search and audited installs are CLI-only).
 
-The index refreshes incrementally by mtime and size, and waits ten times the last vault walk (at least 2 s) before walking again. Changed and deleted notes leave the FTS table in one bulk delete. Each MCP server keeps the last parsed `graph.json` until the file changes, graph freshness reads only the commit at the file's tail, and PPR expands at most the 500 strongest edges of a node. Many hive processes can share one index: every connection sets a busy timeout, retries the switch to WAL, and sets up the schema in one IMMEDIATE transaction.
+The index refreshes incrementally by mtime and size, and waits ten times the last vault walk (at least 2 s) before walking again. When a refresh fails, for example because another process holds the index past the busy timeout, an empty answer is an error, never "no matching notes". The full corruption check runs only when the file changed since it last passed (`<db>.checked`). Changed and deleted notes leave the FTS table in one bulk delete. Each MCP server keeps the last parsed `graph.json` until the file changes, graph freshness reads only the commit at the file's tail, and PPR expands at most the 500 strongest edges of a node. Many hive processes can share one index: every connection sets a busy timeout, retries the switch to WAL, and sets up the schema in one IMMEDIATE transaction.
 
 ## Learning and governance
 
 - Traces are short signals stored in the disposable index. They fade by half-life and expire after seven days.
 - Codices and handoffs are immutable Markdown notes with content and provenance hashes.
-- Playbook lessons move through scout, quorum, and canonical states. Only canonical lessons are injected, plus three exploration slots. A new lesson must cite a commit in the vault or the project repo; credit needs a citation and a real test outcome (`hive ledger score-run`); canonical lessons shown to 10 sessions with no new evidence drop back to quorum. See [ACE playbooks](ace.md).
+- Playbook lessons move through scout, quorum, and canonical states. Canonical lessons come first; three exploration slots and any slot left free go to the others, marked `UNVERIFIED`. A new lesson must cite a commit in the vault or the project repo; credit needs a citation and a real test outcome (`hive ledger score-run`); canonical lessons shown to 10 sessions with no new evidence drop back to quorum. See [ACE playbooks](ace.md).
 - Ratchet rules are drafted from canonical lessons and require a human acceptance step.
 - Quarantine hides traces, notes, and proposals from a selected session or agent without deleting them.
-- The core makes no model requests. Skill discovery is an explicit CLI network operation; installed skill content is scanned before use.
+- The core makes no model requests. Skill discovery is an explicit CLI network operation (`--scope all`); a skill is scanned before it is served.
 - `hive snapshot` (and the `HIVE_SNAPSHOT=1` Stop hook) commits only the vault files a session wrote, and refuses before staging when a note matches the secret pattern.
 
 ## Configuration

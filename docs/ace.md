@@ -58,15 +58,16 @@ as an outcome (credit) only.
 | Rule | Value |
 |------|-------|
 | Max ADD operations per apply | 5 (the skill asks for at most 3) |
-| Max lesson length | 300 characters |
+| Lesson length | one line, at most 300 characters |
 | Secret guard | rejects API keys, tokens, private keys, `password=...` patterns |
-| Near-duplicate | token-set Jaccard >= 0.75 with an existing bullet, in any section: reinforce it (helpful + 1) instead of adding |
+| Near-duplicate | the ADD or a bullet in its section has every word of the other and at most a quarter more, with the same polarity: counts as this session confirming that bullet. A swapped word (`never` for `always`, another port or crate) makes it a new lesson |
 | Tags | `helpful` or `harmful` increment the counter |
 | Prune | drop a bullet once harmful >= helpful + 3 |
 | Cap | 80 bullets per playbook; when over, the least valuable bullets go first |
 
-`apply` prints a report: `added`, `reinforced`, `tagged`, `rejected` (with reasons), `pruned`. New lessons start
-as scouts and reach agents only once canonical (2+ sessions, quorum score 1.5 or higher).
+`apply` prints the number of changes. When an ADD cannot be stored, the whole delta is refused: every problem is
+listed, nothing is applied and the exit code is 1. New lessons start as scouts, and agents see them marked
+`UNVERIFIED` until they are canonical (2+ sessions, quorum score 1.5 or higher).
 
 ## Read path
 
@@ -74,8 +75,8 @@ as scouts and reach agents only once canonical (2+ sessions, quorum score 1.5 or
 
 - Exploit: injectable lessons ranked by net evidence (helpful minus harmful) times overlap with the task; with a
   task, lessons sharing no content word with it are dropped, except the 2 best global ones.
-- Explore: 3 slots go to the best deterministic UCB score over the last 14 days of exposures, so new lessons
-  get seen.
+- Explore: 3 slots, and any slot canonical lessons leave free, go to the best deterministic UCB score over the
+  last 14 days of exposures, so new lessons get seen. Each one that is not canonical is marked `UNVERIFIED`.
 - The hook injects up to 12 bullets for the global scope and the scope of the current folder. Hook examples
   are provided for Claude Code and Codex.
 
@@ -95,7 +96,8 @@ Earlier records stay intact. Different bytes alone cannot prove independence.
 ## Concurrent writers and verification retries
 
 Writers take an OS file lock per playbook, then a shared lock while updating the conflict report.
-The empty `playbook.lock` and `_conflicts.lock` files stay in place. Ignore them in version control.
+The empty `playbook.lock`, `_conflicts.lock` and `quarantine.lock` files stay in place. Ignore them in version
+control.
 Deleting or replacing one while clients are running can break mutual exclusion.
 Use a filesystem that supports file locks and restart all clients together when upgrading from PID locks.
 

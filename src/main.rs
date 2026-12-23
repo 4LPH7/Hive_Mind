@@ -15,7 +15,16 @@ mod setup;
 mod subcommands;
 use subcommands::*;
 
-fn main() -> Result<(), Box<dyn std::error::Error>> {
+fn main() -> std::process::ExitCode {
+    let Err(e) = run() else {
+        return std::process::ExitCode::SUCCESS;
+    };
+    // as written: a `main` that returns the error prints it in debug form, with \" and \n in the text
+    eprintln!("Error: {e}");
+    std::process::ExitCode::FAILURE
+}
+
+fn run() -> Result<(), Box<dyn std::error::Error>> {
     let args: Vec<String> = std::env::args().collect();
     if args.len() <= 1 {
         // Explorer opens a console. MCP clients supply pipes and must never get a GUI.
@@ -75,21 +84,15 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             } => {
                 let mut idx = Index::new(Some(cfg.vault), Some(cfg.db))?;
                 let proj = project.as_deref().unwrap_or("");
-                let t0 = std::time::Instant::now();
-                let hits = idx.search(&query, proj, limit, &scope)?;
-                let duration_ms = t0.elapsed().as_secs_f64() * 1000.0;
-                let hit_paths: Vec<String> = hits.iter().map(|h| h.path.clone()).collect();
-                ai_hive::ledger::record(
+                let hits = ai_hive::fusion::search_recorded(
+                    &mut idx,
                     &cfg.ledger,
-                    "query",
-                    proj,
                     &query,
-                    &hit_paths,
                     &[],
-                    duration_ms,
-                    None,
-                    None,
-                );
+                    proj,
+                    limit,
+                    &scope,
+                )?;
                 if hits.is_empty() {
                     println!("no matching notes");
                 } else {
@@ -310,6 +313,12 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     std::process::exit(1);
                 }
 
+                // the same lookup cargo does: this folder, then its parents
+                let cwd = std::env::current_dir()?;
+                if !cwd.ancestors().any(|d| d.join("Cargo.toml").is_file()) {
+                    println!("pre-commit: lint passed; no Cargo.toml here, so no tests were run");
+                    return Ok(());
+                }
                 println!("=== [2/2] Running Rust test suite ===");
                 let status = std::process::Command::new("cargo")
                     .args(["test", "--quiet"])

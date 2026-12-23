@@ -36,17 +36,19 @@ pub(super) static AUDIT_PATTERNS: LazyLock<[Regex; 7]> = LazyLock::new(|| {
     .map(|p| Regex::new(p).unwrap())
 });
 
-/// Bidi overrides and zero-width characters that make text read differently than it runs.
+/// Bidi overrides, zero-width characters and invisible tag letters that make text read differently than it runs.
 pub(super) fn is_trojan_char(c: char) -> bool {
     matches!(c,
         '\u{202A}'..='\u{202E}' |
         '\u{2066}'..='\u{2069}' |
         '\u{061C}' | '\u{200E}' | '\u{200F}' |
-        '\u{200B}'..='\u{200D}'
+        '\u{200B}'..='\u{200D}' |
+        '\u{E0000}'..='\u{E007F}'
     )
 }
 
-pub fn audit_skill_safety(dir_or_file: &Path) -> (bool, Option<String>) {
+/// The text files of a skill (or the one file given), with their content.
+fn skill_texts(dir_or_file: &Path) -> Vec<(PathBuf, String)> {
     let mut paths = Vec::new();
     if dir_or_file.is_file() {
         paths.push(dir_or_file.to_path_buf());
@@ -68,37 +70,55 @@ pub fn audit_skill_safety(dir_or_file: &Path) -> (bool, Option<String>) {
         }
     }
 
-    for p in paths {
-        if let Ok(content) = fs::read_to_string(&p) {
-            for (i, c) in content.char_indices() {
-                if is_trojan_char(c) {
-                    return (
-                        false,
-                        Some(format!(
-                            "Invisible/Trojan Source character U+{:04X} detected in {}",
-                            c as u32,
-                            p.display()
-                        )),
-                    );
-                }
-                if c == '\u{feff}' && i > 0 {
-                    return (
-                        false,
-                        Some(format!(
-                            "Hidden zero-width BOM character detected inside text in {}",
-                            p.display()
-                        )),
-                    );
-                }
-            }
+    paths
+        .into_iter()
+        .filter_map(|p| fs::read_to_string(&p).ok().map(|text| (p, text)))
+        .collect()
+}
 
-            if AUDIT_PATTERNS.iter().any(|re| re.is_match(&content)) {
-                return (
-                    false,
-                    Some(format!("Dangerous pattern matched in {}", p.display())),
-                );
+/// A hidden character in a skill, if any: never served, never installed. A joiner between two non-ASCII characters
+/// is how emoji and some scripts are written, so it is not one.
+pub fn hidden_text(dir_or_file: &Path) -> Option<String> {
+    for (p, text) in skill_texts(dir_or_file) {
+        let mut prev: Option<char> = None;
+        let mut rest = text.chars().peekable();
+        while let Some(c) = rest.next() {
+            let joins = matches!(c, '\u{200C}' | '\u{200D}')
+                && prev.is_some_and(|x| !x.is_ascii())
+                && rest.peek().is_some_and(|x| !x.is_ascii());
+            if is_trojan_char(c) && !joins {
+                return Some(format!(
+                    "Invisible/Trojan Source character U+{:04X} detected in {}",
+                    c as u32,
+                    p.display()
+                ));
             }
+            if c == '\u{feff}' && prev.is_some() {
+                return Some(format!(
+                    "Hidden zero-width BOM character detected inside text in {}",
+                    p.display()
+                ));
+            }
+            prev = Some(c);
         }
     }
-    (true, None)
+    None
+}
+
+/// A command or phrase in a skill that deserves a look, if any: a warning when it is served (skills about shells and
+/// security quote such text), a refusal when it would be installed.
+pub fn risky_text(dir_or_file: &Path) -> Option<String> {
+    skill_texts(dir_or_file).into_iter().find_map(|(p, text)| {
+        let hit = AUDIT_PATTERNS.iter().find_map(|re| re.find(&text))?;
+        let shown: String = hit.as_str().chars().take(60).collect();
+        Some(format!(
+            "Dangerous pattern {shown:?} matched in {}",
+            p.display()
+        ))
+    })
+}
+
+pub fn audit_skill_safety(dir_or_file: &Path) -> (bool, Option<String>) {
+    let why = hidden_text(dir_or_file).or_else(|| risky_text(dir_or_file));
+    (why.is_none(), why)
 }

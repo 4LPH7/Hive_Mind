@@ -62,7 +62,8 @@ pub fn promote(rec: &mut Meta, gate: f64) {
 }
 
 /// Exploit slots: only canonical bullets; quorum too when HIVE_INJECT_QUORUM=1. Sourced scouts and quorum
-/// bullets reach agents only through the explore slots (ADR 0011 decision 5, replacing QUOR-03's "never").
+/// bullets reach agents through the explore slots and any slot canonical ones leave free (ADR 0011 decision 5,
+/// replacing QUOR-03's "never"), labelled UNVERIFIED.
 pub fn injectable(state: &str) -> bool {
     state == "canonical"
         || (state == "quorum"

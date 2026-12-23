@@ -5,6 +5,55 @@ All notable changes to `ai-hive` will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+Fixes from a full review of 2.15.1. Each fix has a regression test. The search index is rebuilt
+once on first use. Until every client is updated, a note indexed by an older hive keeps its old project name. Copy
+`skills/hive-ace` to your agents again: it now explains the `UNVERIFIED` label.
+
+### Changed
+- Lessons that are not canonical are marked `UNVERIFIED` in `hive_context`, `ace show` and the SessionStart hook.
+  They were always shown, but looked like proven ones.
+- `hive ace apply` refuses a delta with an ADD it cannot store (more than one line, over 300 characters, an unknown
+  section, a secret, a 6th ADD) and says why. It used to skip that ADD and exit 0.
+- `hive skill <task>` stays on this machine. Asking the public registry needs `--scope all`.
+- A lesson confirms another only when it adds words to it. A swapped word makes it a new lesson.
+- `hive_context` lists the newest 20 ADRs that are still in force instead of all of them.
+- `hive_search` over MCP leaves a ledger row like the command line does, so `hive mine` sees what agents could not find.
+- The server answers MCP 2026-07-28 with 2025-11-25, the newest version it implements.
+
+### Security
+- A line break in a lesson no longer writes a second, trusted bullet.
+- Skills are scanned before they are served: hidden characters are refused, risky commands and injection phrases get
+  a warning. The scan existed but nothing called it.
+- Quarantined lessons no longer show up in search or in `hive_context`, and parallel `hive quarantine` calls keep every
+  rule.
+- Secrets in queries are redacted before they reach the ledger, and before `hive mine` writes them into the vault.
+- Detailed `hive_search` results are quoted as untrusted text, and the server instructions say so for every tool.
+- The example vault's commit hook is executable. Git on Linux and macOS ignored it.
+
+### Fixed
+- "Never do X" no longer counts as a vote for "Always do X", nor does a lesson about another port or crate. In scripts
+  other than Latin, unrelated lessons merged when the few Latin words in them matched.
+- The lesson limit counts characters, not bytes.
+- Errors print as written, without `\"` and `\n` in the text.
+- Notes with `project: all`, a differently written project name, or the `_memory` the template produces were missing
+  from searches in their own project. Inside `projects/<slug>/` the folder decides now.
+- An index that cannot be refreshed no longer answers "no matching notes".
+- `hive handoff write` and `hive codex write` can be repeated after a failure.
+- A non-ASCII `built_at_commit` in `graph.json` no longer takes the MCP server down.
+- Graph results rank tests in `tests/`, `*_test.*` and `*.test.*` files below the code they test.
+- The index gets its full corruption check only when the file changed since it last passed.
+- `hive pre-commit` passes in repositories without a `Cargo.toml`.
+- `hive mine` writes notes that pass lint and keeps your edits to earlier ones. The installer's demo note passes lint
+  too, and the project memory template has its `source:` line.
+- `HIVE_ALLOWED_REPOS` also accepts the system's path separator, and `roots.toml` a list on one line.
+- A misspelled project name gets the closest names instead of an empty memory.
+- A `# comment` in a code block is not a note's title.
+
+### Removed
+- The `hive` script entry in `pyproject.toml` (it could not start) and the empty unittest step in the commit hook.
+
 ## [2.15.1] - 2026-12-20
 
 - Use OS locks for playbooks and serialize cross-project updates to the shared conflict report.

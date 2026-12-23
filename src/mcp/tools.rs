@@ -69,11 +69,7 @@ pub fn graph_freshness(dir: &Path, g: &Graph) -> String {
         if let Ok(val) = serde_json::from_str::<HashMap<String, Value>>(&manifest_text) {
             let changed = changed_files(dir, &val);
             if changed.is_empty() {
-                let commit_short = if g.commit.len() >= 8 {
-                    &g.commit[..8]
-                } else {
-                    &g.commit
-                };
+                let commit_short = g.commit.get(..8).unwrap_or(&g.commit);
                 return format!(
                     "graph current (no tracked file changed since build at {})",
                     if commit_short.is_empty() {
@@ -105,11 +101,7 @@ pub fn graph_freshness(dir: &Path, g: &Graph) -> String {
             }
         }
     }
-    let commit_short = if g.commit.len() >= 8 {
-        &g.commit[..8]
-    } else {
-        &g.commit
-    };
+    let commit_short = g.commit.get(..8).unwrap_or(&g.commit);
     format!("graph built at {}", commit_short)
 }
 
@@ -353,19 +345,14 @@ pub fn tool_context(
             frame_vault_text("_meta/active-work.md", &active_row)
         )
     };
-    let adr_part = match idx.by_project(&slug, "adr") {
-        Ok(adrs) if !adrs.is_empty() => {
-            let adr_lines: Vec<String> = adrs
-                .into_iter()
-                .map(|(p, t, _, _)| adr_line(&p, &t))
-                .collect();
+    let adrs = idx.by_project(&slug, "adr").map(|rows| adr_list(&rows));
+    let adr_part = match adrs {
+        Ok(list) if list.is_empty() => String::new(),
+        Ok(list) => {
             let origin = format!("projects/{slug}/adrs");
-            format!(
-                "## ADRs\n{}",
-                frame_vault_text(&origin, &adr_lines.join("\n"))
-            )
+            format!("## ADRs\n{}", frame_vault_text(&origin, &list))
         }
-        _ => String::new(),
+        Err(e) => format!("## ADRs\n(not listed: {e})"),
     };
 
     // If even the most generous allowance overflows, only protected memory can be returned.
@@ -381,11 +368,10 @@ pub fn tool_context(
             .collect::<Vec<_>>()
             .join("\n\n")
     };
+    let none = crate::note::missing_memory(&idx.vault, &slug);
     let memory = |allow| {
         if memory_text.is_empty() {
-            let none =
-                format!("## {mem_rel}\n(none yet: create it from templates/project-memory.md)");
-            return join(&[&active_part, &none, &adr_part]);
+            return join(&[&active_part, &format!("## {mem_rel}\n{none}"), &adr_part]);
         }
         crate::packer::fit_blocks(&body, allow, |kept| {
             let framed = crate::common::frame_untrusted(&mem_rel, &meta, kept);
@@ -419,13 +405,19 @@ pub fn tool_context(
     let mut code_graph_section = String::new();
 
     if !task.is_empty() {
-        if let Ok(hits) = crate::fusion::search_multi(idx, task, rewrites, &slug, 6, "project") {
+        let found = crate::fusion::search_multi(idx, task, rewrites, &slug, 6, "project");
+        if let Err(e) = &found {
+            task_notes_section = format!("## notes for this task\n(not searched: {e})");
+        }
+        if let Ok(hits) = found {
             let filtered: Vec<_> = hits
                 .into_iter()
                 .filter(|h| {
-                    // Session notes enter only via the integrity and status checks below.
+                    // Session notes enter only via the integrity and status checks below, lessons only via
+                    // the playbook section, which labels unverified ones.
                     !h.path.starts_with("codices/")
                         && !h.path.ends_with("/_memory.md")
+                        && !h.path.ends_with("/playbook.md")
                         && (h.project == slug || h.project.is_empty() || h.project == "global")
                 })
                 .collect();
@@ -656,6 +648,25 @@ fn adr_line(path: &str, title: &str) -> String {
     format!("- {id} {rest}")
 }
 
+const MAX_ADR_LINES: usize = 20;
+
+/// The ADRs still in force, at most the newest MAX_ADR_LINES: a replaced decision must not read as current, and a
+/// long list pushed the project memory out of the budget. `rows` are (path, title, status, updated) by path.
+fn adr_list(rows: &[(String, String, String, String)]) -> String {
+    let live: Vec<_> = rows
+        .iter()
+        .filter(|r| !matches!(r.2.as_str(), "superseded" | "archived"))
+        .collect();
+    let older = live.len().saturating_sub(MAX_ADR_LINES);
+    let mut lines: Vec<String> = live[older..].iter().map(|r| adr_line(&r.0, &r.1)).collect();
+    if older > 0 {
+        lines.push(format!(
+            "({older} older ADRs not listed; hive_search finds them)"
+        ));
+    }
+    lines.join("\n")
+}
+
 /// `0007` for `projects/x/adrs/0007-some-title.md`; the file stem when it has no leading number.
 fn adr_id(path: &str) -> &str {
     let stem = Path::new(path)
@@ -701,7 +712,14 @@ pub fn tool_skill(task: &str, auto_install: bool, scope: &str) -> Result<String,
     if match_res.is_match {
         if let Some(s) = match_res.skill {
             let p = Path::new(&s.path);
-            let ctx = crate::skill::load_skill_context(p);
+            let folder = p.parent().unwrap_or(p);
+            if let Some(why) = crate::skill::hidden_text(folder) {
+                return Err(format!("skill {:?} refused: {why}", s.name));
+            }
+            let mut ctx = crate::skill::load_skill_context(p);
+            if let Some(why) = crate::skill::risky_text(folder) {
+                ctx = format!("> [!WARNING] {why}. Check it before you follow this skill.\n{ctx}");
+            }
             let _ = crate::ledger::record(
                 &crate::ledger::default_ledger_path(),
                 "skill",
@@ -753,10 +771,11 @@ pub fn tool_skill(task: &str, auto_install: bool, scope: &str) -> Result<String,
         None,
         None,
     );
-    Ok(format!(
-        "no local or remote skills found matching task: {:?}",
-        task_str
-    ))
+    Ok(if scope == "all" {
+        format!("no local or remote skills found matching task: {task_str:?}")
+    } else {
+        format!("no local skill matches task: {task_str:?} (hive skill --scope all in a terminal also asks the public registry)")
+    })
 }
 
 #[cfg(test)]

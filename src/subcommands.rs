@@ -265,12 +265,13 @@ pub enum Commands {
         #[arg(long)]
         coverage: bool,
     },
-    /// Auto-select best skill for task, or list remote registry candidates (never installed; --auto-install true is refused)
+    /// Print the best installed skill for a task. --scope all also sends the task to the public registry and lists
+    /// its candidates (never installed; --auto-install true is refused)
     Skill {
         task: String,
         #[arg(long, default_value = "false", action = clap::ArgAction::Set)]
         auto_install: bool,
-        #[arg(long, default_value = "all")]
+        #[arg(long, default_value = "local")]
         scope: String,
     },
     /// Run cross-platform pre-commit quality gate (lint + tests)

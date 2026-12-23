@@ -163,9 +163,13 @@ pub fn install(cli: Cli) -> Result<(), String> {
         );
     }
     if demo {
+        let today = chrono::Local::now().format("%Y-%m-%d");
         new_file(
             &cfg.vault.join("projects/demo/_memory.md"),
-            "Demo uses SQLite for local storage.\n",
+            &format!(
+                "---\ntype: project-memory\nproject: demo\nagent: user\nstatus: active\nupdated: {today}\n---\n\
+                 # Demo\n\n## What it is\nDemo uses SQLite for local storage.\n"
+            ),
         )
         .map_err(|e| format!("Cannot add demo note: {e}"))?;
     }

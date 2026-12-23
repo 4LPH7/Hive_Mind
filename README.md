@@ -150,8 +150,8 @@ matters into a fixed token budget, then serves that pack to <img src="assets/rea
 <img src="assets/readme/logos/codex.svg" height="14" alt=""> **Codex** and <img src="assets/readme/logos/antigravity.svg" height="14" alt=""> **Antigravity**
 over MCP on stdio. Vault access through MCP is read-only.
 
-It also learns. Each session leaves signals that decay, lessons that must earn a quorum before any agent
-sees them, and sealed records that cannot be edited without detection.
+It also learns. Each session leaves signals that decay, lessons that stay marked `UNVERIFIED` until a quorum of
+sessions backs them, and sealed records that cannot be edited without detection.
 
 <img src="assets/readme/stats.svg" alt="Native Rust engine, six MCP tools over stdio, Markdown as the source of truth, no model API calls from the core" width="100%">
 
@@ -168,7 +168,7 @@ before it repeats the mistake:
 
 ## How it works
 
-<img src="assets/readme/loop.svg" alt="The learning loop: session, trace, codex, quorum, canonical; hive_context injects only canonical knowledge" width="100%">
+<img src="assets/readme/loop.svg" alt="The learning loop: session, trace, codex, quorum, canonical; hive_context puts proven lessons first and labels the rest" width="100%">
 
 | Layer | What it does | Where it lives |
 |---|---|---|
@@ -178,10 +178,10 @@ before it repeats the mistake:
 | **Handoffs** | Role-aware, token-bounded transfer of outcomes, completed steps, files, dead ends and open threads | `hive handoff`, `src/codex.rs` |
 | **Concise output** | Search, graph and lint return short results by default; full detail on request | `src/mcp/tools.rs` |
 | **Artifact offload** | Large MCP results are secret-scrubbed and cached outside the vault and project repositories; files older than 7 days are purged on write | `src/artifact.rs` |
-| **Quorum** | New lessons start as *scouts*. Only lessons backed by 2+ sessions with score 1.5 or higher become *canonical* and reach agents | `src/quorum.rs` |
+| **Quorum** | New lessons start as *scouts*. Lessons backed by 2+ sessions with score 1.5 or higher become *canonical* and come first; agents see the others marked `UNVERIFIED` | `src/quorum.rs` |
 | **Conflicts** | Contradicting lessons are detected; a challenger must beat the incumbent by +1.0. Losers are hidden, never deleted | `src/quorum.rs`, `_meta/_conflicts.md` |
 | **Governance** | `hive quarantine` pulls a session's or agent's output from every read path at once, reversibly. `hive audit` shows the full provenance chain | `src/governance.rs` |
-| **ACE playbooks** | Deterministic delta merges of lessons with helpful and harmful counters and atomic locking. Every new lesson cites a commit; credit needs a citation and a real test outcome (`hive ledger score-run`); 3 exploration slots; lessons shown 10 times with no new evidence drop back to quorum | `src/ace.rs`, `src/exposure.rs`, `skills/hive-ace` |
+| **ACE playbooks** | Deterministic delta merges of lessons with helpful and harmful counters and atomic locking. Every new lesson cites a commit; credit needs a citation and a real test outcome (`hive ledger score-run`); 3 exploration slots, plus any slot canonical lessons leave free; lessons shown 10 times with no new evidence drop back to quorum | `src/ace.rs`, `src/exposure.rs`, `skills/hive-ace` |
 | **Untangle** (`$untangle`) | Run Caldo's behavior-preserving refactor, explain the result with Understand Anything, then index and verify symbols with CodeGraph. Use `$untangle --audit` to keep source unchanged. Copy [the skill](skills/untangle) into your agent's skills directory and follow [setup](skills/untangle/references/setup.md). | `skills/untangle` |
 | **Polish** (`/polish`) | One combined UI skill (route by scope and mode, plan tokens from the subject, build still, gate, render and critique at 1440/768/390) plus `slopcheck.py`, 17 deterministic checks for generated-UI tells and floor violations, stdlib only | `skills/polish` |
 | **Ratchet rules** | Canonical lessons that ban a token can be drafted into lint rules; a human accepts each one | `src/ratchet.rs` |
@@ -216,7 +216,7 @@ stateDiagram-v2
     canonical --> quorum: beaten by a challenger
     canonical --> retired: pruned
     quorum --> retired: pruned
-    note right of canonical: the only state hive_context injects
+    note right of canonical: shown first, others are marked UNVERIFIED
 ```
 
 Evidence weights: `verify` 1.5, `test_pass` 1.0, `confirm` 1.0, `self_tag` 0.35. Each session counts
@@ -278,7 +278,7 @@ over MCP only reads local skills: it never starts a process, so registry search 
 | Tool | Returns |
 |---|---|
 | `hive_context(project, task?, rewrites?, budget=1500, handoff?)` | **Call first.** Project memory, ADRs, lessons, live traces, sealed session notes and ranked symbols. Hive quotes vault content as untrusted text. Up to three keyword `rewrites` help match lessons, traces and session records and feed the same note search as `hive_search`. `handoff` selects one bounded, untrusted handoff envelope |
-| `hive_search(query, project?, scope?, rewrites?, limit=8, detail?)` | BM25 over every note (long notes per section), project-isolated by default; quarantined items never appear. `rewrites`: up to 3 keyword rewordings of a plain-language question, fused with the query by reciprocal rank |
+| `hive_search(query, project?, scope?, rewrites?, limit=8, detail?)` | BM25 over every note (long notes per section), project-isolated by default; quarantined items never appear. `rewrites`: up to 3 keyword rewordings of a plain-language question, fused with the query by reciprocal rank. `detailed` rows are quoted as untrusted text |
 | `hive_graph(repo, query?, mode?, limit=15, detail?)` | Code graph with `file:line`, edges, related notes and staleness. `mode="neighbourhood"` (default) ranks symbols for `query`; `mode="architecture"` lists hotspots (most callers), entry points, leaves, dependency cycles and communities (`query`: optional path prefixes to scope the lists) and warns when generated or runtime folders leaked into the graph; `mode="impact"` maps the working tree's changes against a git ref (`query`, default `HEAD`), untracked files included, to the symbols they touch (end lines read from the ref's source; innermost symbol; edits between symbols reported as module-level), their dependants (2 hops) and the tests that reach them. CLI: `hive graph <repo> [query] --mode neighbourhood\|architecture\|impact` |
 | `hive_skill(task)` | Best-matching local skill instructions (remote search and install: CLI only) |
 | `hive_status()` | Running server version, executable path, vault, indexed note count and database path. Compare clients here after changing `HIVE_BIN` |
@@ -313,11 +313,11 @@ repositories, except `hive_context` and errors. Set `HIVE_ARTIFACTS` to choose i
 | `hive ledger score-run -- <test command>` | Run a test command and record its real exit code as the session's outcome (what `scripts/testcache.py` calls) |
 | `hive replay [--days <n>]` | Replay a ledger and vault copy through lesson selection, credit and staleness |
 | `hive mine [--dry-run] [--min-count <n>]` | Cluster zero-hit queries into gap proposals |
-| `hive skill <task> [--scope <scope>] [--auto-install <bool>]` | Skill routing behind a Trojan Source and injection audit gate. Remote candidates are listed, never installed (`--auto-install true` is refused: the pinned `skills@1.10.1` ignores `--dest`, so hive cannot audit first) |
+| `hive skill <task> [--scope <scope>] [--auto-install <bool>]` | Print the best installed skill for a task. A skill with hidden characters is refused; one with a risky command or an injection phrase starts with a warning. `--scope all` also sends the task to the public registry and lists its candidates, never installed (`--auto-install true` is refused: the pinned `skills@1.10.1` ignores `--dest`, so hive cannot audit first) |
 | `hive eval [golden-file]` / `hive bench` | Evaluate retrieval on a supplied question set; benchmark indexing, search and graph operations |
 | `hive ratchet [scope]` / `ratchet accept <id>` / `ratchet list` / `ratchet release [scope]` | Draft, ship, list and retire lint rules from canonical lessons |
 | `hive verify <scope> <bullet-id> <artifact-file>` | Record a cross-agent verification of a lesson, backed by an artifact |
-| `hive pre-commit` | Lint and tests as one cross-platform gate |
+| `hive pre-commit` | Lint, plus `cargo test` in a Rust project, as one cross-platform gate |
 
 </details>
 
@@ -330,7 +330,7 @@ repositories, except `hive_context` and errors. Set `HIVE_ARTIFACTS` to choose i
 | A bad session spreads | `hive quarantine` hides its traces, scouts, codices and proposals everywhere, reversibly |
 | Someone rewrites history | Codices carry `content_sha256`; any edit is a lint `ERROR` and shows in `hive audit` |
 | Hive routes private data to a model | The core makes no model API requests; skill discovery is an explicit network action and large cached MCP results are scrubbed |
-| A malicious skill | Unicode bidi, zero-width and injection audit gate, plus a SHA-256 tree lockfile |
+| A malicious skill | One with hidden characters is refused; risky commands and injection phrases get a warning |
 | Path traversal or query injection | Project slugs and repo names are validated and confined to configured roots; search terms are quoted before they reach FTS5 |
 | Network exposure | MCP uses stdio with no listening port; vault content is read-only |
 | Silent amnesia | A missing vault or unreadable config stops hive with an error; hooks tell the agent memory is off |

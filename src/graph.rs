@@ -57,12 +57,7 @@ pub fn node_prior(n: &Node) -> f64 {
         .unwrap_or("")
         .replace('\\', "/")
         .to_lowercase();
-    let is_test = path.contains("/tests/")
-        || Path::new(&path)
-            .file_name()
-            .and_then(|f| f.to_str())
-            .is_some_and(|name| name.starts_with("test_"))
-        || path.ends_with("_test.py");
+    let is_test = crate::graph_arch::is_test(n);
     let base = kind_prior(n.file_type.as_deref().unwrap_or(""));
     let test_mult = if is_test { 0.6 } else { 1.0 };
     let path_mult = if !path.is_empty() { 1.0 } else { 0.5 };
@@ -467,6 +462,9 @@ pub fn graph_commit(path: &Path) -> Option<String> {
     }
 }
 
+static QUOTED: std::sync::LazyLock<Regex> =
+    std::sync::LazyLock::new(|| Regex::new(r#""([^"]+)"|'([^']+)'"#).unwrap());
+
 pub fn get_registered_roots() -> Vec<PathBuf> {
     let mut roots = Vec::new();
     // roots.toml from every config folder (same lookup as config.toml), so moving config out of %APPDATA%
@@ -476,22 +474,24 @@ pub fn get_registered_roots() -> Vec<PathBuf> {
         .map(|d| d.join("roots.toml"));
     for content in files.filter_map(|f| fs::read_to_string(f).ok()) {
         for line in content.lines() {
-            let trimmed = line.trim();
-            if trimmed.starts_with('"') || trimmed.starts_with('\'') {
-                let p = trimmed.trim_matches(|c| c == '"' || c == '\'' || c == ',');
-                if !p.is_empty() {
-                    roots.push(PathBuf::from(p));
-                }
+            // one quoted path per line, or a whole list: `roots = ["a", "b"]`
+            let line = crate::common::strip_inline_comment(line).trim_start();
+            let list = match line.split_once('[') {
+                Some((_, list)) if !line.starts_with(['"', '\'']) => list.trim_start(),
+                _ => line,
+            };
+            if list.starts_with(['"', '\'']) {
+                let quoted = QUOTED.captures_iter(list);
+                let paths = quoted.filter_map(|c| c.get(1).or(c.get(2)));
+                roots.extend(paths.map(|p| PathBuf::from(p.as_str())));
             }
         }
     }
     if let Ok(env_roots) = std::env::var("HIVE_ALLOWED_REPOS") {
-        for part in env_roots.split(';') {
-            let trimmed = part.trim();
-            if !trimmed.is_empty() {
-                roots.push(PathBuf::from(trimmed));
-            }
-        }
+        // `;` everywhere, plus the platform's own separator (`:` outside Windows)
+        let parts = env_roots.split(';').map(str::trim);
+        let parts = parts.flat_map(std::env::split_paths);
+        roots.extend(parts.filter(|p| !p.as_os_str().is_empty()));
     }
     roots.push(default_projects());
     let mut clean_roots = Vec::new();

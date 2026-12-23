@@ -84,6 +84,7 @@ pub fn quarantine(
         "q-{}",
         &crate::common::sha256(format!("{session}|{agent}|{since}").as_bytes())[..8]
     );
+    let _lock = lock_rules(vault)?;
     let mut rules = load_rules(vault);
     let rule = match rules.iter().find(|r| r.id == id) {
         Some(r) => r.clone(),
@@ -111,8 +112,16 @@ pub fn quarantine(
     Ok((rule, counts))
 }
 
+/// Load-change-save of the rules file runs under this lock, or parallel calls lose rules.
+fn lock_rules(vault: &Path) -> Result<crate::ace::PlaybookLock, String> {
+    let path = crate::policy::rules_path(vault);
+    std::fs::create_dir_all(path.parent().unwrap()).map_err(|e| e.to_string())?;
+    crate::ace::PlaybookLock::acquire(&path, std::time::Duration::from_secs(10))
+}
+
 /// Remove the rule; returns how many were removed.
 pub fn release(vault: &Path, rule_id: &str) -> Result<usize, String> {
+    let _lock = lock_rules(vault)?;
     let rules = load_rules(vault);
     let keep: Vec<Rule> = rules.iter().filter(|r| r.id != rule_id).cloned().collect();
     save(vault, &keep)?;

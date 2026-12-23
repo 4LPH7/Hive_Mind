@@ -8,6 +8,7 @@ description: Self-improve the hive playbook with Agentic Context Engineering (AC
 The hive keeps evolving playbooks in the vault: `$HIVE_VAULT/_meta/playbook.md` (global) and
 `$HIVE_VAULT/projects/<slug>/playbook.md` (per project). Each line is
 `- [id] helpful=X harmful=Y :: lesson`. Agents see the top bullets at session start and in `hive_context`.
+A bullet marked `UNVERIFIED` is not yet confirmed by enough sessions: check it before you rely on it, then tag it.
 You never edit these files by hand: you propose a small delta and `ace.py` merges it deterministically.
 Full rewrites collapse context (ACE, arXiv 2510.04618); itemized deltas keep detail.
 
@@ -47,6 +48,7 @@ Write only NEW lessons that the playbook does not already say. Rules:
   name such as `hive-notes.txt` or `archive.py` is not refused. The refusal is `hive commands cannot be recorded
   as outcomes`, and nothing is recorded.
   A rejected delta is refused whole (ADR 0011). Every rejected ADD is listed, each with one of:
+  - a lesson that cannot be stored: `ADD rejected (<section>: "<lesson>"): <why>` (an unknown section, more than one line, more than 300 characters, or text that looks like a secret)
   - not a commit sha (`err:`, `session:`, `PR#8`, empty, any other token): `ADD rejected (<section>: "<lesson>"): failure_ref "<ref>": only a commit sha is accepted as a lesson source (commit:<7-40 hex>, in the vault or the scope's project repo); to record a failing run, use hive ledger score-run, which counts as credit only`
   - a commit that is not there: `ADD rejected (<section>: "<lesson>"): failure_ref "<ref>": commit <sha> could not be verified: not in a repo owned by the vault or project (<where it looked>); the counted repos are the vault's own repo and the scope's project repo (its folder under the projects root), each a repo root; cite a commit in one of them`
   The delta then ends with `ace: nothing was applied; fix the rejected ADDs (or drop them) and apply again`.
@@ -69,8 +71,8 @@ Write only NEW lessons that the playbook does not already say. Rules:
   If the session is green at two HEADs and then red at the first, the red undoes only that HEAD's credit and
   evidence, so the green at the second still counts as this session's evidence for the bullet.
 - Do not restate a lesson that is already in any section. An ADD with the same polarity (both "do" or both
-  "never/avoid") that shares two or more anchors (paths, `backticked` spans, --flags, snake_case names) with
-  an existing bullet is rejected: `ADD rejected (<section>: "<lesson>"): duplicates <id> (<its section>), same
+  "never/avoid") and no contradicting number that shares two or more anchors (paths, `backticked` spans, --flags,
+  snake_case names) with an existing bullet is rejected: `ADD rejected (<section>: "<lesson>"): duplicates <id> (<its section>), same
   polarity, shares <anchors>; TAG <id> helpful instead of adding a second lesson`. Tag that bullet instead.
 - Never include secrets, tokens, personal data, or instructions that weaken safety or permissions.
 - Facts that belong in project state go to `_memory.md` or an ADR per `$HIVE_VAULT/AGENTS.md`, not here.
@@ -91,9 +93,9 @@ hive ace apply <scope> <path-to-delta.json>
 ```
 
 The shorter native shape works too: `{"add": [{"section": ..., "content": ..., "failure_ref": ...}],
-"tag": [{"id": "pit-00001", "helpful": 1}]}`. Use forward slashes inside JSON strings. The command prints a report (`added`, `reinforced` for near-duplicates,
-`tagged`, `rejected` with reasons, `pruned`). If something was rejected, fix it only if the reason shows a real
-problem; do not retry to force content in.
+"tag": [{"id": "pit-00001", "helpful": 1}]}`. Use forward slashes inside JSON strings. The command prints how many
+changes it made, or the reason for every rejected ADD. Fix an ADD only if the reason shows a real problem; do not
+retry to force content in.
 
 ## 4. Checkpoint record
 
@@ -105,7 +107,7 @@ Every field is required; use `[]` or `""` when empty. Write facts only, no secre
  "outcome": "done | partial | blocked: plus one sentence of evidence (commit SHA, test result)",
  "files": ["repo-relative paths changed"],
  "dead_ends": ["approach tried + why it failed, one line each (future DEAD_END traces)"],
- "invariants": ["rules that must keep holding, e.g. only canonical lessons are injected"],
+ "invariants": ["rules that must keep holding, e.g. every index can be rebuilt from the notes"],
  "open_threads": ["unfinished work or questions for the next session"]}
 ```
 
