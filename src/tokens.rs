@@ -1,5 +1,5 @@
 //! Shared word splitting and the one English stopword list. A leaf used by ace selection, graph search, index
-//! search and the miner; skill keeps its own rules because its charset differs.
+//! search and the miner.
 
 /// Lowercased ASCII-alphanumeric words of at least `min_len` bytes, in order.
 pub fn alnum_words(text: &str, min_len: usize) -> Vec<String> {

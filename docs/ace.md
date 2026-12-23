@@ -78,6 +78,26 @@ listed, nothing is applied and the exit code is 1. New lessons start as scouts, 
 
 ## Lesson states
 
+```mermaid
+%%{init: {'theme': 'dark', 'themeVariables': {'primaryColor': '#0C0C12', 'primaryBorderColor': '#8B5CF6', 'primaryTextColor': '#EDEDF2', 'lineColor': '#6B6B7B'}}}%%
+stateDiagram-v2
+    direction LR
+    [*] --> scout: ace apply ADD
+    scout --> quorum: evidence from 2+ sessions
+    quorum --> canonical: score >= 1.5 (or incumbent + 1.0 in a conflict)
+    scout --> canonical: 2+ sessions and score >= 1.5
+    canonical --> quorum: beaten by a challenger
+    canonical --> retired: pruned
+    quorum --> retired: pruned
+    note right of canonical: shown first, others are marked UNVERIFIED
+```
+
+Evidence weights: `verify` 1.5, `test_pass` 1.0, `confirm` 1.0, `self_tag` 0.35. Each session counts
+**once**, at its strongest evidence. Session and evidence fields in a CLI delta are dropped, so a delta cannot set
+its own weight.
+
+Try the rules in the [playground](playground/index.html): it is one offline page, open it in any browser.
+
 The state of each lesson and the votes behind it live in `playbook.meta.jsonl` next to the playbook, one JSON row per
 lesson. Commit both files together.
 

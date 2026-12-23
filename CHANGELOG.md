@@ -9,7 +9,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 Fixes from a full review of 2.15.1. Each fix has a regression test. The search index is rebuilt
 once on first use. Until every client is updated, a note indexed by an older hive keeps its old project name. Copy
-`skills/hive-ace` to your agents again: it now explains the `UNVERIFIED` label.
+`skills/hive-ace` to your agents again: it now explains the `UNVERIFIED` label. If you use `hive skill`, `polish` or
+`untangle`, read "Removed" before you update.
 
 After updating, run `hive lint` once:
 - `lesson-unrecorded`: lessons from before 2.7 have no state record and now count as unproven. Read them with
@@ -24,7 +25,6 @@ Outside Windows, `hive status` tells you when your ledger is still in the cache 
   They were always shown, but looked like proven ones.
 - `hive ace apply` refuses a delta with an ADD it cannot store (more than one line, over 300 characters, an unknown
   section, a secret, a 6th ADD) and says why. It used to skip that ADD and exit 0.
-- `hive skill <task>` stays on this machine. Asking the public registry needs `--scope all`.
 - A lesson confirms another only when it adds words to it. A swapped word makes it a new lesson.
 - `hive_context` lists the newest 20 ADRs that are still in force instead of all of them.
 - `hive_search` over MCP leaves a ledger row like the command line does, so `hive mine` sees what agents could not find.
@@ -37,8 +37,10 @@ Outside Windows, `hive status` tells you when your ledger is still in the cache 
   place stays in use until you move it.
 - Links in the vault are not followed. `hive lint` names the ones that lead out of it.
 - `hive lint --staged` and the ratchet gate stop with an error when git cannot say what is staged.
-- The docs no longer claim more than hive does: it never installs a skill, a checksum finds an edited codex but not a
-  forged one, and a lesson that loses a conflict is not hidden. The performance table is measured again.
+- The docs no longer claim more than hive does: a checksum finds an edited codex but not a forged one, and a lesson that
+  loses a conflict is not hidden. The performance table is measured again.
+- The README fits on one page. All tools and commands are in `docs/commands.md`, measurements in `docs/performance.md`,
+  and the safety model in `SECURITY.md`.
 - CI runs with a read-only token and actions pinned to a commit. It also tests macOS, the Windows installer and the
   5 ms limit for session start.
 
@@ -48,8 +50,8 @@ Outside Windows, `hive status` tells you when your ledger is still in the cache 
   `link-outside-vault`.
 - Downloads for Linux x64 and macOS on Apple silicon. GitHub builds every release file from the tag and signs which
   commit it came from. The setup guide says how to check that.
-- `SECURITY.md`: how to report a problem, and the tests behind every row of the README's safety model. The README now also
-  says what hive does not protect against.
+- `SECURITY.md`: how to report a problem, the safety model with the tests behind every row, and what hive does not
+  protect against.
 - 50 public questions about 48 made-up notes to measure search, and `tools/bench_scale.py` to measure speed.
 
 ### Security
@@ -65,8 +67,6 @@ Outside Windows, `hive status` tells you when your ledger is still in the cache 
   SendGrid, Telegram, Slack and Discord webhook formats. Code, placeholders and masked values no longer set it off.
 - Scrubbing a private key removes the key, not only its first line.
 - A line break in a lesson no longer writes a second, trusted bullet.
-- Skills are scanned before they are served: hidden characters are refused, risky commands and injection phrases get
-  a warning. The scan existed but nothing called it.
 - Quarantined lessons no longer show up in search or in `hive_context`, and parallel `hive quarantine` calls keep every
   rule.
 - Secrets in queries are redacted before they reach the ledger, and before `hive mine` writes them into the vault.
@@ -92,7 +92,7 @@ Outside Windows, `hive status` tells you when your ledger is still in the cache 
 - A misspelled project name gets the closest names instead of an empty memory.
 - A `# comment` in a code block is not a note's title, and a title is always one line. A Unicode line separator in it
   could make one short search result look like two.
-- The tool descriptions agents read no longer promise a check for orphaned notes, or skill installs from the command line.
+- The tool descriptions agents read no longer promise a check for orphaned notes.
 - The tests no longer add a row to your own ledger.
 - `hive ace apply` keeps playbook text it did not write: your intro, header keys, sections and list items were deleted.
 - A long memory section is cut at a line instead of being dropped whole.
@@ -103,6 +103,13 @@ Outside Windows, `hive status` tells you when your ledger is still in the cache 
 - A damaged `_conflicts.md` no longer makes `hive ace apply` report a failure after it has saved.
 
 ### Removed
+- The `hive_skill` tool and the `hive skill` command. Hive is a memory, and Claude Code and Codex load skills themselves.
+  Nothing in hive goes online any more, and the tool list that every agent loads is 13% shorter. Ledgers with old `skill`
+  rows keep working.
+- `skills/polish` and `skills/untangle`, which have nothing to do with memory. 2.15.1 is the last version with them:
+  `git checkout v2.15.1 -- skills/polish skills/untangle` brings them back.
+- The lint check `adr-stale`. It read a file format graphify does not write, so it found nothing real.
+- `skills=` in the output of `hive ledger score`, and `tools/calibrate_tokens.py`, which compared against nothing.
 - The `hive` script entry in `pyproject.toml` (it could not start) and the empty unittest step in the commit hook.
 
 ## [2.15.1] - 2026-12-20

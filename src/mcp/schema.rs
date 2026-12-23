@@ -110,21 +110,6 @@ pub fn tool_list() -> Value {
             },
             "annotations": read_only
         }),
-        json!({
-            "name": "hive_skill",
-            "description": "Returns the best installed skill's instructions for a task, or a no-match line. Local only.",
-            "inputSchema": {
-                "type": "object",
-                "required": ["task"],
-                "properties": {
-                    "task": {"type": "string", "maxLength": MAX_TEXT_CHARS, "description": "Task or prompt"},
-                    "auto_install": {"type": "boolean", "enum": [false], "description": "Only false"},
-                    "scope": {"type": "string", "enum": ["local"], "description": "Only 'local'"}
-                },
-                "additionalProperties": false
-            },
-            "annotations": read_only
-        }),
     ];
 
     json!(tools)

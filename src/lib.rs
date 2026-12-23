@@ -35,7 +35,6 @@ pub mod scoring;
 pub mod secrets;
 #[cfg(feature = "semantic")]
 pub mod semantic;
-pub mod skill;
 pub mod snapshot;
 pub mod tokens;
 pub mod trace;

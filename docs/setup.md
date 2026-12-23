@@ -4,7 +4,7 @@
 
 [Download the Windows x64 executable](https://github.com/4LPH7/Hive_Mind/releases/latest) and double-click it.
 Choose folders, optionally add the sample note and Start menu shortcut, then select **Install and check**.
-Use **Copy settings** to [connect one client](../README.md#2-connect-one-agent). The installer leaves client files and PATH alone.
+Use **Copy settings** to [connect one client](#agent-profiles). The installer leaves client files and PATH alone.
 A console can remain open behind the wizard. Close the wizard when finished.
 
 Or use Node.js with npm on Windows x64:
@@ -135,7 +135,7 @@ Files up to 2.15.1 have only the checksum.
 
 ## Build and verify
 
-Run in a POSIX shell. On Windows, use the Cargo commands followed by the [PowerShell example](../README.md#quick-start) with `$hive = "$PWD\target\release\hive.exe"`.
+Run in a POSIX shell. On Windows, use the Cargo commands followed by the [PowerShell example](#windows-installation) with `$hive = "$PWD\target\release\hive.exe"`.
 
 ```sh
 git clone https://github.com/4LPH7/Hive_Mind.git
@@ -194,7 +194,7 @@ with an error instead of falling back to defaults.
 ### Large and messy projects
 
 hive is built for vaults of tens of thousands of notes and monorepo graphs of hundreds of thousands of symbols
-([measurements](../README.md#performance)):
+([measurements](performance.md)):
 
 - The index refreshes incrementally (mtime and size), and waits ten times the last vault walk before walking
   again, so a vault whose listing takes seconds does not slow every search. New notes can take up to that long
@@ -272,9 +272,14 @@ Register the absolute path to the built `hive` binary as an MCP server with the 
 - [Codex MCP](../examples/codex-config.toml)
 - [Antigravity MCP](../examples/antigravity-mcp_config.json)
 
-See the [client settings](../README.md#2-connect-one-agent) for where to put each entry.
+See the [agent profiles](#agent-profiles) for where to put each entry. For Claude Code, `claude mcp add hive -- <path> serve`
+does the same.
 On Unix replace the Windows example path with the full path from `realpath target/release/hive`
 or your installed binary. Restart the client and confirm it can call `hive_status`.
+
+If you added the demo note, ask the agent to call `hive_context` for project `demo` and tell you which database it uses. The
+answer should be SQLite. If it finds other notes, compare the executable and vault that `hive_status` shows. For your own
+project, use its folder name in lowercase, with hyphens for spaces. A second client on the same vault shares its notes.
 
 ### Troubleshooting
 
@@ -298,26 +303,8 @@ Review and trust changed Codex hooks in Codex's `/hooks` screen before relying o
 
 SessionStart adds relevant playbook lessons. Stop asks for an ACE checkpoint after enough tool calls and edits; `HIVE_ACE_DISABLE=1` turns off that prompt.
 
-## Untangle with Hive (optional)
-
-Follow the [dependency setup](../skills/untangle/references/setup.md). Put the complete
-`skills/untangle` directory in `~/.codex/skills/untangle` or `~/.claude/skills/untangle`.
-For shared installs link those paths to one maintained copy. Antigravity uses
-`~/.gemini/antigravity/skills/untangle` and Hive also scans `~/.gemini/config/skills`.
-
-Verify with `hive skill "untangle" --scope local --auto-install false`. This returns
-instructions. Ask the agent to run `$untangle` to refactor, explain and map the worktree,
-or `$untangle --audit` to leave source untouched. Hive supplies project decisions and
-checks the result against Graphify. CodeGraph and Understand Anything keep separate local indexes.
-
-## Frontend skill (optional)
-
-Copy `skills/polish/` to `~/.claude/skills/`, `~/.codex/skills/` and `~/.gemini/antigravity/skills/`.
-Agents load it for any UI work. Its gate needs no install:
-
-```bash
-python -I ~/.claude/skills/polish/scripts/slopcheck.py src/
-```
+The checkpoint runs the `hive-ace` skill, which proposes the [lessons](ace.md). Copy the folder
+[`skills/hive-ace`](../skills/hive-ace) to `~/.claude/skills/`, `~/.codex/skills/` or `~/.gemini/antigravity/skills/`.
 
 ## Maintenance
 

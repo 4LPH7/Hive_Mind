@@ -174,7 +174,7 @@ pub fn is_bullet_id(s: &str) -> bool {
         && b[4..].iter().all(u8::is_ascii_digit)
 }
 
-/// (scope, id) of a `scope:id` ref; None for a legacy bare id or any other `x:y` (`skill:name`).
+/// (scope, id) of a `scope:id` ref; None for a legacy bare id or any other `x:y` (`skill:name` in rows up to 2.15).
 pub fn split_ref(raw: &str) -> Option<(&str, &str)> {
     raw.rsplit_once(':')
         .filter(|(s, id)| !s.is_empty() && is_bullet_id(id))

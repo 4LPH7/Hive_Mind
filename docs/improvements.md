@@ -15,7 +15,8 @@ Document it per repository instead of building one into hive.
 
 ## 2. Detect stale code references in notes
 
-**Problem.** `adr-stale` checks only ADRs, and only symbols in backticks.
+**Problem.** Nothing tells you that a note names code that was changed or
+deleted.
 
 **Smallest version.** Add an optional `affects:` list of `file::symbol`
 references and lint when the graph shows that a referenced file changed after
@@ -37,11 +38,17 @@ replacing `HIVE_BIN`.
 ## 4. Scale further only with measurements
 
 `tools/bench_scale.py` measures a vault with 20,000 notes and a graph with 300,000 symbols
-([results](../README.md#performance)). What remains:
+([results](performance.md)). What remains:
 
 | Signal | Possible next step |
 |---|---|
 | A real graph passes about 100k symbols (about 750 MB per server at 300k) | Intern node ids to integers in `Graph` |
 | New notes must appear in search faster than 10x the vault walk | A file watcher per MCP server |
 | The first search of a new server on a huge vault (one full walk) hurts | Share the refresh time across processes in the index |
-| The [public questions](../README.md#search-quality) show more misses. Now BM25 finds 47 of 50, the opt-in `semantic` build 48, and both 49 with rewordings | Reconsider `semantic` as the default |
+| The [public questions](performance.md#search-quality) show more misses. Now BM25 finds 47 of 50, the opt-in `semantic` build 48, and both 49 with rewordings | Reconsider `semantic` as the default |
+
+## 5. Learn retrieval weights from scored sessions
+
+**Problem.** The weights for titles, decisions and memory notes are set by hand.
+
+**When.** There are enough sessions with a test outcome to compare weights on them.

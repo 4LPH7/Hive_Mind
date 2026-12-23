@@ -127,7 +127,7 @@ impl GapCluster {
             format!("# Gap Proposal: {name}"),
             "".to_string(),
             "> Automatically mined from ledger zero-hit queries and misses.".to_string(),
-            "> Review and convert to a permanent note, alias, or skill.".to_string(),
+            "> Review and convert to a permanent note or alias.".to_string(),
             "".to_string(),
             "## Queries".to_string(),
         ];
@@ -141,7 +141,6 @@ impl GapCluster {
             "## Proposed Actions".to_string(),
             format!("- [ ] Create note `notes/{}.md` covering this topic", slug),
             "- [ ] Add aliases to existing note".to_string(),
-            "- [ ] Install or author skill for this capability".to_string(),
             "".to_string(),
         ]);
 
@@ -185,7 +184,7 @@ pub fn scan_ledger_gaps(
         if q.is_empty() {
             continue;
         }
-        if (e.event == "query" || e.event == "skill") && e.hits.is_empty() {
+        if e.event == "query" && e.hits.is_empty() {
             gaps.push((q, e));
         }
     }

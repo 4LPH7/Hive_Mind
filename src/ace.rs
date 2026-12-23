@@ -110,16 +110,6 @@ pub fn scope_path(vault: &Path, scope: &str) -> Result<PathBuf, String> {
     }
 }
 
-pub fn apply(sections: &mut HashMap<String, Vec<Bullet>>, ops: &DeltaOps) -> Result<usize, String> {
-    apply_reserving(
-        sections,
-        ops,
-        &crate::quorum::MetaMap::new(),
-        &mut Vec::new(),
-        &mut std::collections::BTreeMap::new(),
-    )
-}
-
 /// ADR 0011 decision 8: when a playbook is over MAX_BULLETS, keep the most valuable ones and drop the rest,
 /// lines kept in place. Value, highest first: quorum state (canonical > quorum > scout), evidence score, net
 /// counters (helpful - harmful; what a legacy bullet without evidence has), age (newer, by origin_ts, then
@@ -170,7 +160,7 @@ fn enforce_cap(
     }
 }
 
-/// `apply`, but new ids also skip every id in `meta` (retired ids from the quorum sidecar are never
+/// Merge `ops` into `sections`. New ids skip every id in `meta` (retired ids from the quorum sidecar are never
 /// reissued), and ids an ADD reinforced as a near-duplicate are pushed to `reinforced` (QUOR-03
 /// confirmations). `refs` gets each added id's format-checked failure_ref ("" when none) and each reinforced id's
 /// ref when one was given (RATCHET-01). The source check is not here: `apply_with_lock` runs `check_adds` first,
@@ -189,10 +179,8 @@ pub fn apply_reserving(
     // 1. Process TAG
     if let Some(tags) = &ops.tag {
         for t in tags {
-            let mut found = false;
             for bullets in sections.values_mut() {
                 if let Some(b) = bullets.iter_mut().find(|b| b.id == t.id) {
-                    found = true;
                     let sign = if t.undo { -1 } else { 1 };
                     if let Some(h) = t.helpful {
                         b.helpful = (b.helpful + sign * h).max(0); // small: see MAX_COUNT
@@ -205,26 +193,6 @@ pub fn apply_reserving(
                         changed += 1;
                     }
                 }
-            }
-            if !found && !t.undo && t.id.starts_with("skill:") {
-                let tag_str = if t.helpful.unwrap_or(0) > 0 {
-                    "helpful"
-                } else {
-                    "harmful"
-                };
-                let skill_name = &t.id[6..];
-                let _ = crate::ledger::record(
-                    &crate::ledger::default_ledger_path(),
-                    "skill_feedback",
-                    skill_name,
-                    tag_str,
-                    &[],
-                    &[],
-                    0.0,
-                    None,
-                    None,
-                );
-                changed += 1;
             }
         }
     }

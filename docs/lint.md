@@ -54,7 +54,6 @@ New checks start as WARN and move to ERROR after triage.
 | `stale-memory` | An active `_memory.md` was not updated for 30 days | Verify it still describes the project |
 | `memory-drift` | A project's row in `_meta/active-work.md` has a newer `Updated` date than its `_memory.md` | Refresh `_memory.md` |
 | `memory-sha-missing` | An active-work row cites a commit sha that the project's `_memory.md` never mentions | Record that commit in `_memory.md`, or fix the row |
-| `adr-stale` | An ADR names a code symbol (in backticks) that the project's graphify manifest marks deleted, or that the graph does not know | Update or supersede the ADR |
 | `inbox-stale` | An inbox note is older than 14 days by `updated:` (else file date). hive's own `ratchet-` and `retire-` proposals are exempt | File it into a project folder or archive it |
 | `note-too-long` | An ordinary note exceeds 150 lines. Journals, templates, codices, `playbook.md`, `_memory.md` and `active-work.md` are exempt | Split it into smaller notes |
 | `runtime-in-vault` | A top-level vault folder holds `python.exe`, `pythonw.exe`, `node_modules` or a `pythoncore-*` folder | Delete or move the runtime |

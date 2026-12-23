@@ -3,7 +3,7 @@
     cargo build --release --locked
     python tools/bench_scale.py target/release/hive
 
-Prints the table in README.md. Everything is generated from a fixed seed in a temp folder, about 200 MB, and removed at
+Prints the table in docs/performance.md. Everything is generated from a fixed seed in a temp folder, about 200 MB, and removed at
 the end. Takes about a minute. Stdlib only.
 """
 

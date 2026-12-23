@@ -18,7 +18,7 @@ trade-offs remain in the [changelog](../CHANGELOG.md).
 | ACE merges small deltas deterministically; lessons that are not canonical are shown with an `UNVERIFIED` label | Rewrite the full playbook after each task, or hide unproven lessons | Itemized edits preserve evidence and are reviewable; a lesson nobody sees can never be proven |
 | A lesson's source must be a commit in the vault or the scope's project repo | Accept error strings, session ids or PR numbers as sources | A commit can be checked by anyone; free-text sources could be forged to push a lesson through quorum |
 | Lesson credit needs a citation and a real test outcome | Credit every bullet shown in a session | Showing a bullet proves nothing; a cited bullet in a session whose tests ran is the closest cheap signal of use |
-| hive never installs a skill, and asks the public registry only for `hive skill <task> --scope all` | Install the best match after a scan | Skill text becomes agent context, so a person reads it first. The pinned skills CLI ignores `--dest` and writes before hive could scan anything |
+| hive is a memory, not a skill manager | Find and serve skills for a task, as until 2.15 | Claude Code and Codex load skills themselves, and hive could not even find a standard skill by its name. Without the search in a public registry, nothing in hive goes online |
 | Hive core makes no model API requests | Route inference through a bundled provider | Keep storage and retrieval independent of model providers; OmniRoute curation was removed in v2.8.0 |
 | Outside Windows the ledger defaults to `~/.local/state/hive`, the index and other caches to `~/.cache/hive` | One folder for all of it | Cleaners may empty a cache folder, and nobody can rebuild a ledger |
 | State (index, ledger, hook state, artifacts) defaults to `~/.local/state/hive` on Windows | `%LOCALAPPDATA%\hive` | The Claude desktop app (MSIX) redirects files it creates under AppData to a private store, which split the SQLite WAL from every other client |
@@ -36,7 +36,7 @@ trade-offs remain in the [changelog](../CHANGELOG.md).
 | Idea | Revisit when |
 |---|---|
 | Automatic graph refresh after commits | Stale graph warnings repeatedly interrupt work (graphify's own `graphify hook install` covers one repository) |
-| Symbol-anchored note staleness beyond `adr-stale` | A decision becomes misleading because the referenced code changed |
+| A lint check for notes that name changed or deleted code | A decision becomes misleading because the referenced code changed |
 | Release binaries for Intel Macs and ARM Linux | Users ask for them; until then they build from source |
 | Clients that call the release binary directly instead of the Python launchers | A broken development checkout takes every client down |
 | Interned graph ids to cut memory | A real repository's graph passes about 100k symbols (a 300k-node graph takes about 750 MB per server) |

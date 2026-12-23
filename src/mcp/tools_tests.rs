@@ -431,19 +431,3 @@ fn tight_context_spends_room_on_a_complete_lesson_and_credits_only_that_scope() 
     }
     assert!(shown_lessons(&rows, &format!("{note}\n{playbook}")).is_empty());
 }
-
-#[test]
-fn test_remote_hint_never_contains_task() {
-    let c = crate::skill::RemoteSkillCandidate {
-        package_name: "pkg".to_string(),
-        description: "d".to_string(),
-        author: String::new(),
-        stars: 1,
-        downloads: 0,
-        source_url: String::new(),
-    };
-    let text = remote_candidates_text(&[c]);
-    assert!(text.contains("`pkg` (1 stars): d"), "{text}");
-    assert!(text.ends_with(REMOTE_INSTALL_HINT), "{text}");
-    assert!(!REMOTE_INSTALL_HINT.contains('{'));
-}

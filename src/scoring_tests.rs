@@ -14,6 +14,13 @@ fn books() -> Books {
     ])
 }
 
+/// `score-run` recorded a failing command for `session`.
+fn failed(ledger: &Path, session: &str) -> bool {
+    let rows = read_ledger(ledger, None, None).unwrap();
+    let mut mine = rows.iter().filter(|e| e.session_id == session);
+    mine.any(|e| trusted_outcome(e) && !is_pass(&e.query))
+}
+
 /// A command that cannot start records no outcome and says so.
 #[test]
 fn test_score_run_cannot_start_says_nothing_is_recorded() {
@@ -61,15 +68,11 @@ fn test_score_run_refuses_hive_commands_and_records_other_failures() {
         !rows.iter().any(|e| e.event == "session_scored"),
         "no outcome row"
     );
-    assert!(
-        !failing_sessions(&rows).contains("s-run"),
-        "nothing to cite"
-    );
     let git_cmd: Vec<String> = ["git", "no-such-cmd"].map(String::from).to_vec();
     let (code, res) = score_run(&ledger, &dir, Some("s-run"), &git_cmd, None, Some(&dir)).unwrap();
     assert_ne!(code, 0);
     assert!(res.scored, "{}", res.reason);
-    assert!(failing_sessions(&read_ledger(&ledger, None, None).unwrap()).contains("s-run"));
+    assert!(failed(&ledger, "s-run"));
     let _ = std::fs::remove_dir_all(&dir);
 }
 
@@ -113,7 +116,7 @@ fn test_score_run_refuses_hive_in_any_argument() {
     let (code, res) = score_run(&ledger, &dir, Some("s-argv"), &cmd, None, Some(&dir)).unwrap();
     assert_ne!(code, 0);
     assert!(res.scored, "{}", res.reason);
-    assert!(failing_sessions(&read_ledger(&ledger, None, None).unwrap()).contains("s-argv"));
+    assert!(failed(&ledger, "s-argv"));
     let _ = std::fs::remove_dir_all(&dir);
 }
 
@@ -643,4 +646,32 @@ fn test_score_is_idempotent_per_session_and_head() {
     assert_eq!(credits.len(), 1);
     assert_eq!(credits[0].injected_bullets, refs.to_vec());
     let _ = std::fs::remove_dir_all(&tmp);
+}
+
+/// Ledgers written up to 2.15 hold `skill` rows, whose project is a skill's name, and credit for `skill:<name>`. They
+/// must not change which project or lessons a session is credited for.
+#[test]
+fn test_old_skill_rows_do_not_change_credit() {
+    let row = |event: &str, project: &str, query: &str, refs: &[&str]| -> LedgerEntry {
+        serde_json::from_value(serde_json::json!({
+            "ts": "2026-12-01T10:00:00Z", "session_id": "s", "agent": "claude", "project": project, "event": event,
+            "query": query, "hits": [], "injected_bullets": refs, "duration_ms": 0.0
+        }))
+        .unwrap()
+    };
+    let rows = [
+        row("skill", "deploy-helper", "deploy", &[]),
+        row("context", "demo", "", &["demo:pit-00001"]),
+        row("cite", "demo", "", &["demo:pit-00001"]),
+        row(
+            "credit",
+            "demo",
+            "exit_code=0;reward=1",
+            &["skill:deploy-helper"],
+        ),
+    ];
+    let plan = session_plan(&rows, "s", None, &books());
+    assert_eq!(plan.scope, "demo");
+    let todo = pending_credit(&rows, "s", "", true, &eligible(&plan));
+    assert_eq!(todo, [("demo:pit-00001".to_string(), None)]);
 }

@@ -1,4 +1,4 @@
-//! Outcome scoring (`hive ledger score`): credits or penalises the playbook lessons and skills a session used,
+//! Outcome scoring (`hive ledger score`): credits or penalises the playbook lessons a session used,
 //! from its test exit code. Lives outside `ledger` so the ledger stays a leaf module (it only records and reads).
 
 use crate::ledger::{read_session, scoped_ref, split_ref, LedgerEntry};
@@ -13,7 +13,6 @@ pub struct ScoredSessionResult {
     pub reward: i64,
     pub test_exit_code: i32,
     pub bullets: Vec<String>,
-    pub skills: Vec<String>,
     pub scope: String,
     pub changes: usize,
     /// why a session was not scored; empty when it was
@@ -37,18 +36,16 @@ pub fn load_books(vault: &Path, scopes: &[String]) -> Books {
         .collect()
 }
 
-/// What a session used: its project scope, the bullet refs it was shown and the skills it loaded.
+/// What a session used: its project scope and the bullet refs it was shown.
 #[derive(Debug, Clone, Default)]
 pub struct SessionPlan {
     pub scope: String,
     pub bullets: Vec<String>,
-    pub skills: Vec<String>,
     /// `scope:id` refs the agent cited in its own text (`cite` rows)
     pub cited: BTreeSet<String>,
 }
 
-/// The bullets (`scope:id`, resolved) a session was shown by inject/context rows, its project scope and the
-/// skills it loaded.
+/// The bullets (`scope:id`, resolved) a session was shown by inject/context rows, and its project scope.
 pub fn session_plan(
     entries: &[LedgerEntry],
     session: &str,
@@ -62,6 +59,7 @@ pub fn session_plan(
             && !e.project.is_empty()
             && e.project != "all"
             && e.project != "global"
+            // up to 2.15 a `skill` row held the skill's name here
             && e.event != "skill"
         {
             session_project = Some(e.project.clone());
@@ -80,9 +78,6 @@ pub fn session_plan(
         }
         if e.event == "cite" {
             plan.cited.extend(e.injected_bullets.iter().cloned());
-        }
-        if e.event == "skill" && !e.project.is_empty() && !plan.skills.contains(&e.project) {
-            plan.skills.push(e.project.clone());
         }
     }
     plan.scope = session_project.unwrap_or_else(|| "global".to_string());
@@ -199,8 +194,7 @@ fn ledger_scopes(entries: &[LedgerEntry], session: &str, project: Option<&str>) 
     scopes.into_iter().collect()
 }
 
-/// Tag each (scope, id) target once in its own playbook with `outcome` (a `session_scored` row); skills in
-/// `skill_scope`. Each `replaced` (scope, id, head) target first has the other polarity's earlier credit undone
+/// Tag each (scope, id) target once in its own playbook with `outcome` (a `session_scored` row). Each `replaced` (scope, id, head) target first has the other polarity's earlier credit undone
 /// (never below 0); a head names the HEAD of the replaced green credit, whose `test_pass` evidence (this
 /// session, that head) leaves the sidecar too. Evidence is stamped with the outcome row's ts, so the same
 /// ledger gives the same sidecar bytes. Returns the change count.
@@ -209,8 +203,6 @@ pub fn apply_credit(
     ledger: &Path,
     outcome: &LedgerEntry,
     targets: &[(String, String)],
-    skills: &[String],
-    skill_scope: &str,
     replaced: &[(String, String, Option<String>)],
 ) -> usize {
     let (session, success) = (outcome.session_id.as_str(), is_pass(&outcome.query));
@@ -251,12 +243,6 @@ pub fn apply_credit(
             evidence,
         ));
     }
-    for s in skills {
-        by_scope
-            .entry(skill_scope.to_string())
-            .or_default()
-            .push(tag(format!("skill:{s}"), None, None));
-    }
     let mut changes = 0;
     for (scope, tags) in by_scope {
         let ops = crate::ace::DeltaOps {
@@ -285,7 +271,6 @@ fn not_scored(
         reward: 0,
         test_exit_code: exit,
         bullets: Vec::new(),
-        skills: Vec::new(),
         scope: project.unwrap_or("global").to_string(),
         changes: 0,
         reason,
@@ -431,11 +416,10 @@ fn record_score(
         via,
         command,
     );
-    // what the next Stop credits for this outcome (skills are reported separately)
+    // what the next Stop credits for this outcome
     let bullets = pending_credit(&entries, &session, &head, reward > 0, &eligible(&plan))
         .into_iter()
         .map(|(r, _)| r)
-        .filter(|r| !r.starts_with("skill:"))
         .collect();
     Ok(ScoredSessionResult {
         session_id: session,
@@ -443,7 +427,6 @@ fn record_score(
         reward,
         test_exit_code,
         bullets,
-        skills: plan.skills,
         scope: plan.scope,
         changes: 0,
         reason: String::new(),
@@ -461,22 +444,6 @@ pub const VIAS: [&str; 4] = ["hook", "testcache", "pre-commit", "manual"];
 /// append-only and those rows carry nothing that tells them apart.)
 pub fn trusted_outcome(e: &LedgerEntry) -> bool {
     e.event == "session_scored" && VIAS[..3].contains(&e.via.as_str())
-}
-
-/// Sessions with at least one failing (`exit_code` != 0) `testcache` row: a command `hive ledger score-run` ran
-/// and recorded with its real exit code. Such a run is credit only (ADR 0011 decision 7): it never sources a
-/// lesson, because only a commit sha does. Hook and pre-commit failures are not counted here either.
-pub fn failing_sessions(entries: &[LedgerEntry]) -> BTreeSet<String> {
-    entries
-        .iter()
-        .filter(|e| {
-            trusted_outcome(e)
-                && e.via == "testcache"
-                && e.query.starts_with("exit_code=")
-                && !e.query.starts_with("exit_code=0;")
-        })
-        .map(|e| e.session_id.clone())
-        .collect()
 }
 
 /// Sessions with at least one trusted `session_scored` row: ADR 0011 decision 6 counts only their exposures
@@ -511,18 +478,17 @@ fn is_pass(query: &str) -> bool {
     query.starts_with("exit_code=0;")
 }
 
-/// Bullet refs (`scope:id`) a plan may credit, then its skills (`skill:<name>`).
+/// Bullet refs (`scope:id`) a plan may credit.
 fn eligible(plan: &SessionPlan) -> Vec<String> {
     targets(plan)
         .iter()
         .map(|(s, id)| scoped_ref(s, id))
-        .chain(plan.skills.iter().map(|s| format!("skill:{s}")))
         .collect()
 }
 
 /// What crediting an outcome (`success`) at `head` would change: each eligible ref whose effective credit at
 /// that HEAD (the latest `credit` row naming it) is missing or has the other polarity, with that replaced
-/// polarity. Skill feedback rows cannot be undone, so a skill keeps its first credit.
+/// polarity.
 pub fn pending_credit(
     entries: &[LedgerEntry],
     session: &str,
@@ -543,8 +509,7 @@ pub fn pending_credit(
         .iter()
         .filter_map(|r| {
             let prev = effective.get(r.as_str()).copied();
-            let skill_done = prev.is_some() && r.starts_with("skill:");
-            (prev != Some(success) && !skill_done).then(|| (r.clone(), prev))
+            (prev != Some(success)).then(|| (r.clone(), prev))
         })
         .collect()
 }
@@ -592,23 +557,11 @@ pub fn credit_session(
             session,
             &o.repo_sha,
         );
-        let skills: Vec<String> = new
-            .iter()
-            .filter_map(|r| r.strip_prefix("skill:").map(str::to_string))
-            .collect();
         let bullets: Vec<(String, String)> = new
             .iter()
             .filter_map(|r| split_ref(r).map(|(s, id)| (s.to_string(), id.to_string())))
             .collect();
-        changes += apply_credit(
-            vault_path,
-            ledger_path,
-            o,
-            &bullets,
-            &skills,
-            &plan.scope,
-            &replaced,
-        );
+        changes += apply_credit(vault_path, ledger_path, o, &bullets, &replaced);
         for r in new {
             if !credited.contains(&r) {
                 credited.push(r);

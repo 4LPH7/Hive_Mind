@@ -210,12 +210,6 @@ pub fn handle_rpc(idx: &mut Index, req: &Value) -> Option<Value> {
                         Ok(format_report(&findings))
                     }
                 }
-                "hive_skill" => {
-                    let task = tool_args.get("task").and_then(|v| v.as_str()).unwrap_or("");
-                    // MCP never starts a process: validate rejects auto_install:true and any scope but
-                    // "local", and the scope is fixed here too. Remote discovery and install are CLI-only.
-                    tool_skill(task, false, "local")
-                }
                 other => Err(format!("tool {:?} not found", other)),
             };
 
@@ -452,7 +446,7 @@ mod tests {
         assert!(!is_concise(&json!({"detail": "detailed"})));
         let tools = tool_list();
         let tools = tools.as_array().unwrap();
-        assert_eq!(tools.len(), 6);
+        assert_eq!(tools.len(), 5);
         for t in tools {
             let props = &t["inputSchema"]["properties"];
             let has = matches!(
@@ -492,7 +486,6 @@ mod tests {
                 "repo",
                 1024,
             ),
-            ("hive_skill", json!({"task": "t"}), "task", 4000),
         ] {
             for (len, ok) in [(max, true), (max + 1, false)] {
                 let mut args = base.clone();
@@ -589,7 +582,6 @@ mod tests {
             "hive_context" => json!({"project": "p"}),
             "hive_search" => json!({"query": "q"}),
             "hive_graph" => json!({"repo": "r", "query": "q"}),
-            "hive_skill" => json!({"task": "t"}),
             _ => json!({}),
         };
         let expected_max_len = |tool: &str, prop: &str| match (tool, prop) {
@@ -640,8 +632,8 @@ mod tests {
                 }
             }
         }
-        // 9 maxLength + 3 minimum + 6 enum (3x detail, graph mode, skill scope, skill auto_install)
-        assert_eq!(bounds, 18);
+        // 8 maxLength + 3 minimum + 4 enum (3x detail, graph mode)
+        assert_eq!(bounds, 15);
     }
 
     #[test]
@@ -668,37 +660,12 @@ mod tests {
             .contains("'mode'"));
     }
 
-    #[test]
-    fn test_mcp_hive_skill_is_local_only() {
-        let ok = json!({"task": "t", "scope": "local", "auto_install": false});
-        assert!(validate_tool_args("hive_skill", &ok).is_ok());
-        for scope in [
-            json!("all"),
-            json!("remote"),
-            json!(""),
-            json!("LOCAL"),
-            json!(1),
-        ] {
-            let err = validate_tool_args("hive_skill", &json!({"task": "t", "scope": scope}))
-                .unwrap_err();
-            assert!(err.contains("--scope all in a terminal"), "{scope}: {err}");
-        }
-        let tools = tool_list();
-        let skill = &tools[5];
-        assert_eq!(skill["name"], "hive_skill");
-        assert_eq!(
-            skill["inputSchema"]["properties"]["scope"]["enum"],
-            json!(["local"])
-        );
-        assert_eq!(skill["annotations"]["openWorldHint"], false);
-    }
-
-    /// MCP-01/02 (Phase 9 gate): at most 6 tools and a fixed schema token budget (measured at v2.7.2 + 10%).
+    /// MCP-01/02 (Phase 9 gate): at most 5 tools and a fixed schema token budget (970 when it was set).
     /// Raising SCHEMA_TOKEN_CAP is a deliberate, reviewed change, pinned by Rust tests.
     #[test]
     fn test_schema_budget() {
-        const MAX_TOOLS: usize = 6;
-        const SCHEMA_TOKEN_CAP: usize = 1140;
+        const MAX_TOOLS: usize = 5;
+        const SCHEMA_TOKEN_CAP: usize = 1000;
         let tools = tool_list();
         assert!(tools.as_array().unwrap().len() <= MAX_TOOLS);
         let size = crate::common::est_tokens(&serde_json::to_string(&tools).unwrap());

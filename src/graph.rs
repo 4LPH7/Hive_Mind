@@ -27,7 +27,7 @@ pub const FORWARD_WEIGHT: f64 = 0.7;
 pub const REVERSE_WEIGHT: f64 = 0.3;
 /// PPR expansion follows at most this many strongest edges per node, so a hub (a logger or config symbol wired
 /// to half of a monorepo) cannot pull the whole graph into the 2-hop neighbourhood. Set above the largest
-/// degree in the real graphs on this machine (239, Ashmane, 2026-12-03), so their ranking is unchanged.
+/// degree seen in real graphs (239), so their ranking is unchanged.
 pub const EXPAND_CAP: usize = 500;
 /// Bytes read from the end of graph.json to find `built_at_commit` (graphify writes it as the last key).
 const COMMIT_TAIL: u64 = 4096;

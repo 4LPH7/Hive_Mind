@@ -71,10 +71,6 @@ jobs:
         run: |
           python -I hive.py --version | grep -F "+$(git rev-parse --short=8 HEAD)"
           python -I ace.py hook-stop < /dev/null
-      - name: Polish skill tests (slop gate)
-        run: |
-          python -I skills/polish/tests/test_slopcheck.py
-          python -I skills/polish/tests/test_uiux.py
 
   # Cargo.toml's rust-version is a promise: check it on exactly that toolchain, with the locked dependencies.
   msrv:

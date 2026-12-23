@@ -1,5 +1,6 @@
 //! Per-user install. The desktop wizard calls the same command as the npm launcher.
-use crate::subcommands::{status, Cli};
+use crate::commands::status;
+use crate::subcommands::Cli;
 use ai_hive::common::{config_dirs, load_config, set_config};
 use std::fs;
 use std::io::{self, Write};

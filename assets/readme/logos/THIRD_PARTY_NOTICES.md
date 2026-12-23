@@ -2,7 +2,7 @@
 
 ## Trademarks
 
-All product names and logos shown in `assets/readme/` (including `hero.svg` and `works.svg`) are trademarks of
+All product names and logos shown in `assets/readme/` (including `hero.svg`) are trademarks of
 their respective owners: Claude and Claude Code (Anthropic, PBC), Codex (OpenAI), Google Antigravity (Google LLC),
 Obsidian (Dynalist Inc.), Model Context Protocol® / MCP™ (LF Projects, LLC), Rust (Rust Foundation), SQLite and
 Python (their respective owners). They are used only to identify compatibility. Hive Mind is not affiliated with,

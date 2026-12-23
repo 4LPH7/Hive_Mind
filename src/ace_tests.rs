@@ -751,7 +751,11 @@ fn test_apply_and_deduplication() {
         reason: None,
     };
 
-    apply(&mut sections, &ops).unwrap();
+    let apply = |sections: &mut HashMap<String, Vec<Bullet>>, ops| {
+        let meta = crate::quorum::MetaMap::new();
+        apply_reserving(sections, ops, &meta, &mut vec![], &mut Default::default()).unwrap()
+    };
+    apply(&mut sections, &ops);
     assert_eq!(sections["strategies"].len(), 1);
     assert_eq!(sections["strategies"][0].id, "str-00001");
 
@@ -766,7 +770,7 @@ fn test_apply_and_deduplication() {
         remove: None,
         reason: None,
     };
-    apply(&mut sections, &dup_ops).unwrap();
+    apply(&mut sections, &dup_ops);
     assert_eq!(sections["strategies"].len(), 1);
     assert_eq!(sections["strategies"][0].seen, 2);
     assert_eq!(sections["strategies"][0].helpful, 0);

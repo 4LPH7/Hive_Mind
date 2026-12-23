@@ -3,13 +3,6 @@
 use crate::index::MAX_SEARCH_LIMIT;
 use serde_json::Value;
 
-/// hive_skill never installs: installing runs third-party code that hive cannot audit first.
-const MCP_NO_INSTALL: &str = "auto_install:true is not supported; hive only lists remote \
-    candidates (run hive skill \"<task>\" --scope all in a terminal) and never installs them";
-/// Remote discovery spawns npx, so MCP hive_skill is local-only.
-const MCP_LOCAL_ONLY: &str = "scope over MCP accepts only \"local\"; \
-    for remote skills run hive skill with --scope all in a terminal";
-
 /// Max chars of free text (task, query) an MCP caller may send.
 pub const MAX_TEXT_CHARS: usize = 4000;
 /// Max chars of an identifier (project, handoff id, search scope).
@@ -202,29 +195,6 @@ pub fn validate_tool_args(name: &str, args: &Value) -> Result<(), String> {
                             "unexpected argument {:?}; allowed: [\"detail\"]",
                             other
                         ))
-                    }
-                }
-            }
-        }
-        "hive_skill" => {
-            if !obj.contains_key("task") || obj["task"].is_null() {
-                return Err("missing required argument 'task'".to_string());
-            }
-            for (k, v) in obj {
-                match k.as_str() {
-                    "task" => check_str(k, v, MAX_TEXT_CHARS)?,
-                    "auto_install" => match v.as_bool() {
-                        Some(false) => {}
-                        Some(true) => return Err(MCP_NO_INSTALL.to_string()),
-                        None => return Err("argument 'auto_install' must be boolean".to_string()),
-                    },
-                    "scope" if v.as_str() == Some("local") => {}
-                    "scope" => return Err(MCP_LOCAL_ONLY.to_string()),
-                    other => {
-                        return Err(format!(
-                            "unexpected argument {:?}; allowed: [\"auto_install\", \"scope\", \"task\"]",
-                            other
-                        ));
                     }
                 }
             }

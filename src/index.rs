@@ -186,6 +186,7 @@ impl Index {
         db::ensure_chunker(conn, crate::chunk::CHUNKER_VERSION)
     }
 
+    #[cfg(test)]
     pub fn in_memory() -> Result<Self, String> {
         let conn = Connection::open_in_memory().map_err(|e| e.to_string())?;
         conn.execute_batch(&format!(
