@@ -2,19 +2,47 @@
 
 use super::*;
 
+/// A playbook with everything that decides which of its lessons may be shown. An error when any of it cannot be read.
+struct Book {
+    sections: HashMap<String, Vec<Bullet>>,
+    states: crate::quorum::MetaMap,
+    /// GOV-02: quarantined bullets are never injected
+    rules: Vec<crate::policy::Rule>,
+    /// RATCHET-02: a shipped lint rule replaced the bullet
+    shipped: Vec<crate::ratchet_rules::Rule>,
+    slug: String,
+}
+
+impl Book {
+    fn read(vault: &Path, scope: &str) -> Result<Self, String> {
+        let sections = load(vault, scope)?;
+        let rules = crate::policy::load_rules(vault)?;
+        Ok(Book {
+            states: crate::policy::lesson_states(&rules, &scope_path(vault, scope)?, &sections)?,
+            sections,
+            rules,
+            shipped: crate::ratchet_rules::load_rules(vault)?,
+            slug: crate::common::slugify(scope),
+        })
+    }
+
+    /// Never shown: retired, quarantined or replaced by a rule.
+    fn hidden(&self, id: &str) -> bool {
+        crate::quorum::state_of(&self.states, id) == "retired"
+            || crate::policy::bullet_hidden(&self.rules, self.states.get(id))
+            || crate::ratchet_rules::retired(&self.shipped, &self.slug, id)
+    }
+}
+
 /// The bullets eligible for exploit slots: only those whose quorum state is injectable (explore slots also
 /// reach sourced scouts and quorum bullets, see `select`).
 pub fn load_injectable(vault: &Path, scope: &str) -> Result<HashMap<String, Vec<Bullet>>, String> {
-    let mut sections = load(vault, scope)?;
-    let meta = crate::quorum::load(&crate::quorum::meta_path(&scope_path(vault, scope)?));
-    let rules = crate::policy::load_rules(vault); // GOV-02: quarantined bullets never injected
-    let shipped = crate::ratchet_rules::load_rules(vault); // RATCHET-02: a shipped lint rule replaced the bullet
-    let slug = crate::common::slugify(scope);
+    let mut book = Book::read(vault, scope)?;
+    let mut sections = std::mem::take(&mut book.sections);
     for bullets in sections.values_mut() {
         bullets.retain(|b| {
-            crate::quorum::injectable(crate::quorum::state_of(&meta, &b.id))
-                && !crate::policy::bullet_hidden(&rules, meta.get(&b.id))
-                && !crate::ratchet_rules::retired(&shipped, &slug, &b.id)
+            crate::quorum::injectable(crate::quorum::state_of(&book.states, &b.id))
+                && !book.hidden(&b.id)
         });
     }
     Ok(sections)
@@ -38,7 +66,7 @@ pub struct Candidate {
     pub section: String,
     pub bullet: Bullet,
     pub state: String,
-    /// quorum evidence score (0 for a legacy bullet without a sidecar record)
+    /// quorum evidence score (0 for a bullet without a sidecar record)
     pub score: f64,
     /// false for a RATCHET-01 unsourced scout, which is never shown
     pub sourced: bool,
@@ -46,33 +74,49 @@ pub struct Candidate {
 
 /// Every showable bullet of `scope`, in playbook order.
 pub fn candidates(vault: &Path, scope: &str) -> Result<Vec<Candidate>, String> {
-    let sections = load(vault, scope)?;
-    let meta = crate::quorum::load(&crate::quorum::meta_path(&scope_path(vault, scope)?));
-    let rules = crate::policy::load_rules(vault);
-    let shipped = crate::ratchet_rules::load_rules(vault);
-    let slug = crate::common::slugify(scope);
+    let book = Book::read(vault, scope)?;
     let mut out = Vec::new();
     for (name, _) in SECTIONS {
-        for b in sections.get(*name).into_iter().flatten() {
-            let rec = meta.get(&b.id);
-            let state = crate::quorum::state_of(&meta, &b.id);
-            if state == "retired"
-                || crate::policy::bullet_hidden(&rules, rec)
-                || crate::ratchet_rules::retired(&shipped, &slug, &b.id)
-            {
+        for b in book.sections.get(*name).into_iter().flatten() {
+            if book.hidden(&b.id) {
                 continue;
             }
+            let rec = book.states.get(&b.id);
             out.push(Candidate {
                 scope: scope.to_string(),
                 section: name.to_string(),
                 bullet: b.clone(),
-                state: state.to_string(),
+                state: crate::quorum::state_of(&book.states, &b.id).to_string(),
                 score: rec.map(crate::quorum::score).unwrap_or(0.0),
                 sourced: !rec.is_some_and(crate::quorum::unsourced),
             });
         }
     }
     Ok(out)
+}
+
+/// Why lessons of `scopes` are missing from a selection: a playbook, its records or a rule file cannot be read, or a
+/// quarantine is on and nobody can say whose they are. Whoever shows a selection says so.
+pub fn left_out(vault: &Path, scopes: &[String]) -> Vec<String> {
+    let mut why = Vec::new();
+    for scope in scopes {
+        let book = match Book::read(vault, scope) {
+            Ok(book) => book,
+            Err(e) => {
+                why.push(e);
+                continue;
+            }
+        };
+        let unknown = book.states.values().filter(|m| m.unknown()).count();
+        if unknown > 0 && !book.rules.is_empty() {
+            why.push(format!(
+                "{unknown} of {scope} have no state record, and a quarantine rule may be meant for them; \
+                 `hive lint` says what to do"
+            ));
+        }
+    }
+    why.dedup();
+    why
 }
 
 /// (scope, section, bullet) rows across scopes. Exploit first: injectable lessons by net evidence (minus decay),

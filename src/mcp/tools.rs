@@ -4,7 +4,9 @@ use crate::common::{
 };
 use crate::graph::{fmt_node, repo_dir, Graph};
 use crate::index::{parse_note, Index};
-use crate::packer::{default_section_weight, pack, Section};
+#[cfg(test)]
+use crate::packer::adr_line;
+use crate::packer::{adr_list, default_section_weight, missing_note, pack, Section};
 use serde_json::Value;
 use std::collections::{HashMap, HashSet};
 use std::fs;
@@ -324,10 +326,18 @@ pub fn tool_context(
         return Ok(view);
     }
 
+    // nobody can tell what is quarantined when its rules cannot be read: an error, not a pack
+    let rules = crate::policy::load_rules(&idx.vault)?;
+    // parts an agent would otherwise take for "nothing is known", with the reason
+    let mut missing: Vec<(&str, String)> = Vec::new();
+
     // 1. Memory parts that are never cut: active-work row and the compact ADR list
-    let active_work_text = idx.note("_meta/active-work.md");
+    let active_work_text = idx.note("_meta/active-work.md").unwrap_or_else(|e| {
+        missing.push(("active work", e));
+        None
+    });
     let mut active_row = String::new();
-    for line in active_work_text.lines() {
+    for line in active_work_text.unwrap_or_default().lines() {
         if line.starts_with('|') {
             let cells: Vec<&str> = line.split('|').map(|c| c.trim()).collect();
             if cells.len() > 1 && active_work_cell_matches(cells[1], &slug) {
@@ -352,12 +362,22 @@ pub fn tool_context(
             let origin = format!("projects/{slug}/adrs");
             format!("## ADRs\n{}", frame_vault_text(&origin, &list))
         }
-        Err(e) => format!("## ADRs\n(not listed: {e})"),
+        Err(e) => {
+            missing.push(("ADRs", e));
+            String::new()
+        }
     };
 
     // If even the most generous allowance overflows, only protected memory can be returned.
     let mem_rel = format!("projects/{slug}/_memory.md");
-    let memory_text = idx.note(&mem_rel);
+    let (memory_text, none) = match idx.note(&mem_rel) {
+        Ok(Some(text)) if !text.is_empty() => (text, String::new()),
+        Ok(_) => {
+            let how = crate::note::missing_memory(&idx.vault, &slug);
+            (String::new(), how)
+        }
+        Err(e) => (String::new(), format!("(not shown: {e})")),
+    };
     let (meta, _, body) = parse_note(&memory_text);
     let age = note_age(meta.get("updated").map(|s| s.as_str()).unwrap_or(""));
     let join = |parts: &[&str]| {
@@ -368,7 +388,6 @@ pub fn tool_context(
             .collect::<Vec<_>>()
             .join("\n\n")
     };
-    let none = crate::note::missing_memory(&idx.vault, &slug);
     let memory = |allow| {
         if memory_text.is_empty() {
             return join(&[&active_part, &format!("## {mem_rel}\n{none}"), &adr_part]);
@@ -382,7 +401,14 @@ pub fn tool_context(
     let mut memory_section = memory(budget);
     let mut used = est_tokens(&memory_section);
     if used > budget {
-        return Ok(memory_section);
+        missing.push((
+            "lessons, live traces, notes for this task, code graph",
+            format!(
+                "the memory below takes {used} of {budget} tokens by itself; ask again with budget {}",
+                (used / 500 + 3) * 500
+            ),
+        ));
+        return Ok(join(&[&missing_note(&missing), &memory_section]));
     }
 
     // The same task vocabulary reaches lessons, live signals and sealed session notes.
@@ -399,6 +425,8 @@ pub fn tool_context(
         crate::ace::INJECT_LIMIT,
     );
     let playbook_section = playbook_part(&rows);
+    let unread = crate::ace::left_out(&idx.vault, &scopes);
+    missing.extend(unread.into_iter().map(|e| ("lessons", e)));
 
     // 3. Task notes & code graph
     let mut task_notes_section = String::new();
@@ -407,7 +435,7 @@ pub fn tool_context(
     if !task.is_empty() {
         let found = crate::fusion::search_multi(idx, task, rewrites, &slug, 6, "project");
         if let Err(e) = &found {
-            task_notes_section = format!("## notes for this task\n(not searched: {e})");
+            missing.push(("notes for this task", e.clone()));
         }
         if let Ok(hits) = found {
             let filtered: Vec<_> = hits
@@ -450,17 +478,17 @@ pub fn tool_context(
         .unwrap_or(0);
     let traces_section = match crate::trace::active(&idx.conn, &slug, now) {
         // GOV-02: quarantined traces never reach agents
-        Ok(items) => crate::trace::context_section(
-            &crate::trace::visible_traces(&crate::governance::load_rules(&idx.vault), items),
-            &focus,
-        ),
+        Ok(items) => {
+            let visible = crate::trace::visible_traces(&rules, items);
+            crate::trace::context_section(&visible, &focus)
+        }
         Err(e) => {
-            eprintln!("hive: traces skipped: {e}");
+            missing.push(("live traces", e));
             String::new()
         }
     };
     // CODEX-03: codex dead ends / open threads share the traces slice
-    let codex_notes = crate::codex::context_section(&idx.vault, &slug, &focus);
+    let codex_notes = crate::codex::context_section(&idx.vault, &slug, &focus)?;
     let traces_section = [
         frame_section(&traces_section, "trace log"),
         frame_section(&codex_notes, &format!("codices/{slug}")),
@@ -493,6 +521,8 @@ pub fn tool_context(
         },
     ];
 
+    let missing = missing_note(&missing);
+    let budget = budget.saturating_sub(est_tokens(&missing));
     let allow = crate::packer::memory_allowance(budget, &others);
     if used > allow {
         memory_section = memory(allow);
@@ -513,7 +543,7 @@ pub fn tool_context(
             None,
         );
     }
-    Ok(join(&[&memory_section, &rest]))
+    Ok(join(&[&missing, &memory_section, &rest]))
 }
 
 /// Only complete lessons in the leading playbook count. Other vault sections can mention the same ids.
@@ -631,49 +661,12 @@ pub fn search_concise(idx: &Index, hits: &[crate::index::Hit], query: &str) -> S
     hits.iter()
         .map(|h| {
             let title: String = h.title.chars().take(80).collect();
-            let line = hit_line(&idx.note(&h.path), query);
+            let text = idx.note(&h.path).ok().flatten().unwrap_or_default();
+            let line = hit_line(&text, query);
             format!("- {}:{} ({}) {}", h.path, line, h.r#type, title)
         })
         .collect::<Vec<_>>()
         .join("\n")
-}
-
-/// `- 0007 Title` for an ADR; a title that already starts with its id is not prefixed twice.
-fn adr_line(path: &str, title: &str) -> String {
-    let id = adr_id(path);
-    let rest = title
-        .strip_prefix(id)
-        .map(|r| r.trim_start_matches([' ', '-', ':', '.']))
-        .unwrap_or(title);
-    format!("- {id} {rest}")
-}
-
-const MAX_ADR_LINES: usize = 20;
-
-/// The ADRs still in force, at most the newest MAX_ADR_LINES: a replaced decision must not read as current, and a
-/// long list pushed the project memory out of the budget. `rows` are (path, title, status, updated) by path.
-fn adr_list(rows: &[(String, String, String, String)]) -> String {
-    let live: Vec<_> = rows
-        .iter()
-        .filter(|r| !matches!(r.2.as_str(), "superseded" | "archived"))
-        .collect();
-    let older = live.len().saturating_sub(MAX_ADR_LINES);
-    let mut lines: Vec<String> = live[older..].iter().map(|r| adr_line(&r.0, &r.1)).collect();
-    if older > 0 {
-        lines.push(format!(
-            "({older} older ADRs not listed; hive_search finds them)"
-        ));
-    }
-    lines.join("\n")
-}
-
-/// `0007` for `projects/x/adrs/0007-some-title.md`; the file stem when it has no leading number.
-fn adr_id(path: &str) -> &str {
-    let stem = Path::new(path)
-        .file_stem()
-        .and_then(|s| s.to_str())
-        .unwrap_or(path);
-    stem.split('-').next().unwrap_or(stem)
 }
 
 /// Fixed install hint: the untrusted task is never interpolated into a command line.

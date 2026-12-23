@@ -39,3 +39,4 @@ pub mod skill;
 pub mod snapshot;
 pub mod tokens;
 pub mod trace;
+pub mod vault_files;

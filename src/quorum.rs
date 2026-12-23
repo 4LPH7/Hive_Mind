@@ -1,14 +1,15 @@
 //! Quorum states for playbook bullets (v2.7.0, QUOR-01 + PROV-04); preserves the sidecar format.
 //! State and origin live in a sidecar `playbook.meta.jsonl` next to each `playbook.md`, one compact JSON line
-//! per bullet id ever issued. The playbook line format is unchanged. A bullet with no entry is `canonical`
-//! (zero-rewrite migration). Pruned bullets stay as `retired`, so their ids are never reissued.
+//! per bullet id ever issued. The playbook line format is unchanged. A bullet with no entry is a `scout`: nothing says
+//! it was ever proven, and its record may have been lost. `hive ace approve` records the lessons of a playbook older
+//! than 2.7 as canonical, once. Pruned bullets stay as `retired`, so their ids are never reissued.
 
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 pub const STATES: [&str; 4] = ["scout", "quorum", "canonical", "retired"];
-pub const DEFAULT_STATE: &str = "canonical";
+pub const DEFAULT_STATE: &str = "scout";
 
 /// QUOR-02: per-session weight; a session counts once, at its strongest kind (same-session repeat adds 0).
 /// QUOR-06: `verify` = a different agent in a different session checked the lesson and left an evidence
@@ -47,18 +48,21 @@ pub const ANONYMOUS: &str = "anonymous";
 /// scout -> quorum (>= 2 sessions) -> canonical (and score >= gate: 1.5 unless a QUOR-04 conflict raises it).
 /// Never demotes here; retired and canonical stay.
 pub fn promote(rec: &mut Meta, gate: f64) {
-    if !matches!(rec.state.as_str(), "scout" | "quorum")
-        || sessions(rec).len() < PROMOTE_SESSIONS
-        || unsourced(rec)
-    {
-        return;
+    let earned = earned(rec, gate);
+    if matches!(rec.state.as_str(), "scout" | "quorum") && earned != "scout" {
+        rec.state = earned.into();
     }
-    rec.state = if score(rec) >= gate {
+}
+
+/// The state the evidence of `rec` earns by itself.
+pub fn earned(rec: &Meta, gate: f64) -> &'static str {
+    if sessions(rec).len() < PROMOTE_SESSIONS || unsourced(rec) {
+        "scout"
+    } else if score(rec) >= gate {
         "canonical"
     } else {
         "quorum"
     }
-    .into();
 }
 
 /// Exploit slots: only canonical bullets; quorum too when HIVE_INJECT_QUORUM=1. Sourced scouts and quorum
@@ -117,7 +121,8 @@ pub struct Meta {
 }
 
 impl Meta {
-    fn legacy(id: &str) -> Self {
+    /// The record of a bullet that had none.
+    pub fn unrecorded(id: &str) -> Self {
         Meta {
             id: id.into(),
             state: DEFAULT_STATE.into(),
@@ -127,6 +132,11 @@ impl Meta {
             failure_ref: None,
             evidence: Vec::new(),
         }
+    }
+
+    /// Nobody can say where this lesson came from: it never had a record or lost it, and has proven nothing since.
+    pub fn unknown(&self) -> bool {
+        self.state == DEFAULT_STATE && self.origin_session.is_empty()
     }
 }
 
@@ -151,20 +161,38 @@ pub fn meta_path(playbook: &Path) -> PathBuf {
     playbook.with_file_name(format!("{stem}.meta.jsonl"))
 }
 
-/// Unreadable lines and unknown states are skipped; unknown evidence kinds dropped (fail-open).
-pub fn load(path: &Path) -> MetaMap {
-    let Ok(text) = std::fs::read_to_string(path) else {
-        return MetaMap::new();
+/// The records of a playbook, empty when it has none yet.
+pub fn load(path: &Path) -> Result<MetaMap, String> {
+    let text = crate::vault_files::read_optional(path)?;
+    parse(path, &text.unwrap_or_default())
+}
+
+/// The records in `text`. A damaged line, an unknown state or a second record for one bullet is an error; unknown
+/// evidence kinds are dropped.
+pub fn parse(path: &Path, text: &str) -> Result<MetaMap, String> {
+    let problem = |m: &Meta| {
+        if !crate::ledger::is_bullet_id(&m.id) {
+            Some("a record needs the id of a lesson")
+        } else if !STATES.contains(&m.state.as_str()) {
+            Some("unknown state")
+        } else {
+            None
+        }
     };
-    text.lines()
-        .filter_map(|l| serde_json::from_str::<Meta>(l).ok())
-        .filter(|m| STATES.contains(&m.state.as_str()))
-        .map(|mut m| {
-            let (os, oa) = (m.origin_session.clone(), m.origin_agent.clone());
-            m.evidence.retain(|e| valid_evidence(e, &os, &oa));
-            (m.id.clone(), m)
-        })
-        .collect()
+    let mut out = MetaMap::new();
+    for mut m in crate::vault_files::rows(path, text, problem)? {
+        let (os, oa) = (m.origin_session.clone(), m.origin_agent.clone());
+        m.evidence.retain(|e| valid_evidence(e, &os, &oa));
+        if let Some(twice) = out.insert(m.id.clone(), m) {
+            return Err(format!(
+                "{} has two records for {}. Delete the one that is out of date; if there are two lessons with that id, \
+                 give one of them and its record a new id",
+                path.display(),
+                twice.id
+            ));
+        }
+    }
+    Ok(out)
 }
 
 pub fn save(path: &Path, meta: &MetaMap) -> Result<(), String> {
@@ -209,7 +237,7 @@ pub fn reconcile(
         );
     }
     for id in pruned {
-        let mut m = out.get(id).cloned().unwrap_or_else(|| Meta::legacy(id));
+        let mut m = out.get(id).cloned().unwrap_or_else(|| Meta::unrecorded(id));
         m.state = "retired".into();
         out.insert(id.clone(), m);
     }
@@ -225,7 +253,7 @@ pub fn add_evidence(meta: &MetaMap, tags: &[Tag], gates: &BTreeMap<String, f64>)
     for t in tags {
         let rec = out
             .entry(t.id.clone())
-            .or_insert_with(|| Meta::legacy(&t.id));
+            .or_insert_with(|| Meta::unrecorded(&t.id));
         // anonymous per-process id: changes every CLI call, so it proves no independent session.
         // All of it shares one bucket and earns self-tag weight at most.
         let anonymous = crate::ledger::is_anonymous(&t.session);
@@ -385,7 +413,9 @@ pub fn conflicts(bullets: &[(String, String)]) -> Vec<Conflict> {
 }
 
 fn entry(meta: &MetaMap, id: &str) -> Meta {
-    meta.get(id).cloned().unwrap_or_else(|| Meta::legacy(id))
+    meta.get(id)
+        .cloned()
+        .unwrap_or_else(|| Meta::unrecorded(id))
 }
 
 /// {challenger: threshold}: a non-canonical bullet contesting a canonical one needs max(1.5, incumbent + 1.0);
@@ -447,11 +477,7 @@ pub fn write_report(
     }
     // All scopes share this read-modify-write, even when their playbook locks differ.
     let _lock = crate::ace::PlaybookLock::acquire(path, std::time::Duration::from_secs(30))?;
-    let text = match std::fs::read_to_string(path) {
-        Ok(text) => text,
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => String::new(),
-        Err(e) => return Err(e.to_string()),
-    };
+    let text = crate::vault_files::read_optional(path)?.unwrap_or_default();
     {
         let body = text.split_once("\n---\n").map(|(_, b)| b).unwrap_or(&text);
         let mut current: Option<String> = None;
@@ -669,7 +695,7 @@ pub fn demote_stale(
     let mut out = meta.clone();
     for id in &demoted {
         out.entry(id.clone())
-            .or_insert_with(|| Meta::legacy(id))
+            .or_insert_with(|| Meta::unrecorded(id))
             .state = "quorum".into();
     }
     (out, demoted)

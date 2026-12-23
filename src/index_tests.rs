@@ -130,7 +130,8 @@ fn test_empty_answer_from_a_stale_index_is_an_error() {
     assert!(err.contains("could not be refreshed"), "{err}");
     let pack = crate::mcp::tool_context(&mut idx, "other", "narwhal", &[], 1500, "").unwrap();
     assert!(
-        pack.contains("## ADRs\n(not listed: ") && pack.contains("(not searched: "),
+        pack.contains("Missing from this context")
+            && pack.contains("ADRs, notes for this task: the note index could not be refreshed"),
         "hive_context says what it could not read: {pack}"
     );
 

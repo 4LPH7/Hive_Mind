@@ -310,6 +310,15 @@ pub fn repo_head(dir: &Path) -> String {
         .unwrap_or_default()
 }
 
+/// The top folder of the git repo around `dir`.
+pub fn repo_top(dir: &Path) -> Result<PathBuf, String> {
+    let timeout = std::time::Duration::from_secs(20);
+    let args = ["rev-parse", "--show-toplevel"];
+    let out = crate::git_read::git_output(dir, &args, None, timeout)?;
+    let top = String::from_utf8_lossy(&out);
+    Ok(PathBuf::from(top.trim_end_matches(['\n', '\r'])))
+}
+
 /// A row's ts as unix seconds (None when it is not RFC 3339).
 pub fn row_unix_ts(e: &LedgerEntry) -> Option<i64> {
     chrono::DateTime::parse_from_rfc3339(&e.ts)
@@ -477,48 +486,55 @@ fn append_entry(ledger_path: &Path, entry: &LedgerEntry) -> bool {
     }
 }
 
+/// The ledger's text, "" when there is none yet. A byte that is not UTF-8 is replaced, so it spoils its own row at
+/// most: it used to make the whole history read as empty. Any other failure is an error.
+pub fn read_text(ledger_path: &Path) -> Result<String, String> {
+    match fs::read(ledger_path) {
+        Ok(bytes) => Ok(String::from_utf8(bytes)
+            .unwrap_or_else(|e| String::from_utf8_lossy(e.as_bytes()).into_owned())),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(String::new()),
+        Err(e) => Err(format!("cannot read {}: {e}", ledger_path.display())),
+    }
+}
+
+/// The rows of the ledger, of one project or the last `tail` when asked. Damaged rows are left out and counted on
+/// stderr.
 pub fn read_ledger(
     ledger_path: &Path,
     tail: Option<usize>,
     project: Option<&str>,
-) -> Vec<LedgerEntry> {
-    if !ledger_path.is_file() {
-        return Vec::new();
+) -> Result<Vec<LedgerEntry>, String> {
+    let content = read_text(ledger_path)?;
+    let (mut entries, mut damaged) = (Vec::new(), 0);
+    for line in content.lines().map(str::trim).filter(|l| !l.is_empty()) {
+        match serde_json::from_str::<LedgerEntry>(line) {
+            Ok(entry) if project.is_none_or(|p| entry.project == p) => entries.push(entry),
+            Ok(_) => {}
+            Err(_) => damaged += 1,
+        }
     }
-    let content = match fs::read_to_string(ledger_path) {
-        Ok(c) => c,
-        Err(_) => return Vec::new(),
-    };
-    let mut entries = Vec::new();
-    for line in content.lines() {
-        let trimmed = line.trim();
-        if trimmed.is_empty() {
-            continue;
-        }
-        if let Ok(entry) = serde_json::from_str::<LedgerEntry>(trimmed) {
-            if let Some(p) = project {
-                if entry.project != p {
-                    continue;
-                }
-            }
-            entries.push(entry);
-        }
+    if damaged > 0 {
+        eprintln!(
+            "hive ledger: {damaged} damaged rows skipped in {}",
+            ledger_path.display()
+        );
     }
     if let Some(n) = tail {
         if n > 0 && entries.len() > n {
             entries = entries.split_off(entries.len() - n);
         }
     }
-    entries
+    Ok(entries)
 }
 
 /// The rows of one session. Stop hooks score a single session, and parsing every row of a long-lived ledger
 /// cost ~0.4 s per Stop at 200k rows (47 MB): a line is parsed only if it contains the session id as a JSON
 /// string, which any spacing of the `session_id` key still matches.
 pub fn read_session(ledger_path: &Path, session: &str) -> Vec<LedgerEntry> {
-    let Ok(content) = fs::read_to_string(ledger_path) else {
-        return Vec::new();
-    };
+    let content = read_text(ledger_path).unwrap_or_else(|e| {
+        eprintln!("hive ledger: {e}");
+        String::new()
+    });
     let needle = serde_json::to_string(session).unwrap_or_default();
     content
         .lines()
@@ -551,6 +567,7 @@ mod tests {
         ];
         fs::write(&tmp, lines.join("\n") + "\n").unwrap();
         let want: Vec<String> = read_ledger(&tmp, None, None)
+            .unwrap()
             .into_iter()
             .filter(|e| e.session_id == "abc")
             .map(|e| e.query)
@@ -618,7 +635,7 @@ mod tests {
         );
         assert!(ok);
 
-        let entries = read_ledger(&tmp, None, None);
+        let entries = read_ledger(&tmp, None, None).unwrap();
         assert_eq!(entries.len(), 1);
         assert_eq!(entries[0].event, "query");
         assert_eq!(entries[0].project, "ai-hive");
@@ -696,7 +713,7 @@ mod tests {
             "abc123",
             "949fe75"
         ));
-        let entries = read_ledger(&tmp, None, None);
+        let entries = read_ledger(&tmp, None, None).unwrap();
         assert_eq!(entries.len(), 2);
         let apply = &entries[1];
         assert_eq!(apply.event, "ace_apply");

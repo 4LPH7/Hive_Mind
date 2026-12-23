@@ -38,34 +38,36 @@ flowchart LR
 | Data | Location | Lifecycle |
 |---|---|---|
 | Notes, project memory, ADRs, playbooks | Configured vault | Canonical; edited and reviewed as Markdown |
-| Search index and traces | `db` in config.toml, `HIVE_DB`, or the state dir | Disposable; rebuilt from source notes |
-| Session ledger | `ledger` in config.toml, `HIVE_LEDGER`, or the state dir | Durable local telemetry (learning-loop evidence); back it up; not part of the vault |
+| Search index and traces | `db` in config.toml, `HIVE_DB`, or the cache dir | Disposable; rebuilt from the notes, and traces left with `hive trace add` from the ledger |
+| Session ledger | `ledger` in config.toml, `HIVE_LEDGER`, or the state dir | Durable local telemetry (learning-loop evidence, reasons for removed lessons); back it up; not part of the vault |
 | Hook state (`ace-state.json`) | Next to the index | Disposable |
 | Code graph | Each repository's `graphify-out/graph.json` | Read-only input; refreshed by graphify |
-| Large MCP results | `HIVE_ARTIFACTS` or `<state dir>/artifacts` | Content-addressed cache; old entries purged when writing |
+| Large MCP results | `HIVE_ARTIFACTS` or `<cache dir>/artifacts` | Content-addressed cache; old entries purged when writing |
+| Lesson states, ratchet rules and quarantine rules | Vault metadata | What hive trusts; a file it cannot read is an error, never empty |
 
-The state dir is `%USERPROFILE%\.local\state\hive` on Windows and `$XDG_CACHE_HOME/hive` (`~/.cache/hive`)
-elsewhere. It is never under `%APPDATA%`/`%LOCALAPPDATA%`: the Claude desktop app (MSIX) redirects files it creates
-there to a private store that other clients cannot see.
-| Ratchet rules and quarantine policies | Vault metadata | Human-reviewed policy records |
+The cache dir is `$XDG_CACHE_HOME/hive` (`~/.cache/hive`) and the state dir `$XDG_STATE_HOME/hive`
+(`~/.local/state/hive`). On Windows both are `%USERPROFILE%\.local\state\hive`, never under
+`%APPDATA%`/`%LOCALAPPDATA%`: the Claude desktop app (MSIX) redirects files it creates there to a private store that
+other clients cannot see. A ledger that is still in the cache dir (the default until 2.15) stays in use until you move
+it; `hive status` says where to.
 
 ## Search and context
 
-`hive_search` uses SQLite FTS5 and project-aware ranking. Notes over 3 KB are indexed as one row per `##` section (pieces near 1.2 KB, `src/chunk.rs`) and search keeps each note's best row. With `rewrites`, the query and each rewording are searched separately and merged by reciprocal rank fusion, `sum 1/(60 + rank)` (`src/fusion.rs`). `hive_graph` loads graphify output and ranks a bounded code neighborhood with Personalized PageRank. `hive_context` combines the active-work row, project memory, ADRs, playbook lessons, task-matched notes, traces, codex threads, and graph symbols within a token budget.
+`hive_search` uses SQLite FTS5 and project-aware ranking. Notes over 3 KB are indexed as one row per `##` section (pieces near 1.2 KB, `src/chunk.rs`) and search keeps each note's best row. With `rewrites`, the query and each rewording are searched separately and merged by reciprocal rank fusion, `sum 1/(60 + rank)` (`src/fusion.rs`). `hive_graph` loads graphify output and ranks a bounded code neighborhood with Personalized PageRank. `hive_context` combines the active-work row, project memory, ADRs, playbook lessons, task-matched notes, traces, codex threads, and graph symbols within a token budget. A long memory section is cut at a line, and a block at the top names every part that is missing and why.
 
-Vault text is framed as untrusted data with source and age metadata. Quarantined sessions and agents are excluded from read paths. MCP serves six tools over stdio; over MCP `hive_skill` only reads local skills and never starts a process (registry search and audited installs are CLI-only).
+Vault text is framed as untrusted data with source and age metadata. Quarantined sessions and agents are excluded from read paths. The vault walk does not follow links (`src/vault_files.rs`). MCP serves six tools over stdio; over MCP `hive_skill` only reads local skills and never starts a process (registry search and audited installs are CLI-only).
 
 The index refreshes incrementally by mtime and size, and waits ten times the last vault walk (at least 2 s) before walking again. When a refresh fails, for example because another process holds the index past the busy timeout, an empty answer is an error, never "no matching notes". The full corruption check runs only when the file changed since it last passed (`<db>.checked`). Changed and deleted notes leave the FTS table in one bulk delete. Each MCP server keeps the last parsed `graph.json` until the file changes, graph freshness reads only the commit at the file's tail, and PPR expands at most the 500 strongest edges of a node. Many hive processes can share one index: every connection sets a busy timeout, retries the switch to WAL, and sets up the schema in one IMMEDIATE transaction.
 
 ## Learning and governance
 
-- Traces are short signals stored in the disposable index. They fade by half-life and expire after seven days.
+- Traces are short signals stored in the disposable index. They fade by half-life and expire after seven days. The ledger keeps the ones left with `hive trace add`, and a new index reads them back.
 - Codices and handoffs are immutable Markdown notes with content and provenance hashes.
 - Playbook lessons move through scout, quorum, and canonical states. Canonical lessons come first; three exploration slots and any slot left free go to the others, marked `UNVERIFIED`. A new lesson must cite a commit in the vault or the project repo; credit needs a citation and a real test outcome (`hive ledger score-run`); canonical lessons shown to 10 sessions with no new evidence drop back to quorum. See [ACE playbooks](ace.md).
 - Ratchet rules are drafted from canonical lessons and require a human acceptance step.
-- Quarantine hides traces, notes, and proposals from a selected session or agent without deleting them.
+- Quarantine hides the traces, notes and unproven lessons of a selected session or agent and ignores its votes, without deleting anything.
 - The core makes no model requests. Skill discovery is an explicit CLI network operation (`--scope all`); a skill is scanned before it is served.
-- `hive snapshot` (and the `HIVE_SNAPSHOT=1` Stop hook) commits only the vault files a session wrote, and refuses before staging when a note matches the secret pattern.
+- `hive snapshot` (and the `HIVE_SNAPSHOT=1` Stop hook) commits only the vault files a session wrote, and refuses before staging when a file holds a suspected secret or a note is not UTF-8. `hive lint --staged` and the ratchet gate check the staged bytes (`src/git_read.rs`) and fail when git cannot say what is staged.
 
 ## Configuration
 

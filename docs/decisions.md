@@ -5,7 +5,9 @@ trade-offs remain in the [changelog](../CHANGELOG.md).
 
 | Decision | Alternative | Reason |
 |---|---|---|
-| Markdown vault is canonical; SQLite indexes and traces are rebuildable | Store notes and indexes as equal sources of truth | One source avoids sync drift and makes the index disposable |
+| Markdown vault is canonical; the SQLite index is rebuildable, with traces left by hand kept in the ledger | Store notes and indexes as equal sources of truth | One source avoids sync drift and makes the index disposable |
+| What hive cannot read never counts as empty, and a lesson without a state record is unproven | Skip damaged lines; treat a missing record as canonical | One bad byte or one lost file made every lesson trusted and lifted every quarantine without a word |
+| hive keeps every playbook line it did not write | Rewrite the file from the lessons it understood | An intro, extra header keys and your own sections were lost at the next `hive ace apply` |
 | Native Rust binary is the engine; Python files are compatibility launchers | Maintain two engines | One implementation keeps behavior and fixes consistent |
 | MCP uses stdio and exposes read-only vault tools | Run a daemon or expose a network port | No service needs to stay running and MCP cannot directly edit vault notes |
 | SQLite FTS5 BM25 searches notes; graphify JSON provides code relationships | Embeddings by default, or duplicate graph data in SQLite | BM25 met the retrieval targets; embeddings exist only as the opt-in `semantic` cargo feature, used as a rescue when BM25 is weak, because the held-out gain stayed below the bar |
@@ -18,6 +20,7 @@ trade-offs remain in the [changelog](../CHANGELOG.md).
 | Lesson credit needs a citation and a real test outcome | Credit every bullet shown in a session | Showing a bullet proves nothing; a cited bullet in a session whose tests ran is the closest cheap signal of use |
 | Skill discovery and installs are CLI-only; installs pass a content audit | Let MCP clients install remote instructions | Skill text becomes agent context, so a model call must never fetch it; scan before writing it locally |
 | Hive core makes no model API requests | Route inference through a bundled provider | Keep storage and retrieval independent of model providers; OmniRoute curation was removed in v2.8.0 |
+| Outside Windows the ledger defaults to `~/.local/state/hive`, the index and other caches to `~/.cache/hive` | One folder for all of it | Cleaners may empty a cache folder, and nobody can rebuild a ledger |
 | State (index, ledger, hook state, artifacts) defaults to `~/.local/state/hive` on Windows | `%LOCALAPPDATA%\hive` | The Claude desktop app (MSIX) redirects files it creates under AppData to a private store, which split the SQLite WAL from every other client |
 | A missing vault or unreadable config stops hive with an error; hooks report it instead of failing the session | Fall back to `~/Documents/Vault` and continue | A silent empty vault gave every agent no memory and no error |
 | Config lookup: `~/.config/hive` first, `%APPDATA%\hive` last | AppData first | One path every client can see |

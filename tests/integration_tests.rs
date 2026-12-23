@@ -213,6 +213,7 @@ fn test_rust_concurrent_writers_no_lost_updates() {
                 }]),
                 tag: None,
                 remove: None,
+                reason: None,
             };
             ai_hive::ace::apply_with_lock(&v1, &v1.join("ledger.jsonl"), scope, &ops).unwrap();
         }
@@ -229,6 +230,7 @@ fn test_rust_concurrent_writers_no_lost_updates() {
                 }]),
                 tag: None,
                 remove: None,
+                reason: None,
             };
             ai_hive::ace::apply_with_lock(&v2, &v2.join("ledger.jsonl"), scope, &ops).unwrap();
         }
@@ -320,7 +322,7 @@ fn test_ledger_01_rust_record_and_read() {
     );
     assert!(ok, "Expected record to succeed");
 
-    let entries = ai_hive::ledger::read_ledger(&tmp, None, None);
+    let entries = ai_hive::ledger::read_ledger(&tmp, None, None).unwrap();
     assert_eq!(entries.len(), 1);
     assert_eq!(entries[0].event, "query");
     assert_eq!(entries[0].project, "demo-project");
@@ -622,10 +624,11 @@ fn test_decay_and_adr_staleness_rust() {
         add: None,
         tag: None,
         remove: None,
+        reason: None,
     };
     let ledger = tmp.join("ledger.jsonl");
     let state = |id: &str| {
-        let meta = ai_hive::quorum::load(&proj_dir.join("playbook.meta.jsonl"));
+        let meta = ai_hive::quorum::load(&proj_dir.join("playbook.meta.jsonl")).unwrap();
         ai_hive::quorum::state_of(&meta, id).to_string()
     };
     let ids = || -> Vec<String> {
@@ -640,6 +643,7 @@ fn test_decay_and_adr_staleness_rust() {
         text += rows;
         std::fs::write(&ledger, text).unwrap();
     };
+    ai_hive::ace::approve_with_lock(&vault, "ai-hive", true).unwrap();
     // first apply: writes the deploy marker; legacy history counts for nothing, nothing changes
     ai_hive::ace::apply_with_lock(&vault, &ledger, "ai-hive", &ops).unwrap();
     assert_eq!(ids().len(), 20, "nothing pruned by decay");
@@ -771,15 +775,15 @@ fn test_codex_review_fixes_rust() {
     let lines = format!("{}\n{}\n{}\n", l1, l2, l3);
     std::fs::write(&ledger_path, lines).unwrap();
 
-    let gaps_a = ai_hive::miner::scan_ledger_gaps(&ledger_path, Some("proj-a"));
+    let gaps_a = ai_hive::miner::scan_ledger_gaps(&ledger_path, Some("proj-a")).unwrap();
     assert_eq!(gaps_a.len(), 1);
     assert_eq!(gaps_a[0].0, "miss-a");
 
-    let gaps_b = ai_hive::miner::scan_ledger_gaps(&ledger_path, Some("proj-b"));
+    let gaps_b = ai_hive::miner::scan_ledger_gaps(&ledger_path, Some("proj-b")).unwrap();
     assert_eq!(gaps_b.len(), 1);
     assert_eq!(gaps_b[0].0, "miss-b");
 
-    let gaps_all = ai_hive::miner::scan_ledger_gaps(&ledger_path, None);
+    let gaps_all = ai_hive::miner::scan_ledger_gaps(&ledger_path, None).unwrap();
     assert_eq!(gaps_all.len(), 2);
 
     // 3. Failed skill install preserves existing directory and files
@@ -1156,6 +1160,12 @@ fn test_ratchet_cli_propose_accept_lint_and_staged() {
             .unwrap()
     };
     let text = |o: &std::process::Output| String::from_utf8_lossy(&o.stdout).into_owned();
+    assert!(
+        text(&run(&["ratchet"])).contains("no new candidates"),
+        "only a proven lesson becomes a rule"
+    );
+    let approved = run(&["ace", "approve", "global", "--yes"]);
+    assert!(text(&approved).contains("recorded 1 lessons"));
     let out = run(&["ratchet"]);
     assert!(
         text(&out).contains("ratchet-rat-global-cmd-00003.md"),
@@ -1206,9 +1216,11 @@ fn test_ratchet_cli_propose_accept_lint_and_staged() {
         "import os\n\nos.system(\"python -c 'x'\")\n",
     )
     .unwrap();
-    assert!(ai_hive::ratchet::staged_violations(&vault, &repo).is_empty());
+    assert!(ai_hive::ratchet::staged_violations(&vault, &repo)
+        .unwrap()
+        .is_empty());
     git(&["add", "tool.py"]);
-    let bad = ai_hive::ratchet::staged_violations(&vault, &repo);
+    let bad = ai_hive::ratchet::staged_violations(&vault, &repo).unwrap();
     assert_eq!(bad.len(), 1);
     assert_eq!((bad[0].0.as_str(), bad[0].1), ("tool.py", 3));
     let _ = std::fs::remove_dir_all(&tmp);
@@ -1319,6 +1331,7 @@ fn test_ace_hooks_read_stdin_and_checkpoint_once() {
         assert!(out.status.success(), "a hook never fails the session");
         String::from_utf8_lossy(&out.stdout).into_owned()
     };
+    run(&["ace", "approve", "global", "--yes"], "");
     let start = run(
         &["ace", "hook-start"],
         r#"{"cwd": "C:/elsewhere", "session_id": "s1"}"#,
@@ -1856,6 +1869,7 @@ fn test_score_run_records_the_real_exit_code_and_via_is_manual_only() {
     };
     let scored = || {
         ai_hive::ledger::read_ledger(&ledger, None, None)
+            .unwrap()
             .into_iter()
             .filter(|e| e.event == "session_scored")
             .collect::<Vec<_>>()

@@ -3,10 +3,9 @@ use ai_hive::bench::run_bench;
 use ai_hive::common::load_config;
 use ai_hive::eval::{evaluate, format_report as format_eval, load_cases, load_report};
 use ai_hive::index::Index;
-use ai_hive::lint::{format_report, git_staged_files, lint};
+use ai_hive::lint::{format_report, lint, staged_notes};
 use ai_hive::mcp::{serve, tool_context, tool_graph};
 use clap::Parser;
-use std::collections::HashSet;
 use std::fs;
 use std::io::{self, Read};
 use std::path::PathBuf;
@@ -136,13 +135,8 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
             Commands::Status => status(cfg)?,
             Commands::Lint { vault, staged } => {
                 let v = vault.unwrap_or_else(|| cfg.vault.clone());
-                let staged_set = if staged {
-                    let files = git_staged_files(&v);
-                    Some(files.into_iter().collect::<HashSet<String>>())
-                } else {
-                    None
-                };
-                let findings = lint(&v, staged_set.as_ref());
+                let staged = staged.then(|| staged_notes(&v)).transpose()?;
+                let findings = lint(&v, staged.as_ref());
                 println!("{}", format_report(&findings));
                 if findings.iter().any(|f| f.severity == "ERROR") {
                     std::process::exit(1);
@@ -199,7 +193,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
             } => {
                 if coverage && command.is_none() {
                     let entries =
-                        ai_hive::ledger::read_ledger(&cfg.ledger, tail, project.as_deref());
+                        ai_hive::ledger::read_ledger(&cfg.ledger, tail, project.as_deref())?;
                     let c = ai_hive::ledger::coverage(&entries);
                     let pct = |n| ai_hive::ledger::Coverage::percent(n, c.total);
                     println!(
@@ -270,7 +264,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                     }
                     None => {
                         let entries =
-                            ai_hive::ledger::read_ledger(&cfg.ledger, tail, project.as_deref());
+                            ai_hive::ledger::read_ledger(&cfg.ledger, tail, project.as_deref())?;
                         if entries.is_empty() {
                             println!("ledger: no entries in {}", cfg.ledger.display());
                         } else {
@@ -302,7 +296,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                 }
                 // RATCHET-02: shipped repo rules block staged files
                 let bad =
-                    ai_hive::ratchet::staged_violations(&cfg.vault, std::path::Path::new("."));
+                    ai_hive::ratchet::staged_violations(&cfg.vault, std::path::Path::new("."))?;
                 for (path, line, r) in &bad {
                     println!(
                         "ERROR ratchet-violation {path}:{line}: `{}` is banned by {}",
@@ -381,23 +375,19 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                         target,
                         summary,
                     } => {
+                        let kind = kind.to_ascii_uppercase();
                         let id = ai_hive::trace::add(
                             &conn,
                             &project,
-                            &kind.to_ascii_uppercase(),
+                            &kind,
                             &target,
                             &summary,
                             &ai_hive::ledger::resolve_agent(None),
                             &ai_hive::ledger::resolve_session(None),
                             now,
                         )?;
-                        println!(
-                            "trace: {} #{} on {} ({})",
-                            kind.to_ascii_uppercase(),
-                            id,
-                            target,
-                            project
-                        );
+                        ai_hive::trace::keep(&cfg.ledger, &project, &kind, &target, &summary);
+                        println!("trace: {kind} #{id} on {target} ({project})");
                         // GOV-04: >= 2 sessions on a DEAD_END / RECENT_FIX drafts an inbox ADD proposal
                         for p in ai_hive::trace::propose(&cfg.vault, &conn, &project, now)? {
                             println!("  proposal written to: {}", p.display());
@@ -405,7 +395,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                     }
                     TraceCommands::List { project } => {
                         let rows = ai_hive::trace::visible_traces(
-                            &ai_hive::governance::load_rules(&cfg.vault),
+                            &ai_hive::governance::load_rules(&cfg.vault)?,
                             ai_hive::trace::active(&conn, &project, now)?,
                         );
                         if rows.is_empty() {
@@ -445,7 +435,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
             } => {
                 use ai_hive::governance as gov;
                 if list {
-                    let rules = gov::load_rules(&cfg.vault);
+                    let rules = gov::load_rules(&cfg.vault)?;
                     if rules.is_empty() {
                         println!("quarantine: no active rules");
                     }
@@ -564,7 +554,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                     );
                 }
                 Some(RatchetCommands::List) => {
-                    let rules = ai_hive::ratchet::load_rules(&cfg.vault);
+                    let rules = ai_hive::ratchet::load_rules(&cfg.vault)?;
                     if rules.is_empty() {
                         println!("ratchet: no shipped rules");
                     }
@@ -576,7 +566,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                     let written = ai_hive::ratchet::propose_release(
                         &cfg.vault,
                         &ai_hive::ratchet::scopes(&cfg.vault, scope)?,
-                        &ai_hive::ledger::read_ledger(&cfg.ledger, None, None),
+                        &ai_hive::ledger::read_ledger(&cfg.ledger, None, None)?,
                         &ai_hive::ledger::resolve_agent(None),
                         &ai_hive::ledger::resolve_session(None),
                         &chrono::Local::now().format("%Y-%m-%d").to_string(),
@@ -671,10 +661,48 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                             task.as_deref().unwrap_or(""),
                             ai_hive::ace::INJECT_LIMIT,
                         );
+                        for e in ai_hive::ace::left_out(&vault, &scopes) {
+                            println!("(lessons missing here: {e})");
+                        }
                         if rows.is_empty() {
                             println!("(empty playbook)");
                         } else {
                             println!("{}", ai_hive::ace::format_rows(&rows));
+                        }
+                    }
+                    AceCommands::Approve { scope, yes } => {
+                        let found = ai_hive::ace::approve_with_lock(&vault, &scope, yes)?;
+                        let n = found.len();
+                        if yes && n > 0 {
+                            // the one way to a proven lesson without evidence, so `hive audit` shows who took it
+                            let slug = ai_hive::common::slugify(&scope);
+                            let refs: Vec<String> = found
+                                .iter()
+                                .map(|b| ai_hive::ledger::scoped_ref(&slug, &b.id))
+                                .collect();
+                            ai_hive::ledger::record(
+                                &cfg.ledger,
+                                "approve",
+                                &slug,
+                                "",
+                                &[],
+                                &refs,
+                                0.0,
+                                None,
+                                None,
+                            );
+                        }
+                        for b in &found {
+                            println!("- [{}] +{}/-{} {}", b.id, b.helpful, b.harmful, b.content);
+                        }
+                        match (n, yes) {
+                            (0, _) => println!("ace: every lesson of {scope} has a state record"),
+                            (_, true) => println!("ace: recorded {n} lessons of {scope} as canonical"),
+                            _ => println!(
+                                "ace: these {n} lessons of {scope} have no state record, so agents see them as \
+                                 UNVERIFIED. If playbook.meta.jsonl was lost, restore it instead. To accept all of \
+                                 them as proven: hive ace approve {scope} --yes"
+                            ),
                         }
                     }
                     AceCommands::HookStart { scope } => {

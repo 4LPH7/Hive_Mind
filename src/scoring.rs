@@ -260,6 +260,7 @@ pub fn apply_credit(
     let mut changes = 0;
     for (scope, tags) in by_scope {
         let ops = crate::ace::DeltaOps {
+            reason: None,
             add: None,
             tag: Some(tags),
             remove: None,

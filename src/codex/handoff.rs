@@ -80,7 +80,7 @@ pub(super) fn load_handoff(
         ));
     }
     let (session, agent, ts) = crate::policy::note_origin(&text);
-    let rules = crate::policy::load_rules(vault);
+    let rules = crate::policy::load_rules(vault)?;
     if crate::policy::is_quarantined(&rules, &session, &agent, ts) {
         return Err(format!("handoff: {hid} is quarantined"));
     }

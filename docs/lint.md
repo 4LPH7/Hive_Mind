@@ -5,7 +5,7 @@ read-only: it reports issues; you or an agent fix them. `lint.py` is a compatibi
 
 ```sh
 hive lint [vault]            # exit code 1 when any ERROR is found
-hive lint [vault] --staged   # only files staged in the vault's git index (pre-commit)
+hive lint [vault] --staged   # only what is staged under the vault, as git would commit it (pre-commit)
 python -I lint.py            # optional launcher
 ```
 
@@ -15,7 +15,7 @@ runs the staged vault lint check before a commit.
 
 Agents call it as the `hive_lint` MCP tool before declaring a session done. The vault walk skips dot folders,
 `_template`, `_attachments`, `node_modules` and `Python` at any depth, and `templates` and `graph` only at the
-vault root.
+vault root. It does not follow links.
 
 ## Checks
 
@@ -31,7 +31,10 @@ New checks start as WARN and move to ERROR after triage.
 | `memory-missing-what-it-is` | A `_memory.md` has no `## What it is` section. Without it, search cannot match the project by what it is | Add one or two sentences saying what the project is |
 | `superseded-adr-missing-link` | An ADR has `status: superseded` but links to no other ADR | Link the ADR that replaced it |
 | `source-missing` | An agent-written note under `projects/` or `inbox/`, updated on or after 2026-11-23, has no `source:` (older ones are WARN; playbooks are exempt) | Add the commit, session, URL or file the claims come from, or `unknown-legacy` |
-| `secret-detected` | A line matches the secret pattern (API keys, tokens, private keys, `password=...`) | Remove it; name where the secret lives instead |
+| `secret-detected` | A line holds a known key format, or a value under a name like `password`, `api_key` or `DB_PASS`. Placeholders (`<your-key>`, `$TOKEN`) and code (`getToken(session)`) are fine | Remove it; name where the secret lives instead |
+| `unreadable` | A note is not UTF-8, or it or its folder cannot be read. Search and the secret check miss it | Save it as UTF-8, or fix the permissions |
+| `trust-file-damaged` | `playbook.meta.jsonl`, `_meta/quarantine.jsonl` or `_meta/ratchet_rules.jsonl` has a line hive cannot read. Until it is repaired, the lessons it decides about are not shown | Repair the line, or restore the file from git |
+| `lesson-id-twice` | Two lessons in a playbook have the same id, for example after a merge. Neither counts as verified | Give one of them an id that was never used, in its row of `playbook.meta.jsonl` too |
 | `codex-tampered` | A codex note's body no longer matches its `content_sha256` | Codices are immutable: restore it from git, write a new codex instead |
 | `ratchet-violation` | A line contains a token banned by an accepted ratchet rule with target `vault` | Rewrite the line, or remove the rule from `_meta/ratchet_rules.jsonl` (`hive ratchet accept` added it) |
 
@@ -41,6 +44,9 @@ New checks start as WARN and move to ERROR after triage.
 |------|-----------|-----|
 | `source-unverifiable` | `source:` holds no commit sha, URL, path, session or run id, or `unknown-legacy` | Make it checkable |
 | `broken-link` | A `[[wikilink]]` matches no note or file. Code spans, fenced blocks, aliases (`\|`, including table-escaped `\\|`), headings and attachments are handled | Fix the target or create the note |
+| `lesson-unrecorded` | Lessons have no row in `playbook.meta.jsonl`, so agents see them as `UNVERIFIED` | Restore a lost file from git. For a playbook from before 2.7, see `hive ace approve` in [ACE playbooks](ace.md#lesson-states) |
+| `lesson-unread` | A list item in a lesson section of a playbook is not in the lesson format, so no agent sees it | Add it with `hive ace apply`, or move it to a section of your own |
+| `link-outside-vault` | A symbolic link leads out of the vault. hive does not read what is behind it | Copy the notes into the vault, or remove the link |
 | `quarantined-link` | A link points into a quarantined session's or agent's output | Remove the link or release the quarantine |
 | `duplicate-basename` | Two notes share a file name, so `[[name]]` is ambiguous. `_memory`, `playbook` and journals are exempt | Rename one, or link by path |
 | `journal-header` | A `## ` heading in a journal is not `## HH:MM <agent> - <task>` | Use the entry format |

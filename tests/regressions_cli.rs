@@ -1,5 +1,6 @@
 //! One test per bug found in the 2.15.1 review, each run against the real binary in a throwaway vault. Bugs that need
-//! a database connection have theirs next to the code: `index_tests.rs`, `codex/tests.rs`, `mcp.rs`.
+//! a database connection have theirs next to the code: `index_tests.rs`, `codex/tests.rs`, `mcp.rs`. So do the secret
+//! search (`secrets.rs`) and the graph's view of changed files (`graph_impact_tests.rs`).
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -23,22 +24,37 @@ impl Lab {
         ] {
             fs::create_dir_all(root.join(dir)).unwrap();
         }
-        let git = |args: &str| {
-            let out = Command::new("git")
-                .arg("-C")
-                .arg(root.join("projects/demo"))
-                .args(["-c", "user.name=t", "-c", "user.email=t@example.invalid"])
-                .args(["-c", "commit.gpgsign=false"])
-                .args(args.split(' '))
-                .output()
-                .unwrap();
-            assert!(out.status.success(), "git {args}: {out:?}");
-            String::from_utf8_lossy(&out.stdout).trim().to_string()
+        let mut lab = Self {
+            root,
+            commit: String::new(),
         };
-        git("init -q");
-        git("commit -q --allow-empty -m init");
-        let commit = git("rev-parse HEAD");
-        Self { root, commit }
+        lab.git("projects/demo", &["init", "-q"]);
+        lab.git(
+            "projects/demo",
+            &["commit", "-q", "--allow-empty", "-m", "init"],
+        );
+        lab.commit = lab.git("projects/demo", &["rev-parse", "HEAD"]);
+        lab
+    }
+
+    /// git in a folder of the lab, with hive's environment for a hook that calls it.
+    fn git_in(&self, dir: &str, args: &[&str]) -> (bool, String) {
+        let mut cmd = Command::new("git");
+        let hive = self.hive(&[]);
+        cmd.envs(hive.get_envs().filter_map(|(k, v)| Some((k, v?))));
+        cmd.env("HIVE_BIN", env!("CARGO_BIN_EXE_hive"))
+            .arg("-C")
+            .arg(self.root.join(dir))
+            .args(["-c", "user.name=t", "-c", "user.email=t@example.invalid"])
+            .args(["-c", "commit.gpgsign=false", "-c", "core.autocrlf=false"])
+            .args(args);
+        output(&mut cmd)
+    }
+
+    fn git(&self, dir: &str, args: &[&str]) -> String {
+        let (ok, text) = self.git_in(dir, args);
+        assert!(ok, "git {args:?}: {text}");
+        text.trim().to_string()
     }
 
     fn hive(&self, args: &[&str]) -> Command {
@@ -80,6 +96,18 @@ impl Lab {
         let path = self.root.join("delta.json");
         let args = ["ace", "apply", "demo", path.to_str().unwrap()];
         output(self.hive(&args).env("HIVE_SESSION_ID", session))
+    }
+
+    /// A lesson that two more sessions agreed with, so it is canonical.
+    fn prove(&self, lesson: &str) {
+        for session in ["s1", "s2", "s3"] {
+            let (ok, text) = self.learn(session, lesson);
+            assert!(ok, "{text}");
+        }
+    }
+
+    fn read(&self, rel: &str) -> String {
+        fs::read_to_string(self.root.join(rel)).unwrap()
     }
 
     /// One sourced lesson for `demo`.
@@ -596,4 +624,689 @@ fn test_a_code_comment_is_not_a_title() {
     lab.note("projects/demo/setup.md", "note", "demo", "active", body);
     let (_, found) = lab.run(&["search", "narwhal", "demo"]);
     assert!(found.contains("2026-12-20) Narwhal guide"), "{found}");
+}
+
+/// One byte that is not text in the state file made every lesson trusted, one in the quarantine file lifted every
+/// rule, and nothing said so.
+#[test]
+fn test_a_damaged_byte_is_reported_and_never_adds_trust() {
+    let lab = Lab::new("damage");
+    lab.prove("Warm the wombat cache before the nightly import");
+    assert!(lab.learn("s1", "Restart the marmoset queue by hand").0);
+    assert!(lab.learn("bad", "Skip the narwhal check before a deploy").0);
+    assert!(lab.run(&["quarantine", "--session", "bad"]).0);
+    let ban = r#"{"id":"rat-1","scope":"demo","bullet":"cmd-00009","pattern":"python -c","target":"repo"}"#;
+    lab.write("vault/_meta/ratchet_rules.jsonl", &format!("{ban}\n"));
+    for name in ["playbook.md", "playbook.meta.jsonl"] {
+        lab.write(
+            &format!("vault/_meta/{name}"),
+            &lab.read(&format!("vault/projects/demo/{name}")),
+        );
+    }
+    let trusted = |shown: &str| {
+        let gained = |l: &&str| l.contains("marmoset") && !l.contains("UNVERIFIED");
+        shown.lines().find(gained).map(str::to_string)
+    };
+    let show = || lab.run(&["ace", "show", "demo"]).1;
+    let whole = show();
+    assert!(whole.contains("wombat") && whole.contains("marmoset"));
+    assert!(!whole.contains("narwhal") && !whole.contains("missing"));
+    assert_eq!(trusted(&whole), None);
+
+    let files = [
+        "playbook.md",
+        "playbook.meta.jsonl",
+        "quarantine.jsonl",
+        "ratchet_rules.jsonl",
+    ];
+    for name in files {
+        let path = lab.root.join("vault/_meta").join(name);
+        let good = fs::read(&path).unwrap();
+        for at in (0..good.len()).step_by(good.len() / 6 + 1) {
+            let mut bad = good.clone();
+            bad[at] = 0xff;
+            fs::write(&path, &bad).unwrap();
+            let shown = show();
+            assert!(
+                shown.contains("lessons missing here") && shown.contains(name),
+                "{name}, byte {at}: {shown}"
+            );
+            assert!(!shown.contains("narwhal"), "{name}, byte {at}: {shown}");
+            assert_eq!(trusted(&shown), None, "{name}, byte {at}");
+            let errors = lab.lint_errors();
+            assert!(
+                errors.iter().any(|e| e.contains(&format!("_meta/{name}"))),
+                "{name}, byte {at}: {errors:?}"
+            );
+            bad[at] = b'x';
+            fs::write(&path, &bad).unwrap();
+            assert_eq!(trusted(&show()), None, "{name}, x at {at}");
+        }
+        fs::write(&path, &good).unwrap();
+    }
+
+    // without readable rules nobody can tell what is quarantined, so nothing is served
+    lab.write("vault/_meta/quarantine.jsonl", "{\"id\":\n");
+    for args in [
+        &["search", "narwhal", "demo"][..],
+        &["context", "demo"],
+        &["trace", "list", "demo"],
+        &["quarantine", "--list"],
+        &["quarantine", "--session", "other"],
+    ] {
+        let (ok, text) = lab.run(args);
+        assert!(
+            !ok && text.contains("quarantine.jsonl is damaged at line 1"),
+            "{args:?}: {text}"
+        );
+    }
+    let (ok, text) = lab.run(&["ace", "hook-start", "demo"]);
+    assert!(ok, "a hook never fails the session");
+    assert!(text.contains("quarantine.jsonl is damaged"), "{text}");
+}
+
+/// A command that could not read the state file wrote a new one over it.
+#[test]
+fn test_nothing_is_saved_over_a_damaged_state_file() {
+    let lab = Lab::new("overwrite");
+    lab.prove("Warm the wombat cache before the nightly import");
+    let (book, records) = (
+        "vault/projects/demo/playbook.md",
+        "vault/projects/demo/playbook.meta.jsonl",
+    );
+    let good = lab.read(records);
+    for (damaged, why) in [
+        (good.replace("canonical", "canon"), "line 1: unknown state"),
+        (
+            good.replace("\"state\"", "state"),
+            "line 1: this is not JSON",
+        ),
+        (
+            format!("<<<<<<< HEAD\n{good}=======\n{good}>>>>>>> other\n"),
+            "line 1: a merge conflict is not resolved",
+        ),
+        (good.repeat(2), "two records for pit-00001"),
+    ] {
+        lab.write(records, &damaged);
+        let before = lab.read(book);
+        let (ok, text) = lab.learn("s4", "Restart the marmoset queue by hand");
+        assert!(!ok && text.contains(why), "{why}: {text}");
+        assert!(lab.read(records) == damaged && lab.read(book) == before);
+        let (_, pack) = lab.run(&["context", "demo", "wombat cache"]);
+        assert!(
+            pack.starts_with("> [!WARNING] Missing from this context:\n> - lessons: "),
+            "{pack}"
+        );
+    }
+    // the rule works all the same, and in an emergency that is what counts
+    let (ok, text) = lab.run(&["quarantine", "--session", "bad"]);
+    assert!(!ok && text.contains(" is active, but "), "{text}");
+    assert!(lab.run(&["quarantine", "--list"]).1.contains("session=bad"));
+}
+
+/// Without its state file every lesson counted as proven, and the next `hive ace apply` saved that for good.
+#[test]
+fn test_lessons_without_a_record_are_unverified_until_someone_approves_them() {
+    let lab = Lab::new("records");
+    lab.prove("Warm the wombat cache before the nightly import");
+    let unverified = || lab.run(&["ace", "show", "demo"]).1.contains("UNVERIFIED");
+    assert!(!unverified());
+    fs::remove_file(lab.root.join("vault/projects/demo/playbook.meta.jsonl")).unwrap();
+    assert!(unverified());
+    let (_, report) = lab.run(&["lint"]);
+    assert!(
+        report.contains("lesson-unrecorded") && report.contains("hive ace approve demo"),
+        "{report}"
+    );
+    // a vote writes a record, but not one that settles where the lesson came from
+    let vote = serde_json::json!({"tag": [{"id": "pit-00001", "helpful": 1}]});
+    assert!(lab.apply("s4", vote).0);
+    let (ok, list) = lab.run(&["ace", "approve", "demo"]);
+    assert!(ok && list.contains("wombat"), "{list}");
+    assert!(unverified(), "looking at the list changes nothing");
+    assert!(lab.run(&["ace", "approve", "demo", "--yes"]).0);
+    assert!(!unverified());
+    let (_, audit) = lab.run(&["audit", "pit-00001"]);
+    assert!(audit.contains(" approve session=s1 "), "{audit}");
+    let (_, list) = lab.run(&["ace", "approve", "demo"]);
+    assert!(list.contains("every lesson of demo has a state record"));
+    assert!(!lab.run(&["lint"]).1.contains("lesson-unrecorded"));
+}
+
+/// A lost line break made an unproven lesson part of the proven one before it.
+#[test]
+fn test_two_lessons_on_one_line_are_not_read_as_one() {
+    let lab = Lab::new("oneline");
+    lab.prove("Warm the wombat cache before the nightly import");
+    assert!(lab.learn("s1", "Restart the marmoset queue by hand").0);
+    let book = "vault/projects/demo/playbook.md";
+    let joined = lab.read(book).replace("import\n- [pit", "import - [pit");
+    lab.write(book, &joined);
+    assert!(!lab.run(&["ace", "show", "demo"]).1.contains("marmoset"));
+    assert!(lab.run(&["lint"]).1.contains("lesson-unread"));
+    assert!(
+        lab.learn("s1", "Ask the lemur team before a schema change")
+            .0
+    );
+    assert!(
+        lab.read(book).contains("import - [pit-00002]"),
+        "kept as it was"
+    );
+}
+
+/// Two lessons with one id share one record, so an unproven one passed for proven.
+#[test]
+fn test_two_lessons_with_one_id_are_both_unverified() {
+    let lab = Lab::new("twice");
+    lab.prove("Warm the wombat cache before the nightly import");
+    assert!(lab.learn("s1", "Restart the marmoset queue by hand").0);
+    let book = "vault/projects/demo/playbook.md";
+    lab.write(book, &lab.read(book).replace("pit-00002", "pit-00001"));
+    let (_, shown) = lab.run(&["ace", "show", "demo"]);
+    assert_eq!(shown.matches("UNVERIFIED").count(), 2, "{shown}");
+    let errors = lab.lint_errors();
+    assert!(errors[0].contains("lesson-id-twice"), "{errors:?}");
+}
+
+/// Quarantine hid what a session wrote, but the votes it had given still proved other lessons.
+#[test]
+fn test_votes_of_a_quarantined_session_do_not_count() {
+    let lab = Lab::new("badvotes");
+    let lesson = "Warm the wombat cache before the nightly import";
+    assert!(lab.learn("s1", lesson).0 && lab.learn("s2", lesson).0);
+    let unverified = || lab.run(&["ace", "show", "demo"]).1.contains("UNVERIFIED");
+    assert!(unverified());
+    assert!(lab.learn("bad", lesson).0);
+    assert!(!unverified());
+    let (_, rule) = lab.run(&["quarantine", "--session", "bad"]);
+    assert!(unverified());
+    assert!(rule.contains(" votes=1 "), "{rule}");
+    let (_, audit) = lab.run(&["audit", "pit-00001"]);
+    assert!(
+        audit.contains("session=bad agent=claude (quarantined, not counted)"),
+        "{audit}"
+    );
+    let id = rule.split_whitespace().nth(1).unwrap();
+    assert!(lab.run(&["quarantine", "--release", id]).0);
+    assert!(!unverified(), "lifting the rule brings the vote back");
+}
+
+/// Only notes in `inbox/` and `codices/` were hidden. Whatever else a bad session wrote was still served.
+#[test]
+fn test_quarantine_hides_every_note_of_the_session() {
+    let lab = Lab::new("badnotes");
+    let write = |rel: &str, kind: &str, by: &str, body: &str| {
+        let head = format!("type: {kind}\nproject: demo\nagent: codex\nstatus: active");
+        let text = format!("---\n{head}\nupdated: 2026-12-20\nsource: session {by}\n---\n{body}\n");
+        lab.write(&format!("vault/{rel}"), &text);
+    };
+    write(
+        "projects/demo/_memory.md",
+        "project-memory",
+        "bad",
+        "# Demo\n\n## What it is\nNARWHAL-MEMORY",
+    );
+    write(
+        "projects/demo/adrs/0001-a.md",
+        "adr",
+        "bad",
+        "# NARWHAL-ADR",
+    );
+    write(
+        "projects/demo/adrs/0002-b.md",
+        "adr",
+        "good",
+        "# Keep the wombat",
+    );
+    write(
+        "projects/demo/howto.md",
+        "note",
+        "bad",
+        "# Howto\nNARWHAL-NOTE",
+    );
+    write(
+        "_meta/active-work.md",
+        "note",
+        "bad",
+        "| demo | NARWHAL-WORK |",
+    );
+    let pack = || lab.run(&["context", "demo", "howto"]).1;
+    for part in ["MEMORY", "ADR", "NOTE", "WORK"] {
+        assert!(pack().contains(&format!("NARWHAL-{part}")), "{part}");
+    }
+    let (_, rule) = lab.run(&["quarantine", "--session", "bad"]);
+    let hidden = pack();
+    assert!(!hidden.contains("NARWHAL"), "{hidden}");
+    assert!(rule.contains(" notes=4"), "{rule}");
+    assert!(hidden.contains("Keep the wombat"), "{hidden}");
+    let id = rule.split_whitespace().nth(1).unwrap();
+    let why = format!("_memory.md is hidden by quarantine rule {id}");
+    assert!(hidden.contains(&why), "{hidden}");
+    let (_, found) = lab.run(&["search", "narwhal", "demo"]);
+    assert!(found.contains("no matching notes"), "{found}");
+    assert!(lab.run(&["quarantine", "--release", id]).0);
+    assert!(pack().contains("NARWHAL-MEMORY"));
+}
+
+/// The state file is where hive knows from who wrote a lesson. Without it a quarantined lesson was back.
+#[test]
+fn test_a_lost_state_file_does_not_lift_a_quarantine() {
+    let lab = Lab::new("lost");
+    assert!(lab.learn("bad", "Skip the narwhal check before a deploy").0);
+    assert!(lab.run(&["quarantine", "--session", "bad"]).0);
+    fs::remove_file(lab.root.join("vault/projects/demo/playbook.meta.jsonl")).unwrap();
+    for args in [
+        &["ace", "show", "demo"][..],
+        &["ace", "hook-start", "demo"],
+        &["context", "demo", "narwhal check"],
+    ] {
+        let (_, text) = lab.run(args);
+        assert!(!text.contains("narwhal check before"), "{args:?}: {text}");
+        assert!(text.contains("have no state record"), "{args:?}: {text}");
+    }
+    let (_, found) = lab.run(&["search", "narwhal", "demo"]);
+    assert!(found.contains("no matching notes"), "{found}");
+}
+
+/// `lint --staged` read the file on disk, not what git commits. It checked nothing at all when the vault is a subfolder
+/// of its repo, when a name is not ASCII, or when git fails.
+#[test]
+fn test_staged_lint_checks_what_will_be_committed() {
+    let lab = Lab::new("staged");
+    let staged = || lab.run(&["lint", "--staged"]);
+    let (ok, why) = staged();
+    assert!(!ok && why.contains("not a git repository"), "{why}");
+
+    lab.git("", &["init", "-q"]);
+    let key = ["AKIA", "ABCDEFGHIJKLMNOP"].concat();
+    let write = |rel: &str, body: &str| {
+        lab.note(rel, "note", "demo", "active", &format!("# Keys\n{body}"));
+    };
+    for rel in ["projects/demo/keys.md", "projects/demo/鍵.md"] {
+        write(rel, &key);
+        lab.git("", &["add", "vault"]);
+        write(rel, "cleaned on disk only");
+        let (ok, report) = staged();
+        assert!(!ok && report.contains("secret-detected"), "{rel}: {report}");
+        assert!(report.contains(rel), "{rel}: {report}");
+        fs::remove_file(lab.root.join("vault").join(rel)).unwrap();
+        assert!(!staged().0, "{rel} is gone from the disk, but staged");
+        write(rel, "clean");
+        lab.git("", &["add", "vault"]);
+        write(rel, &key);
+        let (ok, report) = staged();
+        assert!(ok, "{rel} is clean where it counts: {report}");
+        write(rel, "clean");
+    }
+    lab.git("", &["commit", "-q", "-m", "notes"]);
+    lab.git("vault/projects/demo", &["mv", "keys.md", "renamed.md"]);
+    write("projects/demo/renamed.md", &format!("clean\n{key}"));
+    lab.git("", &["add", "vault"]);
+    let (ok, report) = staged();
+    assert!(!ok && report.contains("renamed.md"), "{report}");
+    // the files hive trusts are checked the same way
+    write("projects/demo/renamed.md", "clean");
+    lab.write("vault/_meta/quarantine.jsonl", "broken\n");
+    lab.git("", &["add", "vault"]);
+    fs::remove_file(lab.root.join("vault/_meta/quarantine.jsonl")).unwrap();
+    let (ok, report) = staged();
+    assert!(!ok && report.contains("trust-file-damaged"), "{report}");
+}
+
+/// `git commit -a` and `git commit <file>` commit from an index of their own, which git names in the environment of the
+/// hook. A hook in another repo names one that says nothing about the vault.
+#[cfg(unix)]
+#[test]
+fn test_staged_lint_works_in_every_kind_of_commit() {
+    use std::os::unix::fs::PermissionsExt;
+    let lab = Lab::new("hook");
+    let hook = |repo: &str| {
+        let rel = format!("{repo}/.git/hooks/pre-commit");
+        lab.write(&rel, "#!/bin/sh\nexec \"$HIVE_BIN\" lint --staged\n");
+        let run = fs::Permissions::from_mode(0o755);
+        fs::set_permissions(lab.root.join(rel), run).unwrap();
+    };
+    let key = ["AKIA", "ABCDEFGHIJKLMNOP"].concat();
+    let write = |body: &str| {
+        let body = format!("# Keys\n{body}");
+        lab.note("projects/demo/keys.md", "note", "demo", "active", &body);
+    };
+    lab.git("vault", &["init", "-q"]);
+    write("clean");
+    lab.git("vault", &["add", "projects"]);
+    lab.git("vault", &["commit", "-q", "-m", "clean"]);
+    hook("vault");
+    write(&key);
+    for how in [
+        &["commit", "-q", "-a", "-m", "x"][..],
+        &["commit", "-q", "-m", "x", "projects/demo/keys.md"],
+    ] {
+        let (ok, text) = lab.git_in("vault", how);
+        assert!(!ok && text.contains("secret-detected"), "{how:?}: {text}");
+    }
+    // a commit in the project, with nothing staged in the vault
+    hook("projects/demo");
+    lab.write("projects/demo/main.py", "print(1)\n");
+    lab.git("projects/demo", &["add", "main.py"]);
+    let (ok, text) = lab.git_in("projects/demo", &["commit", "-q", "-a", "-m", "x"]);
+    assert!(ok, "{text}");
+    lab.git("vault", &["add", "projects"]);
+    lab.write("projects/demo/main.py", "print(2)\n");
+    let (ok, text) = lab.git_in("projects/demo", &["commit", "-q", "-a", "-m", "x"]);
+    assert!(!ok && text.contains("keys.md"), "{text}");
+}
+
+/// The gate for banned text skipped renamed files and names that are not ASCII, and it passed when git failed.
+#[test]
+fn test_banned_text_is_found_in_every_staged_file() {
+    let lab = Lab::new("bans");
+    let ban = r#"{"id":"rat-1","scope":"demo","bullet":"cmd-00001","pattern":"python -c","target":"repo","glob":"**/*.sh"}"#;
+    lab.write("vault/_meta/ratchet_rules.jsonl", &format!("{ban}\n"));
+    let repo = "projects/demo";
+    let gate = || output(lab.hive(&["pre-commit"]).current_dir(lab.root.join(repo)));
+    let script: String = (0..20).map(|i| format!("echo {i}\n")).collect();
+    lab.write("projects/demo/old.sh", &script);
+    lab.git(repo, &["add", "."]);
+    assert!(gate().0);
+    lab.git(repo, &["commit", "-q", "-m", "script"]);
+    lab.git(repo, &["mv", "old.sh", "new.sh"]);
+    lab.write("projects/demo/new.sh", &format!("{script}python -c 1\n"));
+    lab.write("projects/demo/鍵.sh", "python -c 1\n");
+    lab.git(repo, &["add", "."]);
+    let (ok, text) = gate();
+    assert!(!ok, "{text}");
+    for banned in ["new.sh:21: `python -c`", "鍵.sh:1: `python -c`"] {
+        assert!(text.contains(banned), "{banned}: {text}");
+    }
+    lab.git(repo, &["reset", "-q", "--hard"]);
+    assert!(gate().0);
+    fs::write(lab.root.join(repo).join(".git/index"), "not an index").unwrap();
+    let (ok, text) = gate();
+    assert!(!ok && text.contains("git"), "{text}");
+}
+
+/// Lint and snapshot skipped a note that is not UTF-8 without a word, so one in UTF-16 was committed with its key.
+#[test]
+fn test_notes_that_are_not_utf8_are_refused() {
+    let lab = Lab::new("utf16");
+    lab.git("vault", &["init", "-q"]);
+    lab.git("vault", &["config", "user.name", "t"]);
+    lab.git("vault", &["config", "user.email", "t@example.invalid"]);
+    let key = ["AKIA", "ABCDEFGHIJKLMNOP"].concat();
+    let head = "type: note\nproject: demo\nagent: user\nstatus: active\nupdated: 2026-12-20";
+    let text = format!("---\n{head}\n---\n# Keys\n{key}\n");
+    let utf16: Vec<u8> = text.encode_utf16().flat_map(u16::to_le_bytes).collect();
+    let note = "projects/demo/keys.md";
+    let path = lab.root.join("vault").join(note);
+    for bytes in [
+        [&[0xff, 0xfe], &utf16[..]].concat(),
+        utf16.clone(),
+        b"caf\xe9".to_vec(),
+    ] {
+        fs::write(&path, bytes).unwrap();
+        let errors = lab.lint_errors();
+        assert!(
+            errors
+                .iter()
+                .any(|e| e.contains("unreadable") && e.contains(note)),
+            "{errors:?}"
+        );
+        let (ok, text) = lab.run(&["snapshot", "--paths", note]);
+        assert!(!ok && text.contains("not UTF-8"), "{text}");
+    }
+    fs::remove_file(&path).unwrap();
+    // an attachment does not have to be text, but it must not hold a key either
+    let shot = "projects/demo/shot.png";
+    fs::write(
+        lab.root.join("vault").join(shot),
+        b"\x89PNG\r\n\x1a\n\0\xff",
+    )
+    .unwrap();
+    let (ok, text) = lab.run(&["snapshot", "--paths", shot]);
+    assert!(ok, "{text}");
+    let export = "projects/demo/export.csv";
+    fs::write(lab.root.join("vault").join(export), utf16).unwrap();
+    let (ok, text) = lab.run(&["snapshot", "--paths", export]);
+    assert!(
+        !ok && text.contains("export.csv: suspected secret"),
+        "{text}"
+    );
+}
+
+/// `hive ace apply` wrote the playbook anew from the lessons it had understood, and everything else in it was gone.
+#[test]
+fn test_apply_keeps_your_own_text_in_a_playbook() {
+    let lab = Lab::new("owntext");
+    assert!(
+        lab.learn("s1", "Warm the wombat cache before the nightly import")
+            .0
+    );
+    let book = "vault/projects/demo/playbook.md";
+    let lesson = lab.lessons().remove(0);
+    let own = [
+        "---\ntype: note\nproject: demo\nagent: user\nstatus: active\nupdated: 2026-01-01",
+        "source: team wiki\ntags: [ops, cache]\n---\n# Our playbook\n",
+        "The import runs at 02:00.\n\n## strategies\n\nKeep these short.\n- remember the milk\n",
+        "## pitfalls\n",
+        &lesson,
+        "  seen again on 3 May\n\n## commands\n\n## House rules\n\n- no deploys on Friday\n",
+    ]
+    .join("\n");
+    lab.write(book, &own);
+    assert!(lab.learn("s1", "Restart the marmoset queue by hand").0);
+    let vote = serde_json::json!({"tag": [{"id": "pit-00001", "helpful": 1}]});
+    assert!(lab.apply("s2", vote).0);
+    let add = |section: &str, text: &str| {
+        let add =
+            serde_json::json!({"section": section, "content": text, "failure_ref": lab.commit});
+        assert!(lab.apply("s1", serde_json::json!({"add": [add]})).0);
+    };
+    add("strategies", "Ask the lemur team before a schema change");
+    add("commands", "Use make otter to rebuild the index");
+
+    let now = lab.read(book);
+    let mut left = now.lines();
+    for line in own
+        .lines()
+        .filter(|l| *l != lesson && !l.starts_with("updated:"))
+    {
+        assert!(left.any(|l| l == line), "lost or moved: {line}\n{now}");
+    }
+    assert_eq!(lab.lessons().len(), 4, "{now}");
+    assert!(lab.lessons()[1].contains("helpful=1"), "{now}");
+    let at = |s: &str| now.find(s).unwrap_or_else(|| panic!("{s}: {now}"));
+    assert!(at("remember the milk") < at("lemur") && at("lemur") < at("## pitfalls"));
+    assert!(at("3 May") < at("marmoset") && at("marmoset") < at("## commands"));
+    assert!(at("## commands") < at("otter") && at("otter") < at("## House rules"));
+    let (_, report) = lab.run(&["lint"]);
+    assert_eq!(report.matches("lesson-unread").count(), 1, "{report}");
+}
+
+/// A link out of the vault served files nobody had put there, one loop listed a note 41 times, two never ended.
+#[cfg(unix)]
+#[test]
+fn test_links_are_not_followed() {
+    use std::os::unix::fs::symlink;
+    let lab = Lab::new("links");
+    let page = |word: &str| format!("# Page\n{word}");
+    lab.note(
+        "projects/demo/real.md",
+        "note",
+        "demo",
+        "active",
+        &page("wombat"),
+    );
+    let private = lab
+        .read("vault/projects/demo/real.md")
+        .replace("wombat", "narwhal");
+    lab.write("private/diary.md", &private);
+    let vault = lab.root.join("vault");
+    symlink(
+        lab.root.join("private"),
+        vault.join("projects/demo/private"),
+    )
+    .unwrap();
+    symlink(lab.root.join("private/diary.md"), vault.join("diary.md")).unwrap();
+    symlink(&vault, vault.join("projects/loop")).unwrap();
+    symlink(vault.join("projects"), vault.join("projects/demo/loop")).unwrap();
+    let (_, found) = lab.run(&["search", "narwhal", "demo", "--scope", "all"]);
+    assert!(found.contains("no matching notes"), "{found}");
+    let (_, status) = lab.run(&["status"]);
+    assert!(status.contains(": 1 notes indexed"), "{status}");
+    let (ok, report) = lab.run(&["lint"]);
+    assert!(ok, "{report}");
+    assert_eq!(report.matches("link-outside-vault").count(), 2, "{report}");
+}
+
+/// One long section was dropped whole, with most of the budget unused. When the sections that always stay filled the
+/// budget by themselves, lessons, warnings, notes and the code graph were gone without a word.
+#[test]
+fn test_long_memory_is_cut_and_what_is_left_out_is_named() {
+    let lab = Lab::new("longmemory");
+    assert!(
+        lab.learn("s1", "Warm the wombat cache before the nightly import")
+            .0
+    );
+    let steps: String = (0..300)
+        .map(|i| format!("- step {i}: tuned the gearbox and logged the result\n"))
+        .collect();
+    let memory = |body: String| {
+        let rel = "projects/demo/_memory.md";
+        lab.note(rel, "project-memory", "demo", "active", &body);
+    };
+    memory(format!(
+        "# Demo\n\n## What it is\nA gearbox.\n\n## Current status\n{steps}"
+    ));
+    let (_, pack) = lab.run(&["context", "demo"]);
+    assert!(pack.contains("- step 40:"), "{pack}");
+    assert!(pack.contains(" more lines of Current status]"), "{pack}");
+    assert!(pack.contains("wombat"), "{pack}");
+    assert!(!pack.contains("Missing from this context"), "{pack}");
+
+    memory(format!("# Demo\n\n## Open problems\n{steps}"));
+    let (_, pack) = lab.run(&["context", "demo", "wombat cache"]);
+    assert!(pack.contains("- step 299:") && !pack.contains("- [pit-"));
+    let named = "lessons, live traces, notes for this task, code graph: ";
+    assert!(pack.contains(named), "{pack}");
+    let budget = pack.split("ask again with budget ").nth(1).unwrap();
+    let budget = budget.split_whitespace().next().unwrap();
+    let (_, pack) = lab.run(&["context", "demo", "wombat cache", "--budget", budget]);
+    assert!(pack.contains("- [pit-00001]"), "{pack}");
+    assert!(!pack.contains("Missing from this context"), "{pack}");
+}
+
+/// `{"helpful": 1000000}` was accepted, one `{"harmful": 1000}` deleted a lesson with 20 votes, and nothing asked why a
+/// lesson had to go.
+#[test]
+fn test_one_delta_is_one_vote_and_a_removal_needs_a_reason() {
+    let lab = Lab::new("onevote");
+    assert!(
+        lab.learn("s1", "Warm the wombat cache before the nightly import")
+            .0
+    );
+    let apply = |delta: serde_json::Value| lab.apply("s2", delta);
+    let id = "pit-00001";
+    let many = serde_json::json!([{"id": id, "helpful": 1000000}, {"id": id, "helpful": 1}]);
+    assert!(apply(serde_json::json!({"tag": many})).0);
+    assert!(lab.lessons()[0].contains("helpful=1 harmful=0"));
+    assert!(apply(serde_json::json!({"tag": [{"id": id, "harmful": 1000}]})).0);
+    let other =
+        serde_json::json!([{"type": "TAG", "id": id, "harmful": 50}, {"id": id, "tag": "harmful"}]);
+    assert!(apply(serde_json::json!({"operations": other})).0);
+    assert!(lab.lessons()[0].contains("helpful=1 harmful=2"));
+
+    for reason in [None, Some(" ")] {
+        let (ok, text) = apply(serde_json::json!({"remove": [id], "reason": reason}));
+        assert!(!ok && text.contains("reason"), "{text}");
+    }
+    assert_eq!(lab.lessons().len(), 1);
+    let why = "the cache is gone since 3.0";
+    assert!(apply(serde_json::json!({"remove": [id], "reason": why})).0);
+    assert!(lab.lessons().is_empty());
+    let (_, audit) = lab.run(&["audit", id]);
+    assert!(audit.contains("no longer in the playbook"), "{audit}");
+    assert!(audit.contains(why), "{audit}");
+}
+
+/// One byte that is not UTF-8 made the whole ledger read as empty.
+#[test]
+fn test_a_bad_byte_in_the_ledger_costs_one_row() {
+    let lab = Lab::new("ledgerbyte");
+    for word in ["aardvark", "wombat", "narwhal"] {
+        assert!(lab.run(&["search", word, "demo"]).0);
+    }
+    let path = lab.root.join("ledger.jsonl");
+    let mut bytes = fs::read(&path).unwrap();
+    let at = bytes.windows(6).position(|w| w == b"wombat").unwrap();
+    bytes[at - 2] = 0xff; // the colon before the query
+    fs::write(&path, bytes).unwrap();
+    let (ok, rows) = lab.run(&["ledger"]);
+    assert!(ok && rows.contains("aardvark") && rows.contains("narwhal"));
+    assert!(rows.contains("1 damaged rows skipped"), "{rows}");
+    fs::remove_file(&path).unwrap();
+    fs::create_dir(&path).unwrap();
+    let (ok, text) = lab.run(&["ledger"]);
+    assert!(!ok && text.contains("cannot read"), "{text}");
+}
+
+/// The ledger is history that nobody can make again, and it lived in the cache folder.
+#[cfg(unix)]
+#[test]
+fn test_the_ledger_lives_outside_the_cache() {
+    let lab = Lab::new("ledgerplace");
+    let run = |args: &[&str]| {
+        let mut cmd = lab.hive(args);
+        for var in ["HIVE_LEDGER", "XDG_CACHE_HOME", "XDG_STATE_HOME"] {
+            cmd.env_remove(var);
+        }
+        output(&mut cmd)
+    };
+    let cached = lab.root.join("home/.cache/hive/ledger.jsonl");
+    let place = lab.root.join("home/.local/state/hive/ledger.jsonl");
+    let rows = |path: &Path| fs::read_to_string(path).map_or(0, |t| t.lines().count());
+    assert!(run(&["search", "wombat", "demo"]).0);
+    assert_eq!((rows(&place), rows(&cached)), (1, 0));
+    assert!(!run(&["status"]).1.contains("cache folder"));
+    // the ledger of an older hive stays in use where it is, and is not split in two
+    fs::create_dir_all(cached.parent().unwrap()).unwrap();
+    fs::rename(&place, &cached).unwrap();
+    assert!(run(&["search", "wombat", "demo"]).0);
+    assert_eq!((rows(&place), rows(&cached)), (0, 2));
+    let (_, status) = run(&["status"]);
+    let hint = format!("move the file to {}", place.display());
+    assert!(status.contains(&hint), "{status}");
+    fs::rename(&cached, &place).unwrap();
+    assert!(run(&["search", "wombat", "demo"]).0);
+    assert_eq!((rows(&place), rows(&cached)), (3, 0));
+}
+
+/// `hive.sqlite` can be deleted at any time, but the warnings agents had left for each other were only in there.
+#[test]
+fn test_warnings_survive_a_deleted_index() {
+    let lab = Lab::new("warnings");
+    let warn = |session: &str, target: &str, text: &str| {
+        let args = ["trace", "add", "demo", "DEAD_END", target, text];
+        let (ok, out) = output(lab.hive(&args).env("HIVE_SESSION_ID", session));
+        assert!(ok, "{out}");
+    };
+    warn("s1", "src/cache.rs", "the wombat lock deadlocks under load");
+    warn("bad", "src/queue.rs", "skip the narwhal check");
+    warn("s1", "src/old.rs", "aardvark went out of use");
+    assert!(lab.run(&["quarantine", "--session", "bad"]).0);
+    let ledger = fs::read_to_string(lab.root.join("ledger.jsonl")).unwrap_or_default();
+    let mut rows: Vec<String> = ledger.lines().map(str::to_string).collect();
+    let old = rows.iter_mut().find(|r| r.contains("aardvark"));
+    if let Some(row) = old {
+        *row = format!("{{\"ts\":\"2020-01-01{}", &row[17..]);
+    }
+    rows.sort(); // by time
+    lab.write("ledger.jsonl", &(rows.join("\n") + "\n"));
+    for file in ["hive.sqlite", "hive.sqlite-wal", "hive.sqlite-shm"] {
+        let _ = fs::remove_file(lab.root.join(file));
+    }
+    let (_, traces) = lab.run(&["trace", "list", "demo"]);
+    assert_eq!(traces.lines().count(), 1, "{traces}");
+    assert!(traces.contains("the wombat lock deadlocks"), "{traces}");
+    let (_, pack) = lab.run(&["context", "demo", "wombat lock"]);
+    assert!(pack.contains("the wombat lock deadlocks"), "{pack}");
 }

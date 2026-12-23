@@ -1,12 +1,10 @@
 use crate::hygiene::{self, finding};
-use crate::index::{parse_note, skip_dir};
-use crate::secrets::is_secret;
+use crate::index::parse_note;
 use chrono::NaiveDate;
 use regex::Regex;
 use std::collections::{HashMap, HashSet};
 use std::fs;
-use std::path::Path;
-use std::process::Command;
+use std::path::{Path, PathBuf};
 use std::sync::LazyLock;
 
 static INLINE_CODE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"`[^`\n]*`").unwrap());
@@ -31,48 +29,19 @@ pub struct Finding {
     pub message: String,
 }
 
-pub fn git_staged_files(vault: &Path) -> Vec<String> {
-    let output = Command::new("git")
-        .args(["diff", "--name-only", "--cached"])
-        .current_dir(vault)
-        .output();
+/// What `lint --staged` checks: vault-relative path -> the bytes git would commit.
+pub type Staged = HashMap<String, Vec<u8>>;
 
-    if let Ok(out) = output {
-        if out.status.success() {
-            let text = String::from_utf8_lossy(&out.stdout);
-            return text
-                .lines()
-                .map(|line| line.trim().replace('\\', "/"))
-                .filter(|line| !line.is_empty())
-                .collect();
-        }
-    }
-    Vec::new()
+/// The staged notes and trust files of a vault, wherever it sits in its repo. An error when git cannot say.
+pub fn staged_notes(vault: &Path) -> Result<Staged, String> {
+    let checked = |path: &str| path.ends_with(".md") || path.ends_with(".jsonl");
+    let files = crate::git_read::staged_files(vault, checked)?;
+    Ok(files.into_iter().collect())
 }
 
-pub fn walk_vault(vault: &Path) -> Vec<String> {
-    let mut out = Vec::new();
-    let mut stack = vec![vault.to_path_buf()];
-
-    while let Some(dir) = stack.pop() {
-        let at_root = dir == vault;
-        if let Ok(entries) = fs::read_dir(dir) {
-            for entry in entries.flatten() {
-                let p = entry.path();
-                let name = p.file_name().and_then(|f| f.to_str()).unwrap_or("");
-                if p.is_dir() {
-                    if !skip_dir(name, at_root) {
-                        stack.push(p);
-                    }
-                } else if p.is_file() {
-                    if let Ok(rel) = p.strip_prefix(vault) {
-                        out.push(rel.to_string_lossy().replace('\\', "/"));
-                    }
-                }
-            }
-        }
-    }
-    out
+fn relative(vault: &Path, path: &Path) -> String {
+    let rel = path.strip_prefix(vault).unwrap_or(path);
+    rel.to_string_lossy().replace('\\', "/")
 }
 
 pub struct Resolver {
@@ -265,12 +234,15 @@ fn check_text(rel: &str, content: &str, rules: &[crate::ratchet::Rule]) -> Vec<F
             finding("ERROR", "ratchet-violation", rel, msg)
         })
         .collect();
-    for (idx, line) in content.lines().enumerate() {
-        if is_secret(line) {
-            let msg = format!("line {}: suspected secret or credential", idx + 1);
-            out.push(finding("ERROR", "secret-detected", rel, msg));
-        }
-    }
+    let mut lines: Vec<usize> = crate::secrets::find(content)
+        .iter()
+        .map(|secret| content[..secret.start].matches('\n').count() + 1)
+        .collect();
+    lines.dedup();
+    out.extend(lines.iter().map(|line| {
+        let msg = format!("line {line}: suspected secret or credential");
+        finding("ERROR", "secret-detected", rel, msg)
+    }));
     out
 }
 
@@ -397,31 +369,152 @@ fn check_links(
     out
 }
 
-pub fn lint(vault: &Path, files_filter: Option<&HashSet<String>>) -> Vec<Finding> {
+/// Places the walk could not or would not read: links out of the vault, and folders it cannot list.
+fn check_walk(vault: &Path, walk: &crate::vault_files::Walk) -> Vec<Finding> {
+    let outside = walk.outside.iter().map(|p| {
+        let msg = "links to a place outside the vault; hive does not read it".to_string();
+        finding("WARN", "link-outside-vault", &relative(vault, p), msg)
+    });
+    let closed = walk.unreadable.iter().map(|p| {
+        let msg = "this folder cannot be listed, so hive sees none of its notes".to_string();
+        finding("ERROR", "unreadable", &relative(vault, p), msg)
+    });
+    outside.chain(closed).collect()
+}
+
+/// The files hive keeps its trust decisions in: damaged ones, lessons without a state record or with the id of another
+/// lesson, and lines of a playbook that no agent sees.
+fn check_trust_files(vault: &Path, all_files: &[String], staged: Option<&Staged>) -> Vec<Finding> {
+    let damaged = |rel: &str, why: String| {
+        let path = format!("{} ", vault.join(rel).display());
+        let why = why.replacen(&path, "", 1); // the finding names the file already
+        finding("ERROR", "trust-file-damaged", rel, why)
+    };
+    let read = |rel: &str| -> Result<(PathBuf, String), String> {
+        let path = vault.join(rel);
+        let text = match staged.and_then(|s| s.get(rel)) {
+            None => crate::vault_files::read_optional(&path)?.unwrap_or_default(),
+            Some(bytes) => crate::vault_files::note_text(bytes.clone()).ok_or("not UTF-8")?,
+        };
+        Ok((path, text))
+    };
+    let mut out = Vec::new();
+    let quarantine = "_meta/quarantine.jsonl";
+    if let Err(e) = read(quarantine).and_then(|(p, t)| crate::policy::parse_rules(&p, &t)) {
+        out.push(damaged(quarantine, e));
+    }
+    let bans = "_meta/ratchet_rules.jsonl";
+    if let Err(e) = read(bans).and_then(|(p, t)| crate::ratchet::parse_rules(&p, &t)) {
+        out.push(damaged(bans, e));
+    }
+    for rel in all_files {
+        let Some(folder) = rel.strip_suffix("/playbook.md") else {
+            continue;
+        };
+        let scope = match folder.strip_prefix("projects/") {
+            Some(slug) if !slug.contains('/') => slug,
+            None if folder == "_meta" => "global",
+            _ => continue,
+        };
+        let sidecar = format!("{folder}/playbook.meta.jsonl");
+        let records = match read(&sidecar).and_then(|(p, t)| crate::quorum::parse(&p, &t)) {
+            Ok(records) => records,
+            Err(e) => {
+                out.push(damaged(&sidecar, e));
+                continue;
+            }
+        };
+        let Ok((_, text)) = read(rel) else {
+            continue; // reported as a note
+        };
+        let (mut seen, mut unknown) = (HashSet::new(), 0);
+        for (i, (_, row)) in crate::ace::rows(&text).into_iter().enumerate() {
+            match row {
+                crate::ace::Row::Lesson(_, b) => {
+                    unknown += records.get(&b.id).is_none_or(|m| m.unknown()) as usize;
+                    if seen.contains(&b.id) {
+                        let msg = format!(
+                            "line {}: a second lesson with the id {}, so neither counts as verified; give this one an \
+                             id that was never used",
+                            i + 1,
+                            b.id
+                        );
+                        out.push(finding("ERROR", "lesson-id-twice", rel, msg));
+                    }
+                    seen.insert(b.id);
+                }
+                crate::ace::Row::Unread => {
+                    let msg = format!(
+                        "line {}: not in the lesson format, so no agent sees it; add it with `hive ace apply {scope}`",
+                        i + 1
+                    );
+                    out.push(finding("WARN", "lesson-unread", rel, msg));
+                }
+                crate::ace::Row::Other => {}
+            }
+        }
+        if unknown > 0 {
+            let msg = format!(
+                "{unknown} lessons have no state record, so they count as unverified, and nobody sees them while a \
+                 quarantine rule is active: restore playbook.meta.jsonl if it was lost, else see \
+                 `hive ace approve {scope}`"
+            );
+            out.push(finding("WARN", "lesson-unrecorded", rel, msg));
+        }
+    }
+    out
+}
+
+/// Every finding in the vault, or with `staged` those of the staged files, checked as they would be committed.
+pub fn lint(vault: &Path, staged: Option<&Staged>) -> Vec<Finding> {
     let cfg = crate::common::load_config(Some(vault.to_path_buf()), None, None, None);
     let projects_root = cfg.projects;
-    let all_files = walk_vault(vault);
+    let walk = crate::vault_files::walk(vault);
+    let mut all_files: Vec<String> = walk.files.iter().map(|f| relative(vault, &f.0)).collect();
+    // a staged file can be gone from the folder again
+    let on_disk: HashSet<String> = all_files.iter().cloned().collect();
+    all_files.extend(
+        staged
+            .iter()
+            .flat_map(|s| s.keys())
+            .filter(|rel| !on_disk.contains(*rel))
+            .cloned(),
+    );
     let resolver = Resolver::new(&all_files);
 
-    let mut findings = Vec::new();
+    let mut findings = check_walk(vault, &walk);
+    findings.extend(check_trust_files(vault, &all_files, staged));
     let today = chrono::Local::now().date_naive();
-    let quarantined =
-        crate::governance::quarantined_paths(vault, &crate::governance::load_rules(vault));
+    // damaged rules are reported above
+    let quarantined = crate::governance::load_rules(vault)
+        .map(|rules| crate::governance::quarantined_paths(vault, &rules))
+        .unwrap_or_default();
 
     let mut active_project_notes: HashMap<String, String> = HashMap::new();
     // superseded ADR -> its links
     let mut superseded: Vec<(String, Vec<String>)> = Vec::new();
     let mut stem_counts: HashMap<String, Vec<String>> = HashMap::new();
     let mut memories: HashMap<String, (String, String)> = HashMap::new();
-    let ratchet_rules: Vec<crate::ratchet::Rule> = crate::ratchet::load_rules(vault)
-        .into_iter()
-        .filter(|r| r.target == "vault")
-        .collect();
+    let mut ratchet_rules = crate::ratchet::load_rules(vault).unwrap_or_default();
+    ratchet_rules.retain(|r| r.target == "vault");
 
     for rel in all_files.iter().filter(|r| r.ends_with(".md")) {
         let full_path = vault.join(rel);
-        let Ok(content) = fs::read_to_string(&full_path) else {
-            continue;
+        let bytes = match staged.and_then(|s| s.get(rel)) {
+            Some(bytes) => Ok(bytes.clone()),
+            None => fs::read(&full_path),
+        };
+        let content = match bytes.map(crate::vault_files::note_text) {
+            Ok(Some(text)) => text,
+            Ok(None) => {
+                let msg = "not UTF-8, so hive cannot search or check it; save it as UTF-8";
+                findings.push(finding("ERROR", "unreadable", rel, msg.into()));
+                continue;
+            }
+            Err(e) => {
+                findings.push(finding("ERROR", "unreadable", rel, e.to_string()));
+                continue;
+            }
         };
         let has_frontmatter = content.starts_with("---") || content.starts_with("\u{feff}---");
         let (meta, _title, body) = parse_note(&content);
@@ -522,8 +615,8 @@ pub fn lint(vault: &Path, files_filter: Option<&HashSet<String>>) -> Vec<Finding
         }
     }
 
-    if let Some(filter) = files_filter {
-        findings.retain(|f| filter.contains(&f.path));
+    if let Some(staged) = staged {
+        findings.retain(|f| staged.contains_key(&f.path));
     }
 
     // ERROR, WARN, INFO; then path, code

@@ -94,6 +94,11 @@ pub fn start(cfg: &HiveConfig, input: &HookInput, scope: Option<&str>) -> Option
     let hint = crate::common::legacy_ledger_notice(&cfg.ledger, legacy_base.as_deref())
         .map(|h| h + "\n")
         .unwrap_or_default();
+    let unread = ace::left_out(&cfg.vault, &scopes);
+    let unread = unread
+        .iter()
+        .map(|e| format!("(lessons missing here: {e})\n"));
+    let hint = hint + &unread.collect::<String>();
     if rows.is_empty() {
         return (!hint.is_empty()).then(|| session_context(input, hint));
     }

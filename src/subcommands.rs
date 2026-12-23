@@ -19,7 +19,11 @@ pub fn status(cfg: ai_hive::common::HiveConfig) -> Result<(), String> {
         total,
         cfg.db.display()
     );
-    let active_work = idx.note("_meta/active-work.md");
+    let active_work = idx.note("_meta/active-work.md").unwrap_or_else(|e| {
+        println!("graph freshness: not checked: {e}");
+        None
+    });
+    let active_work = active_work.unwrap_or_default();
     for line in ai_hive::mcp::graph_coverage(&active_work, ai_hive::mcp::resolve_repo_graph) {
         println!("{line}");
     }
@@ -128,6 +132,13 @@ pub enum AceCommands {
     },
     /// Show bullets that hive_context would inject
     Show { scope: String, task: Option<String> },
+    /// List the lessons of a playbook that have no state record (written before 2.7, or the record was lost)
+    Approve {
+        scope: String,
+        /// Record them as canonical: you vouch for every lesson listed
+        #[arg(long)]
+        yes: bool,
+    },
     /// SessionStart hook: reads the client's hook JSON on stdin (scope defaults to the cwd's project)
     HookStart { scope: Option<String> },
     /// Stop hook: hot-file traces and the ACE checkpoint decision (hook JSON on stdin)

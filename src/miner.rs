@@ -170,8 +170,8 @@ pub struct MineResult {
 pub fn scan_ledger_gaps(
     ledger_path: &Path,
     project: Option<&str>,
-) -> Vec<(String, crate::ledger::LedgerEntry)> {
-    let entries = crate::ledger::read_ledger(ledger_path, None, project);
+) -> Result<Vec<(String, crate::ledger::LedgerEntry)>, String> {
+    let entries = crate::ledger::read_ledger(ledger_path, None, project)?;
     let mut gaps = Vec::new();
     for e in entries {
         if let Some(p) = project {
@@ -189,7 +189,7 @@ pub fn scan_ledger_gaps(
             gaps.push((q, e));
         }
     }
-    gaps
+    Ok(gaps)
 }
 
 pub fn cluster_gaps(gaps: Vec<(String, crate::ledger::LedgerEntry)>) -> Vec<GapCluster> {
@@ -221,7 +221,7 @@ pub fn mine_gaps(
     min_count: usize,
     dry_run: bool,
 ) -> Result<MineResult, String> {
-    let gaps = scan_ledger_gaps(ledger_path, None);
+    let gaps = scan_ledger_gaps(ledger_path, None)?;
     let total_gaps = gaps.len();
     let clusters = cluster_gaps(gaps);
     let total_clusters = clusters.len();

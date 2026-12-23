@@ -30,27 +30,6 @@ const MIN_FETCH: usize = 50;
 /// Score multiplier per unit of query coverage: a note matching every query word gets 1 + this.
 /// Tuned on the dev set and fixture only (0.25..1.0 neutral there, 2.0 hurt the fixture).
 pub const COVERAGE_WEIGHT: f64 = 1.0;
-/// Folders never indexed, at any depth: tool state, runtimes, attachments and note templates.
-pub const SKIP_DIRS: &[&str] = &[
-    ".git",
-    ".obsidian",
-    ".claude",
-    ".agents",
-    ".trash",
-    "Python",
-    "_attachments",
-    "node_modules",
-    "_template",
-    ".claude-flow",
-];
-/// Vault-layout folders skipped only at the vault root: a project's own `graph/` or `templates/` notes are
-/// content (they were silently dropped before 2.10).
-pub const ROOT_SKIP_DIRS: &[&str] = &["graph", "templates"];
-
-/// True for a folder the vault walk must not enter.
-pub fn skip_dir(name: &str, at_vault_root: bool) -> bool {
-    SKIP_DIRS.contains(&name) || (at_vault_root && ROOT_SKIP_DIRS.contains(&name))
-}
 
 pub fn type_prior(t: &str) -> f64 {
     TYPE_PRIOR
@@ -225,36 +204,11 @@ impl Index {
         })
     }
 
-    /// Every `.md` note under the vault with its metadata. Type and metadata come from the directory entry, which
-    /// Windows returns with the listing: a separate stat per file cost ~6 s per refresh on a 20k-note vault.
-    /// Symlinks are resolved with a real stat, as before.
+    /// Every `.md` note under the vault with its metadata.
     pub fn walk(&self) -> Vec<(PathBuf, fs::Metadata)> {
-        let mut out = Vec::new();
-        let mut stack = vec![self.vault.clone()];
-
-        while let Some(dir) = stack.pop() {
-            let at_root = dir == self.vault;
-            let Ok(entries) = fs::read_dir(dir) else {
-                continue;
-            };
-            for entry in entries.flatten() {
-                let path = entry.path();
-                let meta = match entry.file_type() {
-                    Ok(t) if t.is_symlink() => fs::metadata(&path),
-                    _ => entry.metadata(),
-                };
-                let Ok(meta) = meta else { continue };
-                let file_name = path.file_name().and_then(|f| f.to_str()).unwrap_or("");
-                if meta.is_dir() {
-                    if !skip_dir(file_name, at_root) {
-                        stack.push(path);
-                    }
-                } else if path.extension().and_then(|ext| ext.to_str()) == Some("md") {
-                    out.push((path, meta));
-                }
-            }
-        }
-        out
+        let mut files = crate::vault_files::walk(&self.vault).files;
+        files.retain(|(p, _)| p.extension().is_some_and(|ext| ext == "md"));
+        files
     }
 
     pub fn refresh(&mut self, force: bool) -> Result<usize, String> {
@@ -563,6 +517,7 @@ impl Index {
         limit: usize,
         scope: &str,
     ) -> Result<Vec<Hit>, String> {
+        let rules = crate::policy::load_rules(&self.vault)?;
         let refreshed = self.refresh(false);
 
         static TERMS: std::sync::LazyLock<Regex> =
@@ -646,8 +601,7 @@ impl Index {
             hits.push(c.into_hit(score));
         }
 
-        // GOV-02: quarantined inbox proposals / codices never surface (before autocut, like hive.py)
-        let rules = crate::policy::load_rules(&self.vault);
+        // GOV-02: quarantined notes and playbooks never surface (before autocut, like hive.py)
         let visible = |h: &Hit| {
             rules.is_empty()
                 || !(crate::policy::note_hidden(&rules, &h.path, &h.source, &h.agent, &h.updated)
@@ -737,16 +691,26 @@ impl Index {
         Ok(counts.into_iter().map(|(p, c)| (p, c as f64 / n)).collect())
     }
 
-    pub fn note(&self, rel: &str) -> String {
+    /// The text of a note, None when the vault has no such note (a path that leads out of it included). An error when
+    /// it cannot be read or a quarantine rule hides it.
+    pub fn note(&self, rel: &str) -> Result<Option<String>, String> {
         let full = self.vault.join(rel);
-        if let Ok(resolved) = full.canonicalize() {
-            if let Ok(v_resolved) = self.vault.canonicalize() {
-                if !is_relative_to(&resolved, &v_resolved) {
-                    return String::new();
-                }
+        if let (Ok(note), Ok(vault)) = (full.canonicalize(), self.vault.canonicalize()) {
+            if !is_relative_to(&note, &vault) {
+                return Ok(None);
             }
         }
-        fs::read_to_string(&full).unwrap_or_default()
+        let Some(text) = crate::vault_files::read_optional(&full)? else {
+            return Ok(None);
+        };
+        let rules = crate::policy::load_rules(&self.vault)?;
+        let (meta, _, _) = parse_note(&text);
+        let of = |key: &str| meta.get(key).map_or("", String::as_str);
+        let (source, agent, updated) = (of("source"), of("agent"), of("updated"));
+        match crate::policy::hiding_rule(&rules, rel, source, agent, updated) {
+            Some(r) => Err(format!("{rel} is hidden by quarantine rule {}", r.id)),
+            None => Ok(Some(text)),
+        }
     }
 
     pub fn by_project(
@@ -754,22 +718,26 @@ impl Index {
         project: &str,
         ntype: &str,
     ) -> Result<Vec<(String, String, String, String)>, String> {
+        let rules = crate::policy::load_rules(&self.vault)?;
         let refreshed = self.refresh(false);
-        let mut stmt = self.conn.prepare(
-            "SELECT path, title, status, updated FROM notes WHERE project=? AND type=? ORDER BY path"
-        ).map_err(|e| e.to_string())?;
-
+        let mut stmt = self
+            .conn
+            .prepare(
+                "SELECT path, title, status, updated, source, agent FROM notes
+                 WHERE project=? AND type=? ORDER BY path",
+            )
+            .map_err(|e| e.to_string())?;
         let rows = stmt
             .query_map(params![project, ntype], |row| {
-                Ok((
-                    row.get::<_, String>(0)?,
-                    row.get::<_, String>(1)?,
-                    row.get::<_, String>(2)?,
-                    row.get::<_, String>(3)?,
-                ))
+                let note = (row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?);
+                Ok((note, row.get::<_, String>(4)?, row.get::<_, String>(5)?))
             })
             .map_err(|e| e.to_string())?;
-        db::up_to_date(rows.flatten().collect(), refreshed)
+        let mut notes: Vec<((String, String, String, String), _, _)> = rows.flatten().collect();
+        notes.retain(|((path, _, _, updated), source, agent)| {
+            !crate::policy::note_hidden(&rules, path, source, agent, updated)
+        });
+        db::up_to_date(notes.into_iter().map(|n| n.0).collect(), refreshed)
     }
 }
 

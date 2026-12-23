@@ -126,8 +126,9 @@ See [`examples/antigravity-mcp_config.json`](examples/antigravity-mcp_config.jso
    # optional: db = "...", ledger = "..." (index and session ledger)
    ```
 
-4. **Defaults:** vault `~/Documents/Vault`, projects `~/Projects`; index and ledger in `~\.local\state\hive\`
-   on Windows or `~/.cache/hive/` elsewhere. hive stops with an error when the vault folder does not exist.
+4. **Defaults:** vault `~/Documents/Vault`, projects `~/Projects`; index in `~/.cache/hive/` and ledger in
+   `~/.local/state/hive/`, or both in `~\.local\state\hive\` on Windows. hive stops with an error when the vault
+   folder does not exist.
 
 </details>
 
@@ -180,7 +181,7 @@ before it repeats the mistake:
 | **Artifact offload** | Large MCP results are secret-scrubbed and cached outside the vault and project repositories; files older than 7 days are purged on write | `src/artifact.rs` |
 | **Quorum** | New lessons start as *scouts*. Lessons backed by 2+ sessions with score 1.5 or higher become *canonical* and come first; agents see the others marked `UNVERIFIED` | `src/quorum.rs` |
 | **Conflicts** | Contradicting lessons are detected; a challenger must beat the incumbent by +1.0. Losers are hidden, never deleted | `src/quorum.rs`, `_meta/_conflicts.md` |
-| **Governance** | `hive quarantine` pulls a session's or agent's output from every read path at once, reversibly. `hive audit` shows the full provenance chain | `src/governance.rs` |
+| **Governance** | `hive quarantine` hides a session's or agent's notes, traces and unproven lessons, and stops counting its votes, until you release it. `hive audit` shows the full provenance chain | `src/governance.rs` |
 | **ACE playbooks** | Deterministic delta merges of lessons with helpful and harmful counters and atomic locking. Every new lesson cites a commit; credit needs a citation and a real test outcome (`hive ledger score-run`); 3 exploration slots, plus any slot canonical lessons leave free; lessons shown 10 times with no new evidence drop back to quorum | `src/ace.rs`, `src/exposure.rs`, `skills/hive-ace` |
 | **Untangle** (`$untangle`) | Run Caldo's behavior-preserving refactor, explain the result with Understand Anything, then index and verify symbols with CodeGraph. Use `$untangle --audit` to keep source unchanged. Copy [the skill](skills/untangle) into your agent's skills directory and follow [setup](skills/untangle/references/setup.md). | `skills/untangle` |
 | **Polish** (`/polish`) | One combined UI skill (route by scope and mode, plan tokens from the subject, build still, gate, render and critique at 1440/768/390) plus `slopcheck.py`, 17 deterministic checks for generated-UI tells and floor violations, stdlib only | `skills/polish` |
@@ -193,7 +194,7 @@ before it repeats the mistake:
 <img src="assets/readme/decay.svg" alt="Trace strength curves: HOT_FILE half-life 12 h, DEAD_END 24 h, RECENT_FIX 48 h; hidden below 0.15" width="100%">
 
 A warning that was true yesterday may be wrong next week. Traces live in the disposable index, never in
-the vault. They weaken as `w0 * 2^(-age / half-life)` (half-lives: `HOT_FILE` 12 h, `DEAD_END` 24 h,
+the vault; the ledger keeps the ones left with `hive trace add`, so a new index gets them back. They weaken as `w0 * 2^(-age / half-life)` (half-lives: `HOT_FILE` 12 h, `DEAD_END` 24 h,
 `RECENT_FIX` 48 h), drop out of active results below `0.15`, and expire after 7 days. For a fix or dead end,
 Hive matches the project, kind, target and summary after normalizing whitespace. Opposite findings on
 the same file stay separate. Each identified session counts once. Two eligible sessions can draft an
@@ -301,13 +302,14 @@ repositories, except `hive_context` and errors. Set `HIVE_ARTIFACTS` to choose i
 | `hive --version` | Version and the commit it was built from (`2.10.0+<sha8>`), the same string MCP reports |
 | `hive context \| search \| graph \| lint` | The MCP tools, for humans and hooks |
 | `hive status` | Config file used, ledger path, notes indexed, graph freshness per active project |
-| `hive snapshot --paths <file>...` | Commit only these vault files; refuses a suspected secret before staging |
+| `hive snapshot --paths <file>...` | Commit only these vault files; refuses a suspected secret, or a note it cannot read, before staging |
 | `hive trace add <project> <KIND> <target> <summary>` / `trace list` | Leave or list stigmergic traces |
 | `hive codex write <project> <record.json>` | Seal a session checkpoint into an immutable codex |
 | `hive handoff write <project> <record.json>` | Write a bounded handoff; read it with `hive context <project> --handoff <id>` |
 | `hive ace apply <scope> <delta.json>` / `ace show` | Merge playbook lessons deterministically (scouts by default); show what `hive_context` injects |
+| `hive ace approve <scope> [--yes]` | List the lessons that have no state record (playbooks from before 2.7, or a lost record); `--yes` accepts them as proven |
 | `hive ace hook-start` / `ace hook-stop` | SessionStart and Stop hooks (hook JSON on stdin) |
-| `hive quarantine --session <id> \| --agent <a> [--since] [--reason]` / `--list` / `--release <rule>` | Reversibly pull a bad actor's output from every read path |
+| `hive quarantine --session <id> \| --agent <a> [--since] [--reason]` / `--list` / `--release <rule>` | Hide a bad actor's notes, traces and unproven lessons and ignore its votes; release brings all of it back |
 | `hive audit <bullet-id \| trace:<n> \| codex-stem>` | Provenance chain: who wrote it, which sessions backed it, integrity |
 | `hive ledger [score] [--tail <n>] [--coverage]` | Session telemetry and objective outcome scoring |
 | `hive ledger score-run -- <test command>` | Run a test command and record its real exit code as the session's outcome (what `scripts/testcache.py` calls) |
@@ -326,8 +328,9 @@ repositories, except `hive_context` and errors. Set `HIVE_ARTIFACTS` to choose i
 | Threat | Defence |
 |---|---|
 | A poisoned note steers an agent | Vault text is framed as an untrusted, quoted note with its path, agent, source and age |
-| One agent forges consensus | Quorum counts distinct, non-anonymous sessions; evidence fields in CLI deltas are stripped |
-| A bad session spreads | `hive quarantine` hides its traces, scouts, codices and proposals everywhere, reversibly |
+| One agent takes its own word for proof | Quorum counts distinct, non-anonymous sessions; a delta is one vote per lesson; evidence fields in CLI deltas are stripped. This guards against accidents: an agent with a shell can still make up sessions |
+| A bad session spreads | `hive quarantine` hides its traces, notes and unproven lessons and ignores its votes, reversibly |
+| A damaged or lost file adds trust | Lesson states, quarantine and ratchet rules that cannot be read are an error, and a lesson without a record is `UNVERIFIED` |
 | Someone rewrites history | Codices carry `content_sha256`; any edit is a lint `ERROR` and shows in `hive audit` |
 | Hive routes private data to a model | The core makes no model API requests; skill discovery is an explicit network action and large cached MCP results are scrubbed |
 | A malicious skill | One with hidden characters is refused; risky commands and injection phrases get a warning |
@@ -335,7 +338,7 @@ repositories, except `hive_context` and errors. Set `HIVE_ARTIFACTS` to choose i
 | Network exposure | MCP uses stdio with no listening port; vault content is read-only |
 | Silent amnesia | A missing vault or unreadable config stops hive with an error; hooks tell the agent memory is off |
 | A forged lesson source | A new lesson must cite a commit that exists in the vault or the project repo |
-| A secret auto-committed | `hive snapshot` refuses, before staging, any note matching the secret pattern |
+| A secret auto-committed | `hive snapshot` refuses, before staging, a file with a suspected secret and a note that is not UTF-8 |
 
 ## Performance
 

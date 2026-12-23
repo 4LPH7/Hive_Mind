@@ -139,7 +139,7 @@ pub fn run(
     days: i64,
     today: Option<NaiveDate>,
 ) -> Result<Report, String> {
-    let entries = read_ledger(ledger, None, None);
+    let entries = read_ledger(ledger, None, None)?;
     let dated: Vec<(NaiveDate, &LedgerEntry)> = entries
         .iter()
         .filter_map(|e| day(e).map(|d| (d, e)))
@@ -286,7 +286,7 @@ fn sidecars(vault: &Path, scopes: &[String]) -> Result<Sidecars, String> {
         .iter()
         .map(|s| {
             let p = crate::quorum::meta_path(&crate::ace::scope_path(vault, s)?);
-            Ok((s.clone(), crate::quorum::load(&p)))
+            Ok((s.clone(), crate::quorum::load(&p)?))
         })
         .collect()
 }
@@ -447,6 +447,9 @@ mod tests {
             "## pitfalls\n- [pit-00001] seen=0 helpful=0 harmful=0 :: gamma lesson\n",
         )
         .unwrap();
+        for scope in ["global", "demo"] {
+            crate::ace::approve_with_lock(&vault, scope, true).unwrap();
+        }
         let mut lines: Vec<String> = (0..10)
             .map(|i| {
                 row(

@@ -69,16 +69,14 @@ pub fn propose(
     session: &str,
     today: &str,
 ) -> Result<Vec<PathBuf>, String> {
-    let accepted: Vec<String> = load_rules(vault).into_iter().map(|r| r.id).collect();
+    let accepted: Vec<String> = load_rules(vault)?.into_iter().map(|r| r.id).collect();
+    let quarantined = crate::policy::load_rules(vault)?;
     let mut written = Vec::new();
     for scope in scopes {
-        let meta = crate::quorum::load(&crate::quorum::meta_path(&crate::ace::scope_path(
-            vault, scope,
-        )?));
-        let mut bullets: Vec<crate::ace::Bullet> = crate::ace::load(vault, scope)?
-            .into_values()
-            .flatten()
-            .collect();
+        let lessons = crate::ace::load(vault, scope)?;
+        let path = crate::ace::scope_path(vault, scope)?;
+        let meta = crate::policy::lesson_states(&quarantined, &path, &lessons)?;
+        let mut bullets: Vec<crate::ace::Bullet> = lessons.into_values().flatten().collect();
         bullets.sort_by(|a, b| a.id.cmp(&b.id));
         for b in bullets {
             if crate::quorum::state_of(&meta, &b.id) != "canonical" {
@@ -128,7 +126,7 @@ pub fn accept(
     if !TARGETS.contains(&rule.target.as_str()) || rule.pattern.trim().is_empty() {
         return Err("ratchet: target must be vault or repo and the pattern non-empty".into());
     }
-    if load_rules(vault).iter().any(|r| r.id == rule_id) {
+    if load_rules(vault)?.iter().any(|r| r.id == rule_id) {
         return Err(format!("ratchet: rule {rule_id} is already accepted"));
     }
     let store = rules_path(vault);
@@ -174,43 +172,24 @@ pub fn check_text<'a>(
         .collect()
 }
 
-/// (path, line, rule) for staged files (added/copied/modified) in `repo` that break a `repo` rule.
-pub fn staged_violations(vault: &Path, repo: &Path) -> Vec<(String, usize, Rule)> {
-    let rules: Vec<Rule> = load_rules(vault)
-        .into_iter()
-        .filter(|r| r.target == "repo")
-        .collect();
+/// (path, line, rule) for the files staged in the repo of `repo` that break a `repo` rule. An error when git cannot
+/// say what is staged: a gate that cannot look must not pass.
+pub fn staged_violations(vault: &Path, repo: &Path) -> Result<Vec<(String, usize, Rule)>, String> {
+    let mut rules = load_rules(vault)?;
+    rules.retain(|r| r.target == "repo");
     if rules.is_empty() {
-        return Vec::new();
+        return Ok(Vec::new());
     }
-    let git = |args: &[&str]| {
-        std::process::Command::new("git")
-            .args(args)
-            .current_dir(repo)
-            .output()
-            .map(|o| o.stdout)
-            .unwrap_or_default()
-    };
-    let names: Vec<String> = String::from_utf8_lossy(&git(&[
-        "diff",
-        "--cached",
-        "--name-only",
-        "--diff-filter=ACM",
-    ]))
-    .lines()
-    .map(str::to_string)
-    .collect();
+    let top = crate::ledger::repo_top(repo)?;
+    let covered = |path: &str| rules.iter().any(|r| glob_match(path, &r.glob));
     let mut out = Vec::new();
-    for name in names {
-        if !rules.iter().any(|r| glob_match(&name, &r.glob)) {
-            continue;
-        }
-        let text = String::from_utf8_lossy(&git(&["show", &format!(":{name}")])).into_owned();
+    for (name, bytes) in crate::git_read::staged_files(&top, covered)? {
+        let text = String::from_utf8_lossy(&bytes);
         for (r, line) in check_text(&rules, "repo", &name, &text) {
             out.push((name.clone(), line, r.clone()));
         }
     }
-    out
+    Ok(out)
 }
 
 // ---------------------------------------------------------------- RATCHET-03 release
@@ -255,17 +234,15 @@ pub fn propose_release(
     session: &str,
     today: &str,
 ) -> Result<Vec<PathBuf>, String> {
-    let rules = load_rules(vault);
+    let rules = load_rules(vault)?;
+    let quarantined = crate::policy::load_rules(vault)?;
     let mut written = Vec::new();
     for scope in scopes {
-        let meta = crate::quorum::load(&crate::quorum::meta_path(&crate::ace::scope_path(
-            vault, scope,
-        )?));
+        let lessons = crate::ace::load(vault, scope)?;
+        let path = crate::ace::scope_path(vault, scope)?;
+        let meta = crate::policy::lesson_states(&quarantined, &path, &lessons)?;
         let sessions = injection_sessions(entries, scope);
-        let mut bullets: Vec<crate::ace::Bullet> = crate::ace::load(vault, scope)?
-            .into_values()
-            .flatten()
-            .collect();
+        let mut bullets: Vec<crate::ace::Bullet> = lessons.into_values().flatten().collect();
         bullets.sort_by(|a, b| a.id.cmp(&b.id));
         for b in bullets {
             let n = sessions.get(&b.id).map_or(0, |s| s.len());
@@ -286,7 +263,7 @@ pub fn propose_release(
             std::fs::write(
                 &path,
                 format!(
-                    "---\ntype: note\nproject: {scope}\nagent: {agent}\nstatus: active\nupdated: {today}\nsource: session {session}\n---\n# Retire proposal: {id}\n\nCanonical lesson ({scope}) injected into {n} sessions, never tagged helpful: {content}\n\nRetire (human): write `{{\"remove\": [\"{id}\"]}}` to a file and run `hive ace apply {scope} <file>`. Keep it by tagging it helpful once it earns its place.\n",
+                    "---\ntype: note\nproject: {scope}\nagent: {agent}\nstatus: active\nupdated: {today}\nsource: session {session}\n---\n# Retire proposal: {id}\n\nCanonical lesson ({scope}) injected into {n} sessions, never tagged helpful: {content}\n\nRetire (human): write `{{\"remove\": [\"{id}\"], \"reason\": \"<why>\"}}` to a file and run `hive ace apply {scope} <file>`. Keep it by tagging it helpful once it earns its place.\n",
                     id = b.id,
                     content = b.content
                 ),
@@ -348,6 +325,7 @@ mod tests {
             "## strategies\n- [str-00001] seen=30 helpful=0 harmful=0 :: never helped lesson\n- [str-00002] seen=30 helpful=3 harmful=0 :: helped lesson\n- [str-00003] seen=5 helpful=0 harmful=0 :: rarely injected lesson\n",
         )
         .unwrap();
+        crate::ace::approve_with_lock(&vault, "global", true).unwrap();
         let entry = |event: &str, session: String, bullets: &[&str]| crate::ledger::LedgerEntry {
             ts: String::new(),
             session_id: session,
@@ -381,7 +359,7 @@ mod tests {
         let note = std::fs::read_to_string(&written[0]).unwrap();
         assert!(
             note.contains("injected into 20 sessions")
-                && note.contains(r#"{"remove": ["str-00001"]}"#)
+                && note.contains(r#"{"remove": ["str-00001"], "reason": "<why>"}"#)
         );
         assert!(
             propose_release(&vault, &scopes, &entries, "claude", "s1", "2026-11-26")
@@ -431,6 +409,7 @@ mod tests {
             format!("## commands\n- [cmd-00003] seen=6 helpful=6 harmful=0 :: {LESSON}\n- [cmd-00004] seen=2 helpful=2 harmful=0 :: write JSON to a file, not echo\n"),
         )
         .unwrap();
+        crate::ace::approve_with_lock(&vault, "global", true).unwrap();
         let written = propose(&vault, &["global".into()], "claude", "s1", "2026-11-26").unwrap();
         assert_eq!(written.len(), 1);
         assert!(
@@ -446,7 +425,7 @@ mod tests {
         )
         .unwrap();
         assert!(accept(&vault, "rat-global-cmd-00003", None, None).is_err());
-        let rules = load_rules(&vault);
+        let rules = load_rules(&vault).unwrap();
         assert_eq!(rules, vec![rule]);
         assert!(retired(&rules, "global", "cmd-00003") && !retired(&rules, "global", "cmd-00004"));
         let text = "---\ntype: note\n---\n# how\n\nrun python -c 'x'\n";

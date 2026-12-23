@@ -1,18 +1,20 @@
 //! Quarantine governance (v2.7.0, GOV-01); preserves the governance record format.
 //! A quarantine is a reversible rule, not an edit: `_meta/quarantine.jsonl` holds one compact JSON line per
 //! rule. An item is quarantined while any rule matches its origin (session, agent, time): traces, scout/quorum
-//! bullets (sidecar origin), inbox proposals and codices (frontmatter). Release deletes the rule only.
+//! bullets and votes (sidecar), and notes of every kind (frontmatter). Release deletes the rule only.
 
 use rusqlite::Connection;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
-pub const KINDS: [&str; 4] = ["traces", "bullets", "inbox", "codices"];
+pub const KINDS: [&str; 6] = ["traces", "bullets", "votes", "inbox", "codices", "notes"];
 
 pub use crate::policy::*;
 
+type Origin = (&'static str, String, String, i64);
+
 /// (kind, session, agent, ts) for every quarantinable item.
-fn origins(vault: &Path, conn: &Connection) -> Vec<(&'static str, String, String, i64)> {
+fn origins(vault: &Path, conn: &Connection) -> Result<Vec<Origin>, String> {
     let mut out = Vec::new();
     if let Ok(mut stmt) = conn.prepare("SELECT agent, session_id, created_at FROM traces") {
         if let Ok(rows) = stmt.query_map([], |r| {
@@ -34,7 +36,7 @@ fn origins(vault: &Path, conn: &Connection) -> Vec<(&'static str, String, String
         playbooks.extend(more);
     }
     for pb in playbooks {
-        for m in crate::quorum::load(&crate::quorum::meta_path(&pb)).values() {
+        for m in crate::quorum::load(&crate::quorum::meta_path(&pb))?.values() {
             if matches!(m.state.as_str(), "scout" | "quorum") {
                 out.push((
                     "bullets",
@@ -43,6 +45,10 @@ fn origins(vault: &Path, conn: &Connection) -> Vec<(&'static str, String, String
                     m.origin_ts,
                 ));
             }
+            out.extend(m.evidence.iter().map(|e| {
+                let ts = e.ts.unwrap_or(0);
+                ("votes", e.session.clone(), e.agent.clone(), ts)
+            }));
         }
     }
     for (kind, path) in note_files(vault) {
@@ -52,17 +58,22 @@ fn origins(vault: &Path, conn: &Connection) -> Vec<(&'static str, String, String
         let (session, agent, ts) = note_origin(&text);
         out.push((kind, session, agent, ts));
     }
-    out
+    Ok(out)
 }
 
-pub fn scan(vault: &Path, conn: &Connection, rule: &Rule) -> BTreeMap<&'static str, usize> {
+/// How many items of each kind `rule` matches.
+pub fn scan(
+    vault: &Path,
+    conn: &Connection,
+    rule: &Rule,
+) -> Result<BTreeMap<&'static str, usize>, String> {
     let mut counts: BTreeMap<&'static str, usize> = KINDS.iter().map(|k| (*k, 0)).collect();
-    for (kind, session, agent, ts) in origins(vault, conn) {
+    for (kind, session, agent, ts) in origins(vault, conn)? {
         if rule_matches(rule, &session, &agent, ts) {
             *counts.get_mut(kind).unwrap() += 1;
         }
     }
-    counts
+    Ok(counts)
 }
 
 /// Add (or reuse) a rule; returns it with matched counts per kind. Needs a session or an agent.
@@ -80,12 +91,9 @@ pub fn quarantine(
         return Err("quarantine needs --session or --agent".into());
     }
     let since = parse_since(since)?;
-    let id = format!(
-        "q-{}",
-        &crate::common::sha256(format!("{session}|{agent}|{since}").as_bytes())[..8]
-    );
+    let id = rule_id(session, agent, since);
     let _lock = lock_rules(vault)?;
-    let mut rules = load_rules(vault);
+    let mut rules = load_rules(vault)?;
     let rule = match rules.iter().find(|r| r.id == id) {
         Some(r) => r.clone(),
         None => {
@@ -108,7 +116,12 @@ pub fn quarantine(
             r
         }
     };
-    let counts = scan(vault, conn, &rule);
+    let counts = scan(vault, conn, &rule).map_err(|e| {
+        format!(
+            "rule {} is active, but what it covers is unknown: {e}",
+            rule.id
+        )
+    })?;
     Ok((rule, counts))
 }
 
@@ -122,7 +135,7 @@ fn lock_rules(vault: &Path) -> Result<crate::ace::PlaybookLock, String> {
 /// Remove the rule; returns how many were removed.
 pub fn release(vault: &Path, rule_id: &str) -> Result<usize, String> {
     let _lock = lock_rules(vault)?;
-    let rules = load_rules(vault);
+    let rules = load_rules(vault)?;
     let keep: Vec<Rule> = rules.iter().filter(|r| r.id != rule_id).cloned().collect();
     save(vault, &keep)?;
     Ok(rules.len() - keep.len())
@@ -175,103 +188,131 @@ fn audit_bullet(
         more.sort();
         playbooks.extend(more);
     }
+    // a lesson that was taken out keeps its record, but the same id can be alive in another playbook
+    let mut gone = None;
     for (scope, pb) in playbooks {
-        let Ok(text) = std::fs::read_to_string(&pb) else {
-            continue;
-        };
+        let text = crate::vault_files::read_optional(&pb)?.unwrap_or_default();
         let sections = crate::ace::parse(&text);
-        let Some((name, b)) = sections.iter().find_map(|(n, bs)| {
-            bs.iter()
-                .find(|b| b.id == id)
-                .map(|b| (n.clone(), b.clone()))
-        }) else {
-            continue;
-        };
-        let meta = crate::quorum::load(&crate::quorum::meta_path(&pb));
-        let rec = meta.get(id).cloned().unwrap_or(crate::quorum::Meta {
-            id: id.into(),
-            state: crate::quorum::DEFAULT_STATE.into(),
-            origin_session: String::new(),
-            origin_agent: String::new(),
-            origin_ts: 0,
-            failure_ref: None,
-            evidence: Vec::new(),
+        let live = sections.iter().find_map(|(name, bs)| {
+            let b = bs.iter().find(|b| b.id == id)?;
+            Some((name.clone(), b.clone()))
         });
-        let mut out = vec![
-            format!(
-                "bullet {id} ({scope}/{name}) seen={} helpful={} harmful={}",
-                b.seen, b.helpful, b.harmful
-            ),
-            format!("  text: {}", b.content),
-            format!(
-                "  state: {} score={} sessions={}",
-                rec.state,
-                crate::quorum::score(&rec),
-                crate::quorum::sessions(&rec).len()
-            ),
-            format!(
-                "  origin: session={} agent={} ts={}",
-                or_q(&rec.origin_session),
-                or_q(&rec.origin_agent),
-                rec.origin_ts
-            ),
-        ];
-        out.extend(rec.evidence.iter().map(|e| {
-            format!(
-                "  evidence: {} session={} agent={}",
-                e.kind, e.session, e.agent
-            )
-        }));
-        let all: Vec<(String, String)> = sections
-            .values()
-            .flatten()
-            .map(|b| (b.id.clone(), b.content.clone()))
-            .collect();
-        for (a, b2, s) in crate::quorum::conflicts(&all) {
-            if a == id || b2 == id {
-                out.push(format!(
-                    "  conflict: vs {} ({})",
-                    if a == id { &b2 } else { &a },
-                    s.join(", ")
-                ));
+        let rec = crate::quorum::load(&crate::quorum::meta_path(&pb))?.remove(id);
+        match (live, rec) {
+            (Some((name, b)), rec) => {
+                let rec = rec.unwrap_or_else(|| crate::quorum::Meta::unrecorded(id));
+                let mut out = vec![
+                    format!(
+                        "bullet {id} ({scope}/{name}) seen={} helpful={} harmful={}",
+                        b.seen, b.helpful, b.harmful
+                    ),
+                    format!("  text: {}", b.content),
+                ];
+                out.extend(audit_record(ledger_path, &scope, &rec, &sections, rules)?);
+                return Ok(out);
             }
+            (None, Some(rec)) if gone.is_none() => gone = Some((scope, rec, sections)),
+            _ => {}
         }
-        let events: Vec<_> = crate::ledger::read_ledger(ledger_path, None, None)
-            .into_iter()
-            .filter(|e| {
-                // a legacy bare id, or this scope's `scope:id` (ADR 0011)
-                e.injected_bullets
-                    .iter()
-                    .any(|x| x == id || crate::ledger::split_ref(x) == Some((scope.as_str(), id)))
-            })
-            .collect();
-        for e in events
-            .iter()
-            .skip(events.len().saturating_sub(AUDIT_LEDGER_LINES))
-        {
-            let mut line = format!(
-                "  ledger: {} {} session={} agent={}",
-                e.ts, e.event, e.session_id, e.agent
-            );
-            if !e.repo_sha.is_empty() {
-                line.push_str(&format!(" repo_sha={}", e.repo_sha));
-            }
-            if !e.content_sha256.is_empty() {
-                line.push_str(&format!(
-                    " content_sha256={}",
-                    &e.content_sha256[..12.min(e.content_sha256.len())]
-                ));
-            }
-            out.push(line);
-        }
-        out.push(if matches!(rec.state.as_str(), "scout" | "quorum") {
-            quarantine_line(rules, &rec.origin_session, &rec.origin_agent, rec.origin_ts)
-        } else {
-            "  quarantined: no (only scout/quorum bullets can be)".into()
-        });
+    }
+    if let Some((scope, rec, sections)) = gone {
+        let mut out = vec![format!(
+            "bullet {id} ({scope}) is no longer in the playbook"
+        )];
+        out.extend(audit_record(ledger_path, &scope, &rec, &sections, rules)?);
         return Ok(out);
     }
     Err(format!("audit: no bullet {id} in any playbook"))
+}
+
+/// What is known about a lesson besides its text: state, origin, votes, rivals and its last ledger rows.
+fn audit_record(
+    ledger_path: &Path,
+    scope: &str,
+    rec: &crate::quorum::Meta,
+    sections: &std::collections::HashMap<String, Vec<crate::ace::Bullet>>,
+    rules: &[Rule],
+) -> Result<Vec<String>, String> {
+    let id = rec.id.as_str();
+    let mut out = vec![
+        format!(
+            "  state: {} score={} sessions={}",
+            rec.state,
+            crate::quorum::score(rec),
+            crate::quorum::sessions(rec).len()
+        ),
+        format!(
+            "  origin: session={} agent={} ts={}",
+            or_q(&rec.origin_session),
+            or_q(&rec.origin_agent),
+            rec.origin_ts
+        ),
+    ];
+    out.extend(rec.evidence.iter().map(|e| {
+        let ignored = is_quarantined(rules, &e.session, &e.agent, e.ts.unwrap_or(0));
+        format!(
+            "  evidence: {} session={} agent={}{}",
+            e.kind,
+            e.session,
+            e.agent,
+            if ignored {
+                " (quarantined, not counted)"
+            } else {
+                ""
+            }
+        )
+    }));
+    let all: Vec<(String, String)> = sections
+        .values()
+        .flatten()
+        .map(|b| (b.id.clone(), b.content.clone()))
+        .collect();
+    for (a, b2, s) in crate::quorum::conflicts(&all) {
+        if a == id || b2 == id {
+            out.push(format!(
+                "  conflict: vs {} ({})",
+                if a == id { &b2 } else { &a },
+                s.join(", ")
+            ));
+        }
+    }
+    let events: Vec<_> = crate::ledger::read_ledger(ledger_path, None, None)?
+        .into_iter()
+        .filter(|e| {
+            // a legacy bare id, or this scope's `scope:id` (ADR 0011)
+            e.injected_bullets
+                .iter()
+                .any(|x| x == id || crate::ledger::split_ref(x) == Some((scope, id)))
+        })
+        .collect();
+    for e in events
+        .iter()
+        .skip(events.len().saturating_sub(AUDIT_LEDGER_LINES))
+    {
+        let mut line = format!(
+            "  ledger: {} {} session={} agent={}",
+            e.ts, e.event, e.session_id, e.agent
+        );
+        if !e.repo_sha.is_empty() {
+            line.push_str(&format!(" repo_sha={}", e.repo_sha));
+        }
+        if !e.content_sha256.is_empty() {
+            line.push_str(&format!(
+                " content_sha256={}",
+                &e.content_sha256[..12.min(e.content_sha256.len())]
+            ));
+        }
+        if e.event == "remove" {
+            line.push_str(&format!(" reason: {}", e.query));
+        }
+        out.push(line);
+    }
+    out.push(if matches!(rec.state.as_str(), "scout" | "quorum") {
+        quarantine_line(rules, &rec.origin_session, &rec.origin_agent, rec.origin_ts)
+    } else {
+        "  quarantined: no (only scout/quorum bullets can be)".into()
+    });
+    Ok(out)
 }
 
 fn audit_trace(
@@ -362,7 +403,7 @@ pub fn audit(
     now: i64,
 ) -> Result<Vec<String>, String> {
     let target = target.trim();
-    let rules = load_rules(vault);
+    let rules = load_rules(vault)?;
     if regex::Regex::new(r"^[a-z]{3}-\d{5}$")
         .unwrap()
         .is_match(target)
@@ -420,13 +461,23 @@ mod tests {
         assert_eq!((by_agent["traces"], by_agent["inbox"]), (1, 1));
         let line = std::fs::read_to_string(rules_path(&vault)).unwrap();
         assert!(line.starts_with(&format!(r#"{{"id":"{}","session":"bad-s","agent":"","since":0,"reason":"poisoned","created":1}}"#, rule.id)));
-        assert!(is_quarantined(&load_rules(&vault), "bad-s", "codex", 5));
-        assert!(!is_quarantined(&load_rules(&vault), "good-s", "claude", 5));
+        assert!(is_quarantined(
+            &load_rules(&vault).unwrap(),
+            "bad-s",
+            "codex",
+            5
+        ));
+        assert!(!is_quarantined(
+            &load_rules(&vault).unwrap(),
+            "good-s",
+            "claude",
+            5
+        ));
         assert_eq!(release(&vault, &rule.id).unwrap(), 1);
-        assert_eq!(load_rules(&vault).len(), 1);
+        assert_eq!(load_rules(&vault).unwrap().len(), 1);
         assert_eq!(parse_since("2027-01-15").unwrap(), 1_800_000_000 - 8 * 3600);
         // GOV-02 filters: the agent rule still active hides codex traces and the codex inbox note
-        let rules = load_rules(&vault);
+        let rules = load_rules(&vault).unwrap();
         let items = crate::trace::active(&conn, "demo", 1_800_000_000).unwrap();
         let kept = crate::trace::visible_traces(&rules, items);
         assert_eq!(
@@ -443,9 +494,16 @@ mod tests {
             "codex",
             "2027-01-15"
         ));
-        assert!(!note_hidden(
+        assert!(note_hidden(
             &rules,
             "projects/demo/x.md",
+            "",
+            "codex",
+            "2027-01-15"
+        ));
+        assert!(!note_hidden(
+            &rules,
+            "projects/demo/playbook.md",
             "",
             "codex",
             "2027-01-15"

@@ -194,7 +194,7 @@ Set these environment variables when you prefer not to edit the config file:
 | `HIVE_SNAPSHOT=1` | Stop hook commits only the vault files the session wrote (secret check first) |
 | `HIVE_BIN` | Binary the Python launchers run |
 
-Without explicit paths, the vault defaults to `~/Documents/Vault`, projects to `~/Projects`, and the index, ledger, hook state and artifact cache to `~\.local\state\hive` on Windows (`~/.cache/hive` elsewhere). `db = "..."` and `ledger = "..."` in `config.toml` override them. Keep them out of `%APPDATA%`/`%LOCALAPPDATA%`: the Claude desktop app redirects files it creates there to its private package store, which other clients cannot see.
+Without explicit paths, the vault defaults to `~/Documents/Vault`, projects to `~/Projects`, the index, hook state and artifact cache to `~/.cache/hive`, and the ledger to `~/.local/state/hive`. On Windows all of them are in `~\.local\state\hive`. `db = "..."` and `ledger = "..."` in `config.toml` override them. Keep them out of `%APPDATA%`/`%LOCALAPPDATA%`: the Claude desktop app redirects files it creates there to its private package store, which other clients cannot see.
 
 If the vault folder does not exist, every command stops with an error naming the path; the hooks exit 0 instead, and `ace hook-start` tells the agent that hive memory is off for the session.
 

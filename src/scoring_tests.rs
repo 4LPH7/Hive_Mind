@@ -56,7 +56,7 @@ fn test_score_run_refuses_hive_commands_and_records_other_failures() {
         panic!("a hive command must not be recorded as an outcome");
     };
     assert_eq!(err, "hive commands cannot be recorded as outcomes");
-    let rows = read_ledger(&ledger, None, None);
+    let rows = read_ledger(&ledger, None, None).unwrap();
     assert!(
         !rows.iter().any(|e| e.event == "session_scored"),
         "no outcome row"
@@ -69,7 +69,7 @@ fn test_score_run_refuses_hive_commands_and_records_other_failures() {
     let (code, res) = score_run(&ledger, &dir, Some("s-run"), &git_cmd, None, Some(&dir)).unwrap();
     assert_ne!(code, 0);
     assert!(res.scored, "{}", res.reason);
-    assert!(failing_sessions(&read_ledger(&ledger, None, None)).contains("s-run"));
+    assert!(failing_sessions(&read_ledger(&ledger, None, None).unwrap()).contains("s-run"));
     let _ = std::fs::remove_dir_all(&dir);
 }
 
@@ -113,7 +113,7 @@ fn test_score_run_refuses_hive_in_any_argument() {
     let (code, res) = score_run(&ledger, &dir, Some("s-argv"), &cmd, None, Some(&dir)).unwrap();
     assert_ne!(code, 0);
     assert!(res.scored, "{}", res.reason);
-    assert!(failing_sessions(&read_ledger(&ledger, None, None)).contains("s-argv"));
+    assert!(failing_sessions(&read_ledger(&ledger, None, None).unwrap()).contains("s-argv"));
     let _ = std::fs::remove_dir_all(&dir);
 }
 
@@ -387,7 +387,7 @@ fn test_stop_between_red_and_green_replaces_the_red_credit() {
     );
     record_cites(&ledger, &vault, "sess-tdd2", &cited);
     assert_eq!(counters(), (1, 0), "a third Stop changes nothing");
-    let rows = read_ledger(&ledger, None, None);
+    let rows = read_ledger(&ledger, None, None).unwrap();
     let pending = pending_credit(&rows, "sess-tdd2", &repo_head_of(&rows), true, &refs);
     assert!(pending.is_empty(), "one effective credit, green");
     let _ = std::fs::remove_dir_all(&tmp);
@@ -436,7 +436,7 @@ fn test_replaced_green_credit_takes_its_evidence_with_it() {
     };
     let state = || {
         let b = &crate::ace::load(&vault, "demo").unwrap()["strategies"][0];
-        let meta = crate::quorum::load(&vault.join("projects/demo/playbook.meta.jsonl"));
+        let meta = crate::quorum::load(&vault.join("projects/demo/playbook.meta.jsonl")).unwrap();
         let passes = meta.get("str-00001").map_or(0, |m| {
             m.evidence.iter().filter(|e| e.kind == "test_pass").count()
         });
@@ -495,7 +495,7 @@ fn test_manual_outcome_never_overrides_a_trusted_one() {
         "{}",
         red.reason
     );
-    let head = repo_head_of(&read_ledger(&ledger, None, None));
+    let head = repo_head_of(&read_ledger(&ledger, None, None).unwrap());
     let q = "exit_code=1;reward=-1";
     crate::ledger::record_outcome(&ledger, "demo", q, "s-man", &head, "manual", "");
     record_cites(&ledger, &vault, "s-man", &cited);
@@ -633,7 +633,7 @@ fn test_score_is_idempotent_per_session_and_head() {
     }
     let helpful = crate::ace::load(&vault, "demo").unwrap()["strategies"][0].helpful;
     assert_eq!(helpful, 1);
-    let rows = read_ledger(&ledger, None, None);
+    let rows = read_ledger(&ledger, None, None).unwrap();
     let scored: Vec<_> = rows
         .iter()
         .filter(|e| e.event == "session_scored")

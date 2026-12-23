@@ -375,7 +375,7 @@ pub fn load_config(
         .ok()
         .map(PathBuf::from)
         .or_else(|| toml_data.get("ledger").map(PathBuf::from))
-        .unwrap_or_else(|| state_dir().join("ledger.jsonl"));
+        .unwrap_or_else(default_ledger);
 
     HiveConfig {
         vault,
@@ -387,11 +387,11 @@ pub fn load_config(
     }
 }
 
-/// Where the index, ledger, hook state and artifact cache live unless config.toml or env say otherwise.
-/// Windows: `%USERPROFILE%\.local\state\hive`, not `%LOCALAPPDATA%`: the Claude desktop app (MSIX) redirects
-/// files it creates under AppData to its private package store, so a SQLite WAL or hook state written there
-/// is invisible to every other client. Elsewhere: `$XDG_CACHE_HOME/hive` (`~/.cache/hive`).
-pub fn state_dir() -> PathBuf {
+/// hive's folder for one kind of file: `$<var>/hive`, else `~/<under_home>/hive`. On Windows always
+/// `%USERPROFILE%\.local\state\hive`, not `%LOCALAPPDATA%`: the Claude desktop app (MSIX) redirects files it creates
+/// under AppData to its private package store, so a SQLite WAL or hook state written there is invisible to every
+/// other client.
+fn user_dir(var: &str, under_home: &str) -> PathBuf {
     let env = |k: &str| {
         std::env::var(k)
             .ok()
@@ -402,9 +402,28 @@ pub fn state_dir() -> PathBuf {
     let base = if cfg!(windows) {
         home.map(|h| h.join(".local").join("state"))
     } else {
-        env("XDG_CACHE_HOME").or_else(|| home.map(|h| h.join(".cache")))
+        env(var).or_else(|| home.map(|h| h.join(under_home)))
     };
     base.unwrap_or_else(std::env::temp_dir).join("hive")
+}
+
+/// Where the index, hook state and artifact cache live unless config.toml or env say otherwise: files hive can make
+/// again, so a cache folder (`~/.cache/hive`) outside Windows.
+pub fn state_dir() -> PathBuf {
+    user_dir("XDG_CACHE_HOME", ".cache")
+}
+
+/// Where the ledger lives unless config.toml or env say otherwise. Nobody can make it again, so it is not with the
+/// cache but in `~/.local/state/hive`. One that is still in the cache folder (the place until 2.15) stays in use
+/// until its owner moves it; `hive status` says how.
+fn default_ledger() -> PathBuf {
+    let cached = state_dir().join("ledger.jsonl");
+    let place = user_dir("XDG_STATE_HOME", ".local/state").join("ledger.jsonl");
+    if !place.exists() && cached.is_file() {
+        cached
+    } else {
+        place
+    }
 }
 
 /// Fail closed: the vault must be an existing folder. Before 2.9.1 a missing `vault` line silently gave every
@@ -420,11 +439,11 @@ pub fn require_vault(vault: &Path) -> Result<(), String> {
     ))
 }
 
-/// One-time upgrade hint: the ledger now defaults to `state_dir()`, but a pre-2.9.1 ledger still sits in
+/// One-time upgrade hint: the ledger now defaults to `default_ledger()`, but a pre-2.9.1 ledger still sits in
 /// `<legacy_base>/hive/ledger.jsonl`. Some(text) only when `ledger` is that default, absent, and the old one exists.
 pub fn legacy_ledger_notice(ledger: &Path, legacy_base: Option<&Path>) -> Option<String> {
     let old = legacy_base?.join("hive").join("ledger.jsonl");
-    let moved = ledger == state_dir().join("ledger.jsonl") && !ledger.exists() && old.is_file();
+    let moved = ledger == default_ledger() && !ledger.exists() && old.is_file();
     moved.then(|| {
         format!(
             "hive: the ledger moved out of AppData in 2.9.1. Move {} to {} (or set ledger = \"<path>\" in \
@@ -442,7 +461,17 @@ pub fn config_summary(cfg: &HiveConfig) -> String {
         || "none (flags, HIVE_* env or defaults)".to_string(),
         |p| p.display().to_string(),
     );
-    format!("config {source}\nledger {}", cfg.ledger.display())
+    let place = user_dir("XDG_STATE_HOME", ".local/state").join("ledger.jsonl");
+    let hint = if cfg.ledger == state_dir().join("ledger.jsonl") && cfg.ledger != place {
+        format!(
+            "\n  this is a cache folder, which cleaners may empty, and a ledger cannot be made again. While no agent is \
+             running, move the file to {}",
+            place.display()
+        )
+    } else {
+        String::new()
+    };
+    format!("config {source}\nledger {}{hint}", cfg.ledger.display())
 }
 
 /// Run by `main` before any command: refuse a missing vault (`vault_override` = a command's own `--vault`

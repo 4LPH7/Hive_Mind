@@ -195,7 +195,7 @@ pub fn apply_reserving(
                     found = true;
                     let sign = if t.undo { -1 } else { 1 };
                     if let Some(h) = t.helpful {
-                        b.helpful = (b.helpful + sign * h).max(0);
+                        b.helpful = (b.helpful + sign * h).max(0); // small: see MAX_COUNT
                         b.seen = b.seen.max(b.helpful + b.harmful);
                         changed += 1;
                     }
@@ -465,7 +465,13 @@ fn demote_exposed(
     meta: &crate::quorum::MetaMap,
     live: &HashSet<String>,
 ) -> (crate::quorum::MetaMap, Vec<String>) {
-    let text = fs::read_to_string(ledger).unwrap_or_default();
+    let text = match crate::ledger::read_text(ledger) {
+        Ok(text) => text,
+        Err(e) => {
+            eprintln!("ace: {scope}: staleness not checked: {e}");
+            return (meta.clone(), Vec::new());
+        }
+    };
     let Some(epoch) = crate::exposure::epoch(&text) else {
         crate::ledger::record(
             ledger,
@@ -517,7 +523,7 @@ pub fn apply_with_lock(
     };
     let before = ids(&sections);
     let meta_file = crate::quorum::meta_path(&path);
-    let loaded = crate::quorum::load(&meta_file);
+    let loaded = crate::quorum::load(&meta_file)?;
     // an undone (replaced) green credit takes its `test_pass` evidence with it; trusted-only fields, so a
     // delta from an agent never drops evidence
     let drops: Vec<crate::quorum::EvidenceDrop> = ops
@@ -540,6 +546,16 @@ pub fn apply_with_lock(
     let mut refs = std::collections::BTreeMap::new();
     let changed = apply_reserving(&mut sections, ops, &meta, &mut reinforced, &mut refs)?;
     save(vault, scope, &sections, None)?;
+    let mut removed: Vec<String> = ops.remove.iter().flatten().cloned().collect();
+    removed.retain(|id| before.contains(id));
+    if let (Some(why), false) = (&ops.reason, removed.is_empty()) {
+        let slug = crate::common::slugify(scope);
+        let refs: Vec<String> = removed
+            .iter()
+            .map(|id| crate::ledger::scoped_ref(&slug, id))
+            .collect();
+        crate::ledger::record(ledger, "remove", &slug, why, &[], &refs, 0.0, None, None);
+    }
     // QUOR-01/PROV-04: state + origin sidecar, written under the same lock
     let after = ids(&sections);
     let mut added: Vec<String> = after.difference(&before).cloned().collect();
@@ -613,7 +629,9 @@ pub fn apply_with_lock(
     if touched || dropped || !demoted.is_empty() {
         crate::quorum::save(&meta_file, &meta)?;
     }
-    refresh_report(vault, scope, &pairs, &meta)?;
+    if let Err(e) = refresh_report(vault, scope, &pairs, &meta) {
+        eprintln!("ace: {scope}: lessons saved, but not the list of conflicts: {e}");
+    }
     Ok(changed)
 }
 
@@ -630,6 +648,30 @@ fn refresh_report(
         meta,
         &chrono::Local::now().format("%Y-%m-%d").to_string(),
     )
+}
+
+/// The bullets of `scope` of unknown origin, in playbook order: written by hand or before 2.7, or their record was
+/// lost. With `accept` they become canonical on the word of whoever runs it: nothing else vouches for them.
+pub fn approve_with_lock(vault: &Path, scope: &str, accept: bool) -> Result<Vec<Bullet>, String> {
+    let path = scope_path(vault, scope)?;
+    let _lock = PlaybookLock::acquire(&path, std::time::Duration::from_secs(30))?;
+    let sections = load(vault, scope)?;
+    let meta_file = crate::quorum::meta_path(&path);
+    let mut meta = crate::quorum::load(&meta_file)?;
+    let mut found: Vec<Bullet> = SECTIONS
+        .iter()
+        .flat_map(|(name, _)| sections[*name].clone())
+        .collect();
+    found.retain(|b| meta.get(&b.id).is_none_or(|m| m.unknown()));
+    if accept && !found.is_empty() {
+        for b in &found {
+            let blank = || crate::quorum::Meta::unrecorded(&b.id);
+            let rec = meta.entry(b.id.clone()).or_insert_with(blank);
+            rec.state = "canonical".into();
+        }
+        crate::quorum::save(&meta_file, &meta)?;
+    }
+    Ok(found)
 }
 
 /// QUOR-06: record a cross-agent verification of `bullet_id` backed by an artifact sha256. Counts as `verify`
@@ -653,7 +695,7 @@ pub fn verify_with_lock(
         return Err(format!("verify: no bullet {bullet_id} in {scope}"));
     }
     let meta_file = crate::quorum::meta_path(&path);
-    let meta = crate::quorum::load(&meta_file);
+    let meta = crate::quorum::load(&meta_file)?;
     let pairs = crate::quorum::conflicts(&bullets);
     if meta.get(bullet_id).is_some_and(|rec| {
         rec.evidence

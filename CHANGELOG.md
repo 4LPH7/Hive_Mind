@@ -11,6 +11,14 @@ Fixes from a full review of 2.15.1. Each fix has a regression test. The search i
 once on first use. Until every client is updated, a note indexed by an older hive keeps its old project name. Copy
 `skills/hive-ace` to your agents again: it now explains the `UNVERIFIED` label.
 
+After updating, run `hive lint` once:
+- `lesson-unrecorded`: lessons from before 2.7 have no state record and now count as unproven. Read them with
+  `hive ace approve <scope>`, then accept them with `--yes`.
+- `trust-file-damaged`: a line hive used to skip without a word is now an error, and until it is repaired the lessons it
+  decides about are not shown.
+
+Outside Windows, `hive status` tells you when your ledger is still in the cache folder and where to move it.
+
 ### Changed
 - Lessons that are not canonical are marked `UNVERIFIED` in `hive_context`, `ace show` and the SessionStart hook.
   They were always shown, but looked like proven ones.
@@ -21,8 +29,32 @@ once on first use. Until every client is updated, a note indexed by an older hiv
 - `hive_context` lists the newest 20 ADRs that are still in force instead of all of them.
 - `hive_search` over MCP leaves a ledger row like the command line does, so `hive mine` sees what agents could not find.
 - The server answers MCP 2026-07-28 with 2025-11-25, the newest version it implements.
+- A lesson without a state record is unproven instead of canonical. `hive ace approve <scope> --yes` accepts the lessons
+  of an old playbook.
+- One delta is one vote `helpful` and one `harmful` per lesson, whatever number it gives, and `"remove"` needs a
+  `"reason"`, which `hive audit <id>` shows.
+- The ledger's default place is `~/.local/state/hive` instead of `~/.cache/hive`, outside Windows. A ledger in the old
+  place stays in use until you move it.
+- Links in the vault are not followed. `hive lint` names the ones that lead out of it.
+- `hive lint --staged` and the ratchet gate stop with an error when git cannot say what is staged.
+
+### Added
+- `hive_context` names every part that is missing from the pack and why, with the budget that would fit it.
+- Lint codes `unreadable`, `trust-file-damaged`, `lesson-id-twice`, `lesson-unrecorded`, `lesson-unread` and
+  `link-outside-vault`.
 
 ### Security
+- Lesson states, quarantine rules and ratchet rules that cannot be read are an error. One bad byte used to make every
+  lesson trusted or lift every quarantine, and the next save made it permanent.
+- Votes of a quarantined session no longer prove lessons, and all of its notes are hidden, not only the ones in `inbox/`
+  and `codices/`. A quarantined lesson stays hidden when its state record is lost.
+- `hive lint --staged` checks the staged bytes. It read the copy on disk, and checked nothing when the vault is a
+  subfolder of its repository, for names that are not ASCII, and when git failed.
+- `hive snapshot` refuses notes that are not UTF-8 and finds secrets in UTF-16 attachments. A UTF-16 note with a key in
+  it used to be committed.
+- The secret check knows `aws_secret_access_key`, `DB_PASS=`, `passwd:`, bold Markdown labels, and Hugging Face,
+  SendGrid, Telegram, Slack and Discord webhook formats. Code, placeholders and masked values no longer set it off.
+- Scrubbing a private key removes the key, not only its first line.
 - A line break in a lesson no longer writes a second, trusted bullet.
 - Skills are scanned before they are served: hidden characters are refused, risky commands and injection phrases get
   a warning. The scan existed but nothing called it.
@@ -50,6 +82,13 @@ once on first use. Until every client is updated, a note indexed by an older hiv
 - `HIVE_ALLOWED_REPOS` also accepts the system's path separator, and `roots.toml` a list on one line.
 - A misspelled project name gets the closest names instead of an empty memory.
 - A `# comment` in a code block is not a note's title.
+- `hive ace apply` keeps playbook text it did not write: your intro, header keys, sections and list items were deleted.
+- A long memory section is cut at a line instead of being dropped whole.
+- One byte that is not UTF-8 in the ledger costs one row instead of the whole history.
+- Traces left with `hive trace add` survive a deleted or rebuilt index.
+- Loops of links no longer list notes many times over or hang `hive status` and `hive lint`.
+- The ratchet gate and `hive graph --mode impact` see renamed files and names that are not ASCII.
+- A damaged `_conflicts.md` no longer makes `hive ace apply` report a failure after it has saved.
 
 ### Removed
 - The `hive` script entry in `pyproject.toml` (it could not start) and the empty unittest step in the commit hook.

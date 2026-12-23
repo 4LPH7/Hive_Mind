@@ -31,18 +31,19 @@ pub(super) fn sections(text: &str) -> std::collections::HashMap<String, Vec<Stri
     out
 }
 
-/// CODEX-03: Dead ends + Open threads from the newest readable codices whose Files overlap the task.
-pub fn context_section(vault: &Path, project: &str, task: &str) -> String {
+/// CODEX-03: Dead ends + Open threads from the newest readable codices whose Files overlap the task. An error when
+/// the quarantine rules cannot be read.
+pub fn context_section(vault: &Path, project: &str, task: &str) -> Result<String, String> {
     let want = crate::trace::words(task);
     let folder = vault.join("codices").join(project);
     if want.is_empty() || !folder.is_dir() {
-        return String::new();
+        return Ok(String::new());
     }
     let mut notes: Vec<PathBuf> = std::fs::read_dir(&folder)
         .map(|rd| rd.filter_map(Result::ok).map(|e| e.path()).collect())
         .unwrap_or_default();
     notes.retain(|p| p.extension().is_some_and(|x| x == "md"));
-    let rules = crate::policy::load_rules(vault);
+    let rules = crate::policy::load_rules(vault)?;
     notes.sort_by(|a, b| b.file_name().cmp(&a.file_name()));
     let mut lines = Vec::new();
     let mut seen = std::collections::HashSet::new();
@@ -84,10 +85,10 @@ pub fn context_section(vault: &Path, project: &str, task: &str) -> String {
         }
     }
     if lines.is_empty() {
-        return String::new();
+        return Ok(String::new());
     }
-    format!(
+    Ok(format!(
         "## codex notes for this task (dead ends, open threads)\n{}",
         lines.join("\n")
-    )
+    ))
 }

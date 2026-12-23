@@ -41,6 +41,9 @@ pub struct DeltaOps {
     pub add: Option<Vec<AddOp>>,
     pub tag: Option<Vec<TagOp>>,
     pub remove: Option<Vec<String>>,
+    /// Why `remove` drops its lessons; kept in the ledger, where `hive audit <id>` finds it.
+    #[serde(default)]
+    pub reason: Option<String>,
 }
 
 /// Parse a delta in either format: native `{add, tag, remove}` or the `hive-ace` skill / Python format
@@ -54,16 +57,17 @@ pub fn parse_delta(json_str: &str) -> Result<DeltaOps, String> {
         return Err(format!("delta has none of the keys {known:?}"));
     }
     let mut ops: DeltaOps = serde_json::from_value(serde_json::json!({
-        "add": v.get("add"), "tag": v.get("tag"), "remove": v.get("remove"),
+        "add": v.get("add"), "tag": v.get("tag"), "remove": v.get("remove"), "reason": v.get("reason"),
     }))
     .map_err(|e| format!("bad native delta: {e}"))?;
+    let reason = ops.reason.as_deref().unwrap_or("").trim();
+    if ops.remove.as_ref().is_some_and(|ids| !ids.is_empty()) && reason.is_empty() {
+        return Err(
+            "\"remove\" deletes lessons for good, so the delta must say why: add \"reason\": \"...\"".into(),
+        );
+    }
     let mut adds = ops.add.take().unwrap_or_default();
     let mut tags = ops.tag.take().unwrap_or_default();
-    // a delta only ever adds evidence: zero or negative counts are dropped, never applied as decrements
-    for t in tags.iter_mut() {
-        t.helpful = t.helpful.filter(|n| *n > 0);
-        t.harmful = t.harmful.filter(|n| *n > 0);
-    }
     let list = |k: &str| {
         v.get(k)
             .and_then(|x| x.as_array())
@@ -84,7 +88,7 @@ pub fn parse_delta(json_str: &str) -> Result<DeltaOps, String> {
                 failure_ref: Some(field("failure_ref")).filter(|r| !r.is_empty()),
             }),
             "TAG" => {
-                let num = |k: &str| op.get(k).and_then(|x| x.as_i64()).filter(|n| *n > 0);
+                let num = |k: &str| op.get(k).and_then(|x| x.as_i64());
                 let (helpful, harmful) = match field("tag").as_str() {
                     "helpful" => (Some(1), None),
                     "harmful" => (None, Some(1)),
@@ -106,6 +110,17 @@ pub fn parse_delta(json_str: &str) -> Result<DeltaOps, String> {
             }
             other => return Err(format!("unknown operation type {other:?}")),
         }
+    }
+    // a delta is one session's word: it only ever adds evidence, and one vote of a kind per lesson at most, whatever
+    // number it gives. Anything else could outvote or prune a proven lesson by a slip of the hand.
+    let mut voted = HashSet::new();
+    let mut one = |id: &str, kind: &str, n: Option<i64>| {
+        n.filter(|n| *n > 0 && voted.insert((id.to_string(), kind.to_string())))
+            .map(|_| 1)
+    };
+    for t in tags.iter_mut() {
+        t.helpful = one(&t.id, "helpful", t.helpful);
+        t.harmful = one(&t.id, "harmful", t.harmful);
     }
     ops.add = (!adds.is_empty()).then_some(adds);
     ops.tag = (!tags.is_empty()).then_some(tags);
