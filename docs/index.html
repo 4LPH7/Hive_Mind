@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Hive Mind: one memory for all your coding agents</title>
 <meta name="description" content="Claude Code, Codex, Antigravity, Cursor and other coding agents share one memory: plain Markdown notes in a folder on your Windows PC.">
-<meta name="theme-color" content="#6d28ff">
+<meta name="theme-color" content="#000000">
 <link rel="icon" href="favicon.svg">
 <link rel="preload" href="fonts/erica-one.woff" as="font" type="font/woff" crossorigin>
 <link rel="stylesheet" href="site.css">
@@ -14,13 +14,12 @@
 <a class="skip" href="#main">Skip to content</a>
 <header class="hero">
   <canvas id="creature" aria-hidden="true"></canvas>
-  <svg class="strike" aria-hidden="true"><path id="bolt"/></svg>
-  <nav aria-label="Main"><span class="name">Hive Mind</span><a href="#install">Install</a><a href="#doubt">How it decides</a><a href="playground/">Playground</a><a href="https://github.com/4LPH7/Hive_Mind">GitHub</a></nav>
+  <nav aria-label="Main"><span class="name">Hive Mind</span><a href="#install">Install</a><a href="#doubt">Rules</a><a href="playground/">Playground</a><a href="https://github.com/4LPH7/Hive_Mind">GitHub</a></nav>
   <h1><span>Codex already knows what Claude learned</span></h1>
   <div class="pitch">
     <p>Hive Mind gives your coding agents one shared memory: plain notes in a folder on your PC. Each agent reads it first and adds what it finds out.</p>
     <a class="get" href="https://github.com/4LPH7/Hive_Mind/releases/download/v3.0.0/hive-3.0.0-x86_64-pc-windows-msvc.exe">Download for Windows</a>
-    <p>6 MB. No account, no administrator rights.</p>
+    <p class="small">6&nbsp;MB. No account, no administrator rights.</p>
   </div>
   <fieldset class="hosts" id="hosts">
     <legend>Open any agent</legend>
@@ -44,19 +43,19 @@
     <p>Every note is a Markdown file. Read it in Obsidian or any editor, keep it in git, and delete what is wrong. Through Hive, agents can leave a proposal in the inbox. They cannot change or delete a note.</p>
     <p>Hive itself never goes online. Your agent does: it sends what it reads to its model, as it does with your code.</p>
   </div>
-  <pre class="tree" aria-label="The folders of a vault">vault
+  <pre class="tree" role="group" aria-label="The folders of a vault, with four notes to open">vault
   _meta
-    playbook.md
   inbox
   journal
-    2026-12-22.md
+    <b data-note="day">2026-12-22.md</b>
   projects
     shop
+      <b data-note="memory">_memory.md</b>
+      <b data-note="playbook">playbook.md</b>
       adrs
-        0001-postgres.md
-      <b>_memory.md</b></pre>
+        <b data-note="adr">0001-postgres.md</b></pre>
   <figure class="paper">
-    <pre># shop - project memory
+    <pre id="paper"># shop - project memory
 
 ## What it is
 Web shop for a bike store. Rust API, Postgres, one server.
@@ -68,6 +67,35 @@ Checkout works. Logins time out when many people sign in at once.
 1. Fix the login timeout.</pre>
     <figcaption>A sample project, as Hive reads it</figcaption>
   </figure>
+  <template id="notes">
+<pre data-note="day"># 2026-12-22
+
+## 14:20 claude - shop | fix
+- Logins time out when many people sign in at once.
+- A bigger connection pool did not help. Put it back.
+- auth.rs keeps the session lock while it sends the mail.
+
+## 16:05 codex - shop | fix
+- Mail goes into a queue now, after the lock is gone.
+- Not checked yet with real traffic.</pre>
+<pre data-note="playbook"># Playbook: shop
+
+## pitfalls
+- [pit-00001] seen=3 helpful=0 harmful=0 :: Never send mail while `auth.rs` holds the session lock: queue it and send it after the lock is gone.
+
+## commands
+- [cmd-00001] seen=1 helpful=0 harmful=0 :: Run `cargo test login` with 50 users to see the timeout.</pre>
+<pre data-note="adr"># 0001 - Postgres for orders
+
+## Context
+Orders and stock must change together.
+
+## Decision
+One Postgres database on the shop server.
+
+## Consequences
+One backup to keep. Moving to a second server needs a new decision.</pre>
+  </template>
 </section>
 
 <section class="doubt" id="doubt" aria-labelledby="doubt-title">
@@ -118,8 +146,8 @@ Checkout works. Logins time out when many people sign in at once.
     <label>Projects folder<input type="text" name="projects" placeholder="~\Projects" spellcheck="false" autocomplete="off"></label>
     <fieldset><legend>Write a guide for these agents</legend><div class="picks" id="clients"></div></fieldset>
     <label class="tick"><input type="checkbox" id="demo"><span>Add a demo note</span></label>
-    <pre id="command" tabindex="0" aria-label="Your install command"></pre>
-    <button type="button" id="copy">Copy command</button>
+    <pre id="command" role="group" tabindex="0" aria-label="Your install command"></pre>
+    <button class="act" type="button" id="copy">Copy command</button>
     <p id="feedback" role="status"></p>
   </form>
   <canvas id="floor" aria-hidden="true"></canvas>
@@ -160,11 +188,20 @@ function update(){
  if(byId('demo').checked)args.push('--demo');
  command.textContent='npx --yes https://github.com/4LPH7/Hive_Mind/releases/download/v3.0.0/hive-setup.tgz'+(args.length?' install '+args.join(' '):'');
 }
+// the files in the tree open in the sheet beside it
+const paper=byId('paper'), notes={memory:paper.textContent};
+for(const pre of byId('notes').content.querySelectorAll('pre'))notes[pre.dataset.note]=pre.textContent;
+const files=[...document.querySelectorAll('.tree b')].map(b=>{const f=document.createElement('button');f.type='button';f.textContent=b.textContent;f.dataset.note=b.dataset.note;f.setAttribute('aria-controls','paper');b.replaceWith(f);return f});
+function show(file){for(const f of files)f.setAttribute('aria-pressed',f===file);paper.textContent=notes[file.dataset.note]}
+for(const f of files)f.onclick=()=>show(f);
+show(files.find(f=>f.dataset.note==='memory'));
+paper.setAttribute('aria-live','polite');
 builder.oninput=update;
 builder.onsubmit=e=>e.preventDefault();
 copy.onclick=async()=>{try{await navigator.clipboard.writeText(command.textContent);feedback.textContent='Copied. Paste it into PowerShell.'}catch{feedback.textContent='Select the command and copy it yourself.'}};
 update();
 </script>
+<script src="ink.js"></script>
 <script src="creature.js"></script>
 </body>
 </html>
