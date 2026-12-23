@@ -1,10 +1,35 @@
 //! Opening the disposable SQLite index and healing a corrupt one (split out of index.rs to keep it short).
 
-use super::RECOVERED_SUFFIX;
+use super::{Index, RECOVERED_SUFFIX, REFRESH_EVERY_S};
 use rusqlite::Connection;
 use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::time::Instant;
+
+/// A refresh that fails after this many seconds was waiting for a lock.
+const SLOW_FAILURE_S: f64 = 1.0;
+
+impl Index {
+    /// Bring the index up to date with the vault. After a slow failure the next calls get the same error at once
+    /// for REFRESH_EVERY_S, or every search of one request would wait for the lock again.
+    pub fn refresh(&mut self, force: bool) -> Result<usize, String> {
+        if let Some((at, e)) = self.failed_refresh.as_ref().filter(|_| !force) {
+            if at.elapsed().as_secs_f64() < REFRESH_EVERY_S {
+                return Err(e.clone());
+            }
+        }
+        let start = Instant::now();
+        let result = self.refresh_now(force);
+        self.failed_refresh = match &result {
+            Err(e) if start.elapsed().as_secs_f64() >= SLOW_FAILURE_S => {
+                Some((Instant::now(), e.clone()))
+            }
+            _ => None,
+        };
+        result
+    }
+}
 
 /// True when the SQLite file is absent (it will be created), passes PRAGMA quick_check, or cannot be checked
 /// for a reason other than corruption: a file busy or locked by another hive process is in use, not broken,

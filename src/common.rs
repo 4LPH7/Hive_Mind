@@ -276,9 +276,7 @@ pub fn parse_toml_config(content: &str) -> HashMap<String, String> {
             if current_section.is_empty() {
                 map.insert(raw_k, val);
             } else {
-                let scoped_key = format!("{}{}", current_section, raw_k);
-                map.insert(scoped_key, val.clone());
-                map.entry(raw_k).or_insert(val);
+                map.insert(format!("{current_section}{raw_k}"), val);
             }
         }
     }
@@ -539,6 +537,11 @@ mod tests {
             map.get("llm.url").unwrap(),
             "http://127.0.0.1:20128/v1#anchor"
         );
+        // another section never sets a core key
+        let map = parse_toml_config("[model]\ndb = \"/other.sqlite\"\n[hive]\nvault = \"/v\"");
+        assert_eq!(map.get("db"), None);
+        assert_eq!(map.get("model.db").unwrap(), "/other.sqlite");
+        assert_eq!(map.get("vault").unwrap(), "/v");
     }
 
     #[test]

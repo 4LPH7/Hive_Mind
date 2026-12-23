@@ -65,6 +65,8 @@ pub struct Index {
     pub vault: PathBuf,
     pub conn: Connection,
     last_refresh: Option<Instant>,
+    /// A refresh that failed after a long wait (another process holds the lock): when it ended, and its error.
+    failed_refresh: Option<(Instant, String)>,
     /// Seconds the last vault walk took; refresh waits REFRESH_WALK_FACTOR times this (at least
     /// REFRESH_EVERY_S) before walking again.
     walk_cost_s: f64,
@@ -161,6 +163,7 @@ impl Index {
             vault: v,
             conn,
             last_refresh: None,
+            failed_refresh: None,
             walk_cost_s: 0.0,
             requested: Some(db),
             db_path: Some(used),
@@ -172,11 +175,13 @@ impl Index {
         let Some(req) = self.requested.clone() else {
             return Err("in-memory index cannot be recovered".into());
         };
+        // SQLite has just found damage, so the stamp of the last check is wrong
+        let _ = fs::remove_file(format!("{}.checked", req.display()));
         let (conn, used) = open_db(&req)?;
         Self::init_schema(&conn)?;
         self.conn = conn;
         self.db_path = Some(used);
-        self.last_refresh = None;
+        self.look_again();
         Ok(())
     }
 
@@ -199,6 +204,7 @@ impl Index {
             vault: PathBuf::from("."),
             conn,
             last_refresh: None,
+            failed_refresh: None,
             walk_cost_s: 0.0,
             requested: None,
             db_path: None,
@@ -212,7 +218,7 @@ impl Index {
         files
     }
 
-    pub fn refresh(&mut self, force: bool) -> Result<usize, String> {
+    fn refresh_now(&mut self, force: bool) -> Result<usize, String> {
         let now = Instant::now();
         if !force {
             if let Some(last) = self.last_refresh {
@@ -382,6 +388,7 @@ impl Index {
     /// The next `refresh` walks the vault, however short ago the last one did.
     pub fn look_again(&mut self) {
         self.last_refresh = None;
+        self.failed_refresh = None;
     }
 
     /// Embed every note without a vector for its current sha and model (new, changed, or indexed by a build

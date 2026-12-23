@@ -85,7 +85,8 @@ static VARIABLE: LazyLock<Regex> = LazyLock::new(|| {
 
 /// Whether `value`, found under `name`, is a secret and not something that stands in for one. `line` is the text from
 /// the value on, `loose` a name that prose has as well ("API key", a bold "**Token:**").
-fn is_value(name: &str, value: &str, line: &str, quoted: bool, loose: bool) -> bool {
+fn is_value(name: &str, value: &str, line: &str, quote: Option<char>, loose: bool) -> bool {
+    let quoted = quote.is_some();
     let name = name.to_lowercase();
     let min = if quoted { 6 } else { 8 };
     if value.chars().count() < min
@@ -106,7 +107,9 @@ fn is_value(name: &str, value: &str, line: &str, quoted: bool, loose: bool) -> b
     let mixed = value.contains(|c: char| c.is_ascii_digit())
         && value.contains(char::is_alphabetic)
         && !value.contains(['/', '\\']);
-    quoted || sure || mixed
+    // "Pass: `semantic` becomes the default": in prose a backtick marks code, it does not quote a password
+    let code = quote == Some('`') && short == Some("");
+    (quoted && !code) || sure || mixed
 }
 
 /// Where the secrets in `text` are, by position. Finding and scrubbing both go by this, so they always agree.
@@ -153,7 +156,7 @@ pub fn find(text: &str) -> Vec<Range<usize>> {
             line.matches('`').count() % 2 == 1
         };
         at = start;
-        if !closes && is_value(&cap[1], value, line, quote.is_some(), loose) {
+        if !closes && is_value(&cap[1], value, line, quote, loose) {
             at += bare(rest.split(ends).next().unwrap_or_default());
             found.push(start..at);
         }
@@ -202,6 +205,7 @@ mod tests {
             "spring.mail.pass=correcthorse".into(),
             "passwd: hunter2hunter2".into(),
             "pass: hunter2hunter2".into(),
+            "pass: `hunter2hunter2`".into(),
             r#"auth: { user: "me", pass: "correcthorse" }"#.into(),
             "Server=db;Uid=sa;Pwd=hunter2hunter2;".into(),
             "**Password:** hunter2hunter2".into(),
@@ -291,6 +295,7 @@ mod tests {
             "token=$HOME/.hive/token",
             "token = $env:GITHUB_TOKEN",
             "First pass: implement the parser",
+            "Pass: `semantic` becomes a default feature. Fail: it stays opt-in.",
             "Second pass: src/ace.rs:218 fixed",
             "cat /etc/passwd: permission denied",
             "PWD=/home/me/projects/hive2",

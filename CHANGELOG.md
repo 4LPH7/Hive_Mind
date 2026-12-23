@@ -5,6 +5,17 @@ All notable changes to `ai-hive` will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Fixed
+- Lessons without a state record keep their place in a full playbook until you run `hive ace approve`. The first new lesson
+  after the update to 3.0.0 would have deleted one of them.
+- While another process holds the index, a request waits for it once instead of once per search.
+- An index that SQLite reports as damaged is rebuilt even when its last check had passed.
+- "Pass: `name`" in a note is no longer taken for a password.
+- A key in another section of `config.toml` no longer sets `vault`, `projects`, `db` or `ledger`. They belong at the top or
+  under `[hive]`.
+
 ## [3.0.0] - 2026-12-23
 
 Fixes from a full review of 2.15.1, each with a regression test, and two new tools for agents. A command and a tool are
