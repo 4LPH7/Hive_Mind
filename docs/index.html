@@ -3,99 +3,205 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Hive Mind · Local memory for coding agents</title>
-<meta name="description" content="Choose your Windows install folders and build a Hive setup command for your coding agents.">
-<style>
-*{box-sizing:border-box}
-:root{color-scheme:dark;--line:#302941;--violet:#c4abff;--muted:#b5aec8}
-body{margin:0;background:#050507 radial-gradient(ellipse 70% 600px at 70% 420px,#211438,transparent) no-repeat;color:#f4f1fc;font:16px/1.55 system-ui,sans-serif}
-main,nav,footer{width:min(1120px,92%);margin:auto}
-a{color:var(--violet);text-underline-offset:4px}
-nav,footer,.actions,.row{display:flex;align-items:center;gap:20px;flex-wrap:wrap}
-nav,footer{padding:24px 0;font-size:14px}
-nav a{text-decoration:none;color:var(--muted)}
-strong{margin-right:auto;letter-spacing:.1em;color:#fff}
-strong span{color:var(--violet);font-size:22px;vertical-align:middle}
-img{width:100%;display:block;border-radius:18px}
-.actions{margin:24px 0 45px;justify-content:center}
-button,.cta{font:inherit;font-weight:650;text-decoration:none;border:1px solid #53426f;background:#1b142b;color:#eee5ff;border-radius:9px;padding:11px 18px;cursor:pointer}
-.cta,button{background:#cab4ff;color:#170b2b;border-color:transparent}
-a:hover,button:hover{filter:brightness(1.2);text-decoration:underline}
-#configure{border-top:1px solid var(--line);padding:36px 0;display:grid;grid-template-columns:1.2fr 1fr;gap:5%}
-small{font:600 12px/1.6 monospace;letter-spacing:.12em;color:var(--violet)}
-h1,h2{line-height:1.15;letter-spacing:-.035em;margin:10px 0}
-h1{font-size:clamp(30px,4vw,44px)}
-p,li,footer{color:var(--muted)}
-label{display:block;font-size:14px;font-weight:550}
-input{accent-color:#b99bff}
-input[type=text]{width:100%;font:14px monospace;background:#0e0c15;color:white;padding:12px;border:1px solid #443855;border-radius:7px;margin:5px 0 14px}
-fieldset{border:0;padding:0;margin:8px 0 18px}
-legend{padding:0;margin-bottom:10px}
-.row{gap:9px}
-.row label{background:#14101e;border:1px solid var(--line);padding:7px 10px;border-radius:8px;cursor:pointer}
-.row label:has(:checked){background:#2c1e47;border-color:#9972de}
-aside{align-self:start;background:#100e18;border:1px solid #3c3050;padding:clamp(16px,3vw,30px);border-radius:16px}
-code{display:block;overflow-wrap:anywhere;padding:16px;background:#060509;border-radius:9px;color:#ddcaff;font:14px/1.7 monospace;margin:18px 0}
-li{margin-bottom:10px}
-ol{padding-left:20px}
-footer{border-top:1px solid var(--line)}
-@media(max-width:760px){#configure{grid-template-columns:1fr;gap:24px}nav,.actions{gap:12px}.actions{margin-bottom:24px}.cta,.actions a{text-align:center;width:100%}nav{font-size:13px}}
-</style>
+<title>Hive Mind: one memory for all your coding agents</title>
+<meta name="description" content="Claude Code, Codex, Antigravity, Cursor and other coding agents share one memory: plain Markdown notes in a folder on your Windows PC.">
+<meta name="theme-color" content="#000000">
+<link rel="icon" href="favicon.svg">
+<link rel="preload" href="fonts/erica-one.woff" as="font" type="font/woff" crossorigin>
+<link rel="stylesheet" href="site.css">
 </head>
 <body>
-<nav><strong><span>⬡</span> HIVE MIND</strong><a href="#configure">Setup</a><a href="playground/">Playground</a><a href="https://github.com/4LPH7/Hive_Mind">GitHub ↗</a></nav>
-<main>
-<img src="https://raw.githubusercontent.com/4LPH7/Hive_Mind/main/assets/readme/hero.svg" alt="Hive Mind. One shared memory for your coding agents.">
-<div class="actions"><a class="cta" href="https://github.com/4LPH7/Hive_Mind/releases/download/v3.0.0/hive-3.0.0-x86_64-pc-windows-msvc.exe">↓ Download for Windows x64</a><a href="#configure">Customize npx setup</a><a href="https://github.com/4LPH7/Hive_Mind/blob/main/docs/setup.md#linux-and-macos">Linux &amp; macOS: help wanted</a></div>
-<section id="configure"><form id="builder">
-<small>HIVE 3.0.0 &nbsp; / &nbsp; WINDOWS X64</small>
-<h1>Choose your setup</h1>
-<p>Give your agents the same local Markdown notes. Leave paths blank to use your current settings or the defaults shown. Your choices stay in this tab.</p>
-<label>Install folder<input type="text" name="install-dir" placeholder="~\.local\share\hive\bin"></label>
-<label>Notes vault<input type="text" name="vault" placeholder="~\Documents\Vault"></label>
-<label>Projects folder<input type="text" name="projects" placeholder="~\Projects"></label>
-<fieldset><legend>Export connection guides</legend><div class="row" id="clients"></div></fieldset>
-<label><input type="checkbox" id="demo"> Add a demo note about SQLite</label>
-</form>
-<aside><small>POWERSHELL &nbsp; / &nbsp; NODE.JS + NPM</small>
-<h2>Your install command</h2>
-<code id="command"></code>
-<button type="button" id="copy">Copy command</button>
-<p id="feedback" role="status"></p>
-<h2>Connect your agents</h2>
-<ol><li>Run the command in PowerShell. A plain npx launch opens the wizard. Custom options run in the terminal.</li>
-<li>Merge settings from the terminal or <b>hive-connections.txt</b> into each selected client. Hive leaves your client files alone.</li>
-<li>Restart each client and ask it to call <b>hive_status</b>. Check that the vault paths match.</li></ol>
-<a href="https://github.com/4LPH7/Hive_Mind/blob/main/docs/setup.md#agent-profiles">Client guides and troubleshooting →</a>
-</aside></section>
+<a class="skip" href="#main">Skip to content</a>
+<header class="hero">
+  <canvas id="creature" aria-hidden="true"></canvas>
+  <nav aria-label="Main"><span class="name">Hive Mind</span><a href="#install">Install</a><a href="#doubt">Rules</a><a href="playground/">Playground</a><a href="https://github.com/4LPH7/Hive_Mind">GitHub</a></nav>
+  <h1><span>Codex already knows what Claude learned</span></h1>
+  <div class="pitch">
+    <p>Hive Mind gives your coding agents one shared memory: plain notes in a folder on your PC. Each agent reads it first and adds what it finds out.</p>
+    <a class="get" href="https://github.com/4LPH7/Hive_Mind/releases/download/v3.0.0/hive-3.0.0-x86_64-pc-windows-msvc.exe">Download for Windows</a>
+    <p class="small">6&nbsp;MB. No account, no administrator rights.</p>
+  </div>
+  <fieldset class="hosts" id="hosts">
+    <legend>Open any agent</legend>
+    <label><input type="radio" name="host" value="claude"><span>Claude Code</span></label>
+    <label><input type="radio" name="host" value="codex" checked><span>Codex</span></label>
+    <label><input type="radio" name="host" value="antigravity"><span>Antigravity</span></label>
+    <label><input type="radio" name="host" value="cursor"><span>Cursor</span></label>
+    <label><input type="radio" name="host" value="vscode"><span>VS Code</span></label>
+    <label><input type="radio" name="host" value="zed"><span>Zed</span></label>
+  </fieldset>
+  <figure class="carry">
+    <figcaption aria-live="polite"><span id="who">Codex</span> gets this before it starts</figcaption>
+    <pre>DEAD_END src/pool.rs (claude, w=1.00): A bigger connection pool does not stop the login timeout. auth.rs keeps the lock while it sends the mail.</pre>
+  </figure>
+</header>
+
+<main id="main">
+<section class="folder" aria-labelledby="folder-title">
+  <div class="say">
+    <h2 id="folder-title">The memory is a folder you own</h2>
+    <p>Every note is a Markdown file. Read it in Obsidian or any editor, keep it in git, and delete what is wrong. Through Hive, agents can leave a proposal in the inbox. They cannot change or delete a note.</p>
+    <p>Hive itself never goes online. Your agent does: it sends what it reads to its model, as it does with your code.</p>
+  </div>
+  <pre class="tree" role="group" aria-label="The folders of a vault, with four notes to open">vault
+  _meta
+  inbox
+  journal
+    <b data-note="day">2026-12-22.md</b>
+  projects
+    shop
+      <b data-note="memory">_memory.md</b>
+      <b data-note="playbook">playbook.md</b>
+      adrs
+        <b data-note="adr">0001-postgres.md</b></pre>
+  <figure class="paper">
+    <pre id="paper"># shop - project memory
+
+## What it is
+Web shop for a bike store. Rust API, Postgres, one server.
+
+## Current status
+Checkout works. Logins time out when many people sign in at once.
+
+## Next steps
+1. Fix the login timeout.</pre>
+    <figcaption>A sample project, as Hive reads it</figcaption>
+  </figure>
+  <template id="notes">
+<pre data-note="day"># 2026-12-22
+
+## 14:20 claude - shop | fix
+- Logins time out when many people sign in at once.
+- A bigger connection pool did not help. Put it back.
+- auth.rs keeps the session lock while it sends the mail.
+
+## 16:05 codex - shop | fix
+- Mail goes into a queue now, after the lock is gone.
+- Not checked yet with real traffic.</pre>
+<pre data-note="playbook"># Playbook: shop
+
+## pitfalls
+- [pit-00001] seen=3 helpful=0 harmful=0 :: Never send mail while `auth.rs` holds the session lock: queue it and send it after the lock is gone.
+
+## commands
+- [cmd-00001] seen=1 helpful=0 harmful=0 :: Run `cargo test login` with 50 users to see the timeout.</pre>
+<pre data-note="adr"># 0001 - Postgres for orders
+
+## Context
+Orders and stock must change together.
+
+## Decision
+One Postgres database on the shop server.
+
+## Consequences
+One backup to keep. Moving to a second server needs a new decision.</pre>
+  </template>
+</section>
+
+<section class="doubt" id="doubt" aria-labelledby="doubt-title">
+  <div class="fade">
+    <canvas aria-hidden="true"></canvas>
+    <ol aria-label="How much a dead end still counts, by age">
+      <li data-weight="1" style="--w:1"><b>New</b> counts 1.00</li>
+      <li data-weight="0.5" style="--w:.5"><b>1 day old</b> counts 0.50</li>
+      <li data-weight="0.25" style="--w:.25"><b>2 days old</b> counts 0.25</li>
+      <li data-weight="0" style="--w:0"><b>3 days old</b> gone</li>
+    </ol>
+  </div>
+  <div class="say">
+    <h2 id="doubt-title">It doubts what agents tell it</h2>
+    <p>A dead end loses half its weight every day. After three days no agent sees it any more, so an old warning cannot block a fix that works by now.</p>
+  </div>
+  <div class="backing">
+    <h3>A lesson needs backing from other sessions</h3>
+    <p>The first agent to write it down proves nothing yet. This is what Hive shows for one lesson, session by session.</p>
+    <p><a href="playground/">Try both rules yourself</a></p>
+    <div class="proof">
+      <pre>Never send mail while `auth.rs` holds the session lock: queue it and send it after the lock is gone.</pre>
+      <dl>
+        <div><dt>Claude Code writes it down</dt><dd><code>UNVERIFIED</code></dd></div>
+        <div><dt>Codex finds the same</dt><dd><code>UNVERIFIED</code></dd></div>
+        <div><dt>Antigravity finds the same</dt><dd>The label is gone, and every agent sees it first.</dd></div>
+      </dl>
+    </div>
+  </div>
+</section>
+
+<section class="install" id="install" aria-labelledby="install-title">
+  <div class="steps">
+    <h2 id="install-title">Install Hive Mind</h2>
+    <ol>
+      <li>Download it and double-click it. Choose a folder for your notes and the folder your code is in.</li>
+      <li>Copy the entry Hive shows you into your agent's settings.</li>
+      <li>Restart the agent and ask it to call <code>hive_status</code>.</li>
+    </ol>
+    <a class="get" href="https://github.com/4LPH7/Hive_Mind/releases/download/v3.0.0/hive-3.0.0-x86_64-pc-windows-msvc.exe">Download for Windows</a>
+    <p>Windows may warn you, because the file has no Microsoft certificate. <a href="https://github.com/4LPH7/Hive_Mind/blob/main/docs/setup.md#verify-a-download">Check where it comes from</a> first. For help with one agent, see the <a href="https://github.com/4LPH7/Hive_Mind/blob/main/docs/setup.md#agent-profiles">setup guide</a>.</p>
+  </div>
+  <form id="builder">
+    <h3>Or build one command</h3>
+    <p>For PowerShell, with Node.js installed. An empty field keeps your current setting or the default.</p>
+    <label>Install folder<input type="text" name="install-dir" placeholder="~\.local\share\hive\bin" spellcheck="false" autocomplete="off"></label>
+    <label>Notes folder<input type="text" name="vault" placeholder="~\Documents\Vault" spellcheck="false" autocomplete="off"></label>
+    <label>Projects folder<input type="text" name="projects" placeholder="~\Projects" spellcheck="false" autocomplete="off"></label>
+    <fieldset><legend>Write a guide for these agents</legend><div class="picks" id="clients"></div></fieldset>
+    <label class="tick"><input type="checkbox" id="demo"><span>Add a demo note</span></label>
+    <pre id="command" role="group" tabindex="0" aria-label="Your install command"></pre>
+    <button class="act" type="button" id="copy">Copy command</button>
+    <p id="feedback" role="status"></p>
+  </form>
+  <canvas id="floor" aria-hidden="true"></canvas>
+</section>
 </main>
-<footer><strong>HIVE MIND</strong><a href="https://github.com/4LPH7/Hive_Mind/releases">Releases</a><a href="https://github.com/4LPH7/Hive_Mind/blob/main/docs/setup.md#uninstall">Uninstall</a></footer>
+
+<footer>
+  <h2>What it cannot do</h2>
+  <ul>
+    <li>Run on Linux or macOS out of the box. The code builds there, and <a href="https://github.com/4LPH7/Hive_Mind/blob/main/docs/setup.md#linux-and-macos">contributors are welcome</a>.</li>
+    <li>Stop a program that runs with your rights, or a model that follows a planted instruction anyway.</li>
+    <li>Recognise every secret. Keep keys out of your notes.</li>
+  </ul>
+  <nav aria-label="More"><a href="https://github.com/4LPH7/Hive_Mind/blob/main/docs/setup.md">Setup guide</a><a href="https://github.com/4LPH7/Hive_Mind/blob/main/docs/commands.md">Tools and commands</a><a href="https://github.com/4LPH7/Hive_Mind/blob/main/SECURITY.md">Security</a><a href="https://github.com/4LPH7/Hive_Mind/releases">Releases</a><a href="https://github.com/4LPH7/Hive_Mind/blob/main/docs/setup.md#uninstall">Uninstall</a><a href="https://github.com/4LPH7/Hive_Mind">GitHub</a></nav>
+  <p>Hive Mind is an independent, source-available project. It is not affiliated with or endorsed by Anthropic, OpenAI, Google, Microsoft, Anysphere, Zed Industries or Obsidian. Product names belong to their owners.</p>
+</footer>
+
 <script>
 const byId=id=>document.getElementById(id);
 const builder=byId('builder'), copy=byId('copy'), command=byId('command'), feedback=byId('feedback');
 for(const [id,name] of Object.entries({claude:'Claude Code',codex:'Codex',antigravity:'Antigravity',cursor:'Cursor',vscode:'VS Code',copilot:'Copilot CLI',devin:'Devin',zed:'Zed',opencode:'OpenCode',kiro:'Kiro',junie:'Junie',trae:'TRAE',stdio:'Other stdio'})){
- const label=document.createElement('label'),box=document.createElement('input');
- box.type='checkbox';box.value=id;box.name='agent';label.append(box,' '+name);byId('clients').append(label);
+ const label=document.createElement('label'),box=document.createElement('input'),text=document.createElement('span');
+ label.className='tick';box.type='checkbox';box.value=id;box.name='agent';text.textContent=name;label.append(box,text);byId('clients').append(label);
 }
 function update(){
  const args=[];
  feedback.textContent='';copy.disabled=false;
+ let wrong=null;
  for(const input of builder.querySelectorAll('[type=text]')){
-  const path=input.value.trim();
-  if(!path)continue;
-  if(!/^[a-z]:[\\/]/i.test(path)||/["<>|?*\x00-\x1f\u2018-\u201b]/.test(path)){
-   feedback.textContent='Enter a full Windows path such as D:\\Hive.';command.textContent='';copy.disabled=true;return;
-  }
-  args.push('--'+input.name,"'"+path.replaceAll("'","''")+"'");
+  const path=input.value.trim(),bad=Boolean(path)&&(!/^[a-z]:[\\/]/i.test(path)||/["<>|?*\x00-\x1f\u2018-\u201b]/.test(path));
+  input.setAttribute('aria-invalid',bad);
+  if(bad)wrong??=input;
+  else if(path)args.push('--'+input.name,"'"+path.replaceAll("'","''")+"'");
  }
+ if(wrong){feedback.textContent='Enter a full Windows path such as D:\\Hive.';command.textContent='';copy.disabled=true;return}
  const agents=new FormData(builder).getAll('agent');
  if(agents.length)args.push('--agents',agents.join(','));
  if(byId('demo').checked)args.push('--demo');
  command.textContent='npx --yes https://github.com/4LPH7/Hive_Mind/releases/download/v3.0.0/hive-setup.tgz'+(args.length?' install '+args.join(' '):'');
 }
+// the files in the tree open in the sheet beside it
+const paper=byId('paper'), notes={memory:paper.textContent};
+for(const pre of byId('notes').content.querySelectorAll('pre'))notes[pre.dataset.note]=pre.textContent;
+const files=[...document.querySelectorAll('.tree b')].map(b=>{const f=document.createElement('button');f.type='button';f.textContent=b.textContent;f.dataset.note=b.dataset.note;f.setAttribute('aria-controls','paper');b.replaceWith(f);return f});
+function show(file){for(const f of files)f.setAttribute('aria-pressed',f===file);paper.textContent=notes[file.dataset.note]}
+for(const f of files)f.onclick=()=>show(f);
+show(files.find(f=>f.dataset.note==='memory'));
+paper.setAttribute('aria-live','polite');
 builder.oninput=update;
 builder.onsubmit=e=>e.preventDefault();
-copy.onclick=async()=>{try{await navigator.clipboard.writeText(command.textContent);feedback.textContent='Copied to clipboard.'}catch{feedback.textContent='Select the command and copy it manually.'}};
+copy.onclick=async()=>{try{await navigator.clipboard.writeText(command.textContent);feedback.textContent='Copied. Paste it into PowerShell.'}catch{feedback.textContent='Select the command and copy it yourself.'}};
 update();
 </script>
-</body></html>
+<script src="ink.js"></script>
+<script src="creature.js"></script>
+</body>
+</html>
