@@ -1,6 +1,6 @@
 name: release
 
-# Push a tag `v<version>`: this tests the commit, builds hive from it on every platform, signs which commit and workflow
+# Push a tag `v<version>`: this tests the commit, builds hive for Windows from it, signs which commit and workflow
 # each file came from, and puts the files into a draft release. A person reads the draft and publishes it.
 # Started by hand it does the same without the last step, as a rehearsal.
 on:
@@ -38,21 +38,14 @@ jobs:
     uses: ./.github/workflows/tests.yml
 
   build:
-    name: build (${{ matrix.target }})
+    name: build (windows)
     needs: [version, tests]
-    runs-on: ${{ matrix.os }}
+    runs-on: windows-latest
     timeout-minutes: 45
     permissions:
       contents: read
-    strategy:
-      matrix:
-        include:
-          - { target: x86_64-pc-windows-msvc, os: windows-latest }
-          - { target: x86_64-unknown-linux-musl, os: ubuntu-latest }
-          - { target: aarch64-apple-darwin, os: macos-latest }
     env:
-      TARGET: ${{ matrix.target }}
-      VERSION: ${{ needs.version.outputs.version }}
+      TARGET: x86_64-pc-windows-msvc
     defaults:
       run:
         shell: bash
@@ -61,28 +54,15 @@ jobs:
         with:
           persist-credentials: false
       - run: rustup toolchain install stable --profile minimal --no-self-update --target "$TARGET"
-      - name: C compiler for a static Linux binary (it runs on every distribution)
-        if: runner.os == 'Linux'
-        run: sudo apt-get update -q && sudo apt-get install -y -q musl-tools
       - run: cargo test --locked --target "$TARGET"
       - run: cargo build --release --locked --target "$TARGET"
-      - name: Pack for Windows (the executable and the npx package)
-        if: runner.os == 'Windows'
+      - name: Pack the executable and the npx package
         run: |
           node scripts/pack-setup.cjs "target/$TARGET/release"
           mkdir dist && cp "target/$TARGET/release"/hive-*.exe* "target/$TARGET/release"/hive-setup.tgz* dist/
-      - name: Pack for Linux and macOS
-        if: runner.os != 'Windows'
-        run: |
-          built=$("target/$TARGET/release/hive" --version)
-          [ "$built" = "hive $VERSION+$(git rev-parse --short=8 HEAD)" ] || { echo "::error::This binary is $built"; exit 1; }
-          name="hive-$VERSION-$TARGET"
-          mkdir -p "dist/$name" && cp "target/$TARGET/release/hive" LICENSE "dist/$name/"
-          cd dist && tar -czf "$name.tar.gz" "$name" && rm -r "$name"
-          shasum -a 256 "$name.tar.gz" > "$name.tar.gz.sha256"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: hive-${{ matrix.target }}
+          name: hive-windows
           path: dist/*
           if-no-files-found: error
 

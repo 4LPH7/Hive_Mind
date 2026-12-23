@@ -108,6 +108,6 @@ Configuration precedence is CLI flags, environment variables, the first `config.
 
 ## Releases
 
-A tag `v<version>` starts `.github/workflows/release.yml`. It runs the tests, builds for Windows x64, Linux x64 and macOS (Apple silicon), signs which commit each file came from, and makes a draft that a person publishes. See [how to verify a download](setup.md#verify-a-download).
+A tag `v<version>` starts `.github/workflows/release.yml`. It runs the tests, builds for Windows x64, signs which commit each file came from, and makes a draft that a person publishes. See [how to verify a download](setup.md#verify-a-download).
 
 See the [changelog](../CHANGELOG.md) for release history and [Tools and commands](commands.md) for the current features.

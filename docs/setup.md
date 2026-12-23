@@ -38,7 +38,7 @@ $hive = "$HOME\.local\share\hive\bin\hive.exe"
 ```
 
 Use the installed path in place of `hive` in the examples below. The agent runs `serve` over stdio.
-There are also downloads for [Linux and macOS](#linux-and-macos).
+For other systems see [Linux and macOS](#linux-and-macos).
 
 ### Agent profiles
 
@@ -91,21 +91,12 @@ version and executable path. A client configured with an absolute path ignores c
 
 ## Linux and macOS
 
-Since 3.0.0 there is a download for Linux x64 (a static binary, so any distribution works) and for macOS on Apple silicon.
-[Check the file](#verify-a-download), then run this in the download folder:
+Hive is made for Windows, and there are no downloads for other systems. The code still builds and its tests run on Linux
+and macOS in CI, but nobody looks after either one. [Build from source](#build-and-verify), then run
+`./target/release/hive install --help` for the setup flags.
 
-```sh
-tar -xzf hive-*.tar.gz
-./hive-*/hive install --vault "$HOME/Notes" --projects "$HOME/Code" --agents claude,codex
-```
-
-`install` copies Hive to `~/.local/share/hive/bin` and prints the settings for your agents. It takes the same flags as
-[on Windows](#windows-installation). To upgrade, run `install` from the new download. To remove Hive, run
-`~/.local/share/hive/bin/hive uninstall`. Notes and settings stay.
-
-If macOS refuses a file you got with a browser, remove the browser's mark with
-`xattr -d com.apple.quarantine hive-*.tar.gz` and unpack it again. On Intel Macs and ARM Linux,
-[build from source](#build-and-verify).
+**Contributors are welcome.** Fixes, packaging and a release build for your system are all useful. Open an
+[issue](https://github.com/4LPH7/Hive_Mind/issues) first and say which system you can test on.
 
 ## Verify a download
 
@@ -117,11 +108,10 @@ gh attestation verify <file> --repo 4LPH7/Hive_Mind
 ```
 
 It fails for a file that this repository's workflow did not build. It says where a file comes from, not that the code has
-no bugs. The programs are not signed with a Microsoft or Apple certificate, so your system may still warn you.
+no bugs. The programs are not signed with a Microsoft certificate, so Windows may still warn you.
 
 Each file also has a `.sha256` next to it in the release. That finds a damaged download, but not a swapped one: whoever
-can replace the file can replace the checksum too. On Linux run `sha256sum -c <file>.sha256`, on macOS
-`shasum -a 256 -c <file>.sha256`, and on Windows, before you rename the file, this in PowerShell:
+can replace the file can replace the checksum too. Before you rename the file, run this in PowerShell:
 
 ```powershell
 $file = "hive-3.0.0-x86_64-pc-windows-msvc.exe"
@@ -279,7 +269,7 @@ Register the absolute path to the built `hive` binary as an MCP server with the 
 - [Codex MCP](../examples/codex-config.toml)
 - [Antigravity MCP](../examples/antigravity-mcp_config.json)
 
-See the [agent profiles](#agent-profiles) for where to put each entry. For Claude Code, `claude mcp add hive -- <path> serve`
+See the [agent profiles](#agent-profiles) for where to put each entry. For Claude Code, `claude mcp add --scope user hive -- <path> serve`
 does the same.
 On Unix replace the Windows example path with the full path from `realpath target/release/hive`
 or your installed binary. Restart the client and confirm it can call `hive_status`.

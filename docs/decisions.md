@@ -31,7 +31,7 @@ trade-offs remain in the [changelog](../CHANGELOG.md).
 | Scale through cheap fixes: bulk FTS deletes, a walk-cost refresh throttle, one cached graph per server, capped hub expansion | File watcher, background daemon, interned graph ids | Measured on a 20k-note vault and a 300k-node graph, these removed every multi-second call without a new dependency |
 | Releases are versioned folders with a SHA-stamped binary and a manifest; clients use `HIVE_BIN` | Serve `target/release` | A build that cargo overwrites cannot be traced or rolled back |
 | GitHub Actions builds the release files from the tag and signs which commit they came from; a person publishes the draft | Build on one computer and upload by hand | Nobody could check that a file was built from the public source |
-| The Linux binary is static (musl) | Build on the oldest Ubuntu that GitHub offers | It runs on every distribution, and measured about as fast |
+| Windows is the supported platform. Linux and macOS still run in CI, but a failure there blocks nothing | Support all three | One maintainer, who has only Windows. Contributors can take on the others |
 | Personal retrieval questions stay outside the public repository; the public set in `tests/fixtures` is made up | Publish private project queries | Anyone can repeat the public set, and no private data is exposed |
 | Config precedence is CLI, environment, TOML, portable defaults | Prefer developer-machine paths | A clone should work without inheriting the author's directory layout |
 
@@ -41,7 +41,7 @@ trade-offs remain in the [changelog](../CHANGELOG.md).
 |---|---|
 | Automatic graph refresh after commits | Stale graph warnings repeatedly interrupt work (graphify's own `graphify hook install` covers one repository) |
 | A lint check for notes that name changed or deleted code | A decision becomes misleading because the referenced code changed |
-| Release binaries for Intel Macs and ARM Linux | Users ask for them; until then they build from source |
+| Downloads for Linux and macOS | A contributor who can test on that system looks after them |
 | Clients that call the release binary directly instead of the Python launchers | A broken development checkout takes every client down |
 | Interned graph ids to cut memory | A real repository's graph passes about 100k symbols (a 300k-node graph takes about 750 MB per server) |
 | A failure-loop guard (redirect a turn that keeps failing), as in [TokenEconomizer](https://github.com/microsoft/TokenEconomizer) | A transcript replay shows real loops in at least ~1 of 100 turns. On 2,958 real Claude Code turns (12,183 shell calls, 907 failures) the same command failed the same way 3 times in a turn 0 times, and a looser rule found 1 real loop; a guard would need a hook on every shell call |

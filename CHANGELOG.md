@@ -52,6 +52,8 @@ new `PostToolUse` entry it gets no ACE checkpoints. Antigravity and VS Code read
   loses a conflict is not hidden. The performance table is measured again.
 - The README fits on one page. All tools and commands are in `docs/commands.md`, measurements in `docs/performance.md`,
   and the safety model in `SECURITY.md`.
+- Windows is the supported platform. Linux and macOS build from source and need contributors: their CI results are shown,
+  but block nothing.
 - CI runs with a read-only token and actions pinned to a commit. It also tests macOS, the Windows installer and the
   5 ms limit for session start.
 
@@ -68,8 +70,7 @@ new `PostToolUse` entry it gets no ACE checkpoints. Antigravity and VS Code read
 - `hive_context` names every part that is missing from the pack and why, with the budget that would fit it.
 - Lint codes `unreadable`, `trust-file-damaged`, `lesson-id-twice`, `lesson-unrecorded`, `lesson-unread` and
   `link-outside-vault`.
-- Downloads for Linux x64 and macOS on Apple silicon. GitHub builds every release file from the tag and signs which
-  commit it came from. The setup guide says how to check that.
+- GitHub builds every release file from the tag and signs which commit it came from. The setup guide says how to check that.
 - `SECURITY.md`: how to report a problem, the safety model with the tests behind every row, and what hive does not
   protect against.
 - 50 public questions about 48 made-up notes to measure search, and `tools/bench_scale.py` to measure speed.
