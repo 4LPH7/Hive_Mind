@@ -95,6 +95,7 @@ new `PostToolUse` entry it gets no ACE checkpoints. Antigravity and VS Code read
 - The example vault's commit hook is executable. Git on Linux and macOS ignored it.
 
 ### Fixed
+- `hive uninstall` could not remove itself when Windows had started it by a short path such as `C:\Users\RUNNER~1`.
 - Codex sessions: cited lessons were not noticed, the ACE checkpoint never came, `HIVE_SNAPSHOT=1` saved nothing, and the
   Stop hook could answer in plain text, which Codex reports as an error.
 - `HOT_FILE` traces name the agent that left them. They all said `claude`.

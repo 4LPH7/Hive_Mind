@@ -8,7 +8,8 @@ if ([IO.File]::Exists($shortcut)) {
     }
 }
 if (![IO.File]::Exists($dest)) { return }
-if ($env:HIVE_SETUP_EXE -ne $dest) {
+# Both in full: Windows may have started this program by a short path such as C:\Users\RUNNER~1
+if ([IO.Path]::GetFullPath($env:HIVE_SETUP_EXE) -ne $dest) {
     [IO.File]::Delete($dest)
     return
 }
