@@ -75,15 +75,14 @@ pub fn context(cfg: HiveConfig, a: ContextArgs) -> Done {
 pub fn status(cfg: HiveConfig) -> Result<(), String> {
     println!("{}", ai_hive::common::config_summary(&cfg));
     let mut idx = Index::new(Some(cfg.vault), Some(cfg.db.clone()))?;
-    idx.refresh(false)?;
-    let total: i64 = idx
-        .conn
-        .query_row("SELECT count(*) FROM notes", [], |r| r.get(0))
-        .unwrap_or(0);
+    let health = ai_hive::health::check(&mut idx);
+    if let Some(e) = health.index_error {
+        return Err(e);
+    }
     println!(
         "vault {}: {} notes indexed ({})",
         idx.vault.display(),
-        total,
+        health.notes,
         cfg.db.display()
     );
     let active_work = idx.note("_meta/active-work.md").unwrap_or_else(|e| {
@@ -91,8 +90,12 @@ pub fn status(cfg: HiveConfig) -> Result<(), String> {
         None
     });
     let active_work = active_work.unwrap_or_default();
-    let waiting = ai_hive::mcp::open_proposals(&idx.vault).len();
-    if waiting > 0 {
+    if !health.unreadable.is_empty() {
+        let names = health.unreadable.join(", ");
+        println!("not indexed, because they are not UTF-8 text: {names}");
+    }
+    if health.waiting > 0 {
+        let waiting = health.waiting;
         println!("inbox: {waiting} notes that agents proposed wait for you to file or delete them");
     }
     for line in ai_hive::mcp::graph_coverage(&active_work, ai_hive::mcp::resolve_repo_graph) {

@@ -171,27 +171,28 @@ fn run_tool(idx: &mut Index, name: &str, args: &Value) -> Result<String, String>
             }
         }
         "hive_status" => {
-            // mtime/size check: a forced refresh re-read every note (7 s on a 20k-note vault)
-            let refreshed = idx.refresh(false);
+            let health = crate::health::check(idx);
             let mut lines = vec![format!("hive {SERVER_VERSION}")];
             if let Ok(exe) = std::env::current_exe() {
                 lines.push(format!("binary {}", exe.display()));
             }
-            let total: i64 = idx
-                .conn
-                .query_row("SELECT count(*) FROM notes", [], |r| r.get(0))
-                .unwrap_or(0);
             lines.push(format!(
                 "vault {}: {} notes indexed ({})",
                 idx.vault.display(),
-                total,
+                health.notes,
                 // the file actually opened: `serve --db`, or the `.recovered` sibling after corruption
                 idx.db_path
                     .as_deref()
                     .map_or("in-memory".into(), |p| p.display().to_string())
             ));
-            if let Err(e) = refreshed {
+            if let Some(e) = health.index_error {
                 lines.push(format!("index not refreshed, the count may be old: {e}"));
+            }
+            if !health.unreadable.is_empty() {
+                let count = health.unreadable.len();
+                lines.push(format!(
+                    "{count} notes are not UTF-8 text and cannot be searched"
+                ));
             }
             Ok(lines.join("\n"))
         }

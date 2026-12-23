@@ -5,6 +5,14 @@ All notable changes to `ai-hive` will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Added
+- `hive ui` opens a page in your browser: which agents use hive, the health of the vault and index, and every project with
+  the age of its memory. It listens on this PC only, needs the link that hive opens, changes nothing, and closes after 30
+  minutes without use.
+- `hive status` and `hive_status` name notes that no search finds because they are not UTF-8 text.
+
 ## [3.0.0] - 2026-12-23
 
 Fixes from a full review of 2.15.1, each with a regression test, and two new tools for agents. A command and a tool are

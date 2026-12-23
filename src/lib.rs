@@ -3,6 +3,7 @@
 pub const VERSION: &str = concat!(env!("CARGO_PKG_VERSION"), "+", env!("HIVE_GIT_SHA"));
 
 pub mod ace;
+pub mod agents;
 pub mod artifact;
 pub mod bench;
 pub mod chunk;
@@ -18,6 +19,7 @@ pub mod graph;
 pub mod graph_arch;
 pub mod graph_impact;
 pub mod graph_span;
+pub mod health;
 pub mod hooks;
 pub mod hygiene;
 pub mod index;
@@ -39,4 +41,5 @@ pub mod semantic;
 pub mod snapshot;
 pub mod tokens;
 pub mod trace;
+pub mod ui;
 pub mod vault_files;

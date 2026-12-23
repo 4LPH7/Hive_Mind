@@ -124,6 +124,12 @@ pub enum Commands {
     Graph(GraphArgs),
     /// Token-budgeted memory pack for a project
     Context(ContextArgs),
+    /// Open the Hive page in your browser: agents, vault health and projects. It listens on this PC only
+    Ui {
+        /// Print the link instead of opening the browser
+        #[arg(long)]
+        no_open: bool,
+    },
     /// Report index and graph freshness
     Status,
     /// Vault health against AGENTS.md rules

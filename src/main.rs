@@ -42,11 +42,16 @@ fn run() -> Done {
         Commands::Lint(a) => a.vault.as_deref(),
         _ => None,
     };
+    // the page also opens without a vault, to say what is wrong
+    if let Commands::Ui { no_open } = command {
+        let broken = preflight(&cfg, None).err();
+        return ai_hive::ui::run(cfg, broken, !no_open).map_err(Into::into);
+    }
     if let Err(e) = preflight(&cfg, vault_override) {
         return without_vault(&command, e);
     }
     match command {
-        Commands::Install { .. } | Commands::Uninstall => unreachable!(),
+        Commands::Install { .. } | Commands::Uninstall | Commands::Ui { .. } => unreachable!(),
         #[cfg(windows)]
         Commands::Setup => unreachable!(),
         Commands::Serve(a) => commands::serve(cfg, a),
