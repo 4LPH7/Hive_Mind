@@ -77,7 +77,7 @@ fn test_refuses_an_agent_that_lint_rejects() {
     let tmp = std::env::temp_dir().join(format!("hive-codex-agent-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&tmp);
     let rec = parse(REC).unwrap();
-    for bad in ["unknown", "cursor", ""] {
+    for bad in ["unknown", "Claude Code", ""] {
         let err = write(&tmp, &conn, "demo", &rec, bad, "s", "2026-11-25", 0).unwrap_err();
         assert!(err.contains("HIVE_AGENT"), "{err}");
     }

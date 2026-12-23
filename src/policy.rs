@@ -115,18 +115,34 @@ pub fn is_quarantined(rules: &[Rule], session: &str, agent: &str, ts: i64) -> bo
     rules.iter().any(|r| rule_matches(r, session, agent, ts))
 }
 
+/// One of the files that hold lessons. A note elsewhere may have the same name, and is a note like any other.
+pub fn is_playbook(rel: &str) -> bool {
+    let project = |folder: &str| {
+        folder
+            .strip_prefix("projects/")
+            .is_some_and(|p| !p.contains('/'))
+    };
+    rel.strip_suffix("/playbook.md")
+        .is_some_and(|folder| folder == "_meta" || project(folder))
+}
+
 /// The notes a rule can quarantine, with their kind: `inbox`, `codices` or, for all others, `notes`. A playbook is
 /// not one of them: its header names no author, and its lessons are judged one by one (`bullet_hidden`).
 pub fn note_files(vault: &Path) -> Vec<(&'static str, PathBuf)> {
     let files = crate::vault_files::walk(vault).files.into_iter();
-    let notes = files
-        .map(|(path, _)| path)
-        .filter(|p| p.extension().is_some_and(|x| x == "md") && !p.ends_with("playbook.md"));
-    notes
-        .map(|p| match p.strip_prefix(vault) {
-            Ok(rel) if rel.starts_with("inbox") => ("inbox", p),
-            Ok(rel) if rel.starts_with("codices") => ("codices", p),
-            _ => ("notes", p),
+    files
+        .filter_map(|(path, _)| {
+            let rel = path.strip_prefix(vault).unwrap_or(&path).to_string_lossy();
+            let rel = rel.replace('\\', "/");
+            if !rel.ends_with(".md") || is_playbook(&rel) {
+                return None;
+            }
+            let kind = match rel.split('/').next() {
+                Some("inbox") => "inbox",
+                Some("codices") => "codices",
+                _ => "notes",
+            };
+            Some((kind, path))
         })
         .collect()
 }
@@ -182,7 +198,7 @@ pub fn hiding_rule<'a>(
     updated: &str,
 ) -> Option<&'a Rule> {
     let (session, ts) = (source_session(source), date_ts(updated));
-    let mut covers = rules.iter().filter(|_| !rel_path.ends_with("playbook.md"));
+    let mut covers = rules.iter().filter(|_| !is_playbook(rel_path));
     covers.find(|r| rule_matches(r, &session, agent, ts))
 }
 
@@ -233,7 +249,7 @@ pub fn lesson_states(
 /// A playbook.md that still holds a quarantined bullet. Search quotes the file, so the whole file is hidden; its
 /// other lessons still reach agents through lesson selection.
 pub fn playbook_hidden(vault: &Path, rules: &[Rule], rel_path: &str) -> bool {
-    if rules.is_empty() || !rel_path.ends_with("playbook.md") {
+    if rules.is_empty() || !is_playbook(rel_path) {
         return false;
     }
     let path = vault.join(rel_path);

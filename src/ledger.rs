@@ -66,32 +66,14 @@ pub fn set_context(agent: Option<&str>, session_id: Option<&str>) {
     }
 }
 
-/// Map an MCP `clientInfo.name` or a transcript path to a stable agent label.
-/// Unknown hints become a sanitized short label instead of "unknown".
+/// The agent label for an MCP `clientInfo.name` or the path of a session file. A client hive does not know keeps its own
+/// name; an unknown path says nothing about the agent.
 pub fn agent_from_hint(hint: &str) -> Option<String> {
-    let h = hint.to_ascii_lowercase();
-    if h.trim().is_empty() {
-        return None;
+    match crate::clients::find(hint) {
+        Some(id) => Some(id.to_string()),
+        None if hint.contains(['/', '\\']) => None,
+        None => crate::clients::label(hint),
     }
-    if h.contains("claude") {
-        return Some("claude".into());
-    }
-    if h.contains("codex") {
-        return Some("codex".into());
-    }
-    if h.contains("antigravity") || h.contains("gemini") {
-        return Some("antigravity".into());
-    }
-    if h.contains('/') || h.contains('\\') {
-        return None; // an unrecognised path says nothing about the agent
-    }
-    let label: String = h
-        .chars()
-        .map(|c| if c.is_ascii_alphanumeric() { c } else { '-' })
-        .take(40)
-        .collect();
-    let label = label.trim_matches('-').to_string();
-    (!label.is_empty()).then_some(label)
 }
 
 /// One id per process: an MCP stdio server lives exactly as long as one agent session.
@@ -661,30 +643,12 @@ mod tests {
     }
 
     #[test]
-    fn test_agent_from_hint_maps_clients_and_paths() {
-        assert_eq!(agent_from_hint("claude-code").as_deref(), Some("claude"));
-        assert_eq!(
-            agent_from_hint(r"C:\Users\x\.claude\projects\a\s.jsonl").as_deref(),
-            Some("claude")
-        );
-        assert_eq!(
-            agent_from_hint("codex-mcp-client").as_deref(),
-            Some("codex")
-        );
-        assert_eq!(
-            agent_from_hint("Antigravity IDE").as_deref(),
-            Some("antigravity")
-        );
-        assert_eq!(
-            agent_from_hint("gemini-cli").as_deref(),
-            Some("antigravity")
-        );
-        assert_eq!(
-            agent_from_hint("Cursor Editor").as_deref(),
-            Some("cursor-editor")
-        );
-        assert_eq!(agent_from_hint("  "), None);
-        assert_eq!(agent_from_hint(r"C:\Temp\tmp1\t.jsonl"), None);
+    fn test_an_unknown_client_keeps_its_name_and_an_unknown_path_has_none() {
+        let agent = |hint: &str| agent_from_hint(hint);
+        assert_eq!(agent("Cursor Editor").as_deref(), Some("cursor"));
+        assert_eq!(agent("Goose Desktop").as_deref(), Some("goose-desktop"));
+        assert_eq!(agent("  "), None);
+        assert_eq!(agent(r"C:\Temp\tmp1\t.jsonl"), None);
     }
 
     #[test]

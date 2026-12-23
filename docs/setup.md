@@ -42,24 +42,34 @@ There are also downloads for [Linux and macOS](#linux-and-macos).
 
 ### Agent profiles
 
-One installation serves multiple clients. Pick any combination using `--agents` with comma-separated IDs
-or select names in the wizard. Hive writes the selected examples to `hive-connections.txt` in the install folder.
-A new export replaces that generated guide. With no selection, the CLI prints all examples without exporting.
-You can copy one entry at a time from the wizard. Keep existing entries when merging.
+One installation serves all your clients. Pick any of them with `--agents` and comma-separated IDs, or by name in the
+wizard. Hive writes the settings to `hive-connections.txt` in the install folder. A new export replaces that file. Without
+a selection, the command prints all of them and writes no file. The wizard can also copy one at a time.
 
-| ID | Where to use the settings |
-|---|---|
-| codex | `~/.codex/config.toml` |
-| cursor | [Cursor](https://cursor.com/docs/context/mcp) user file `~/.cursor/mcp.json` |
-| trae | [TRAE](https://www.trae.ai/ide) MCP settings. If your version uses form fields, enter name `hive`, transport `stdio`, installed executable and one argument `serve`. |
-| claude | Claude Code project `.mcp.json` |
-| antigravity | `~/.gemini/antigravity/mcp_config.json` |
-| vscode | [VS Code](https://code.visualstudio.com/docs/agents/reference/mcp-configuration) workspace `.vscode/mcp.json` uses `servers` |
-| stdio | Other clients supporting local MCP processes. Copy command and arguments into the client's own format. |
+Add the entry to the settings your client already has. Keep the others.
 
-Avoid committing personal paths to shared projects. Restart each agent and ask it to call `hive_status`.
-Compare the vault paths before sharing notes. Remote-only clients need a different transport.
-These are configuration examples. Availability and approval prompts depend on your installed client.
+| ID | Client | Where the settings go |
+|---|---|---|
+| `claude` | [Claude Code](https://code.claude.com/docs/en/mcp) | `.mcp.json` in your project. Claude Desktop takes the same entry in [`claude_desktop_config.json`](https://modelcontextprotocol.io/docs/develop/connect-local-servers) |
+| `codex` | [Codex](https://learn.chatgpt.com/docs/extend/mcp) | `~/.codex/config.toml` |
+| `antigravity` | [Antigravity](https://antigravity.google/docs/mcp), app, IDE and CLI | `~/.gemini/config/mcp_config.json` |
+| `cursor` | [Cursor](https://cursor.com/docs/mcp), now called Grok Build | `~/.cursor/mcp.json` |
+| `vscode` | [VS Code](https://code.visualstudio.com/docs/agents/reference/mcp-configuration) with Copilot | `~/.copilot/mcp-config.json` |
+| `copilot` | [GitHub Copilot CLI](https://docs.github.com/en/copilot/how-tos/copilot-cli/customize-copilot/add-mcp-servers) | The same file as VS Code |
+| `devin` | [Devin Desktop and CLI](https://docs.devin.ai/cli/extensibility/mcp/configuration), once Windsurf | `~/.config/devin/mcp_config.json`, on Windows `%APPDATA%\devin\mcp_config.json` |
+| `zed` | [Zed](https://zed.dev/docs/ai/mcp) | `~/.config/zed/settings.json`, on Windows `%APPDATA%\Zed\settings.json` |
+| `opencode` | [OpenCode 2](https://opencode.ai/docs/mcp-servers/) | `~/.config/opencode/opencode.json` |
+| `kiro` | [Kiro](https://kiro.dev/docs/mcp/configuration/) | `~/.kiro/settings/mcp.json` |
+| `junie` | [JetBrains Junie](https://junie.jetbrains.com/docs/junie-cli-mcp-configuration.html) | `~/.junie/mcp/mcp.json` |
+| `trae` | [TRAE](https://docs.trae.ai/ide/add-mcp-servers) | **Raw Config (JSON)** in its MCP settings, or `.trae/mcp.json` in a project |
+| `stdio` | Any other client that can start a local MCP server | Copy the command and its argument into the client's own format |
+
+Hive 2.15.1 knows only `codex`, `cursor`, `trae`, `claude`, `antigravity`, `vscode` and `stdio`, and prints outdated
+settings for Antigravity and VS Code.
+
+When a client's settings look different after an update, go by its own page, linked above. Avoid committing personal paths
+to shared projects. Restart each agent and ask it to call `hive_status`. Compare the vault paths before sharing notes.
+Clients that only connect to servers on the web need a different transport.
 
 ### Uninstall
 
@@ -247,7 +257,7 @@ vault/
 └── templates/
 ```
 
-Use the vault's `AGENTS.md` as the shared session protocol. `hive_context` reads project memory and matching notes; MCP does not write vault notes.
+Use the vault's `AGENTS.md` as the shared session protocol. `hive_context` reads project memory and matching notes. Over MCP hive changes no note. What agents propose lands in `inbox/` as `proposal-<date>-<title>.md`: move it into a project folder, or delete it. `hive status` says how many wait.
 
 Check the vault with `hive status` and `hive lint`. The Python launcher equivalents are `python -I hive.py status` and `python -I lint.py`.
 
@@ -294,17 +304,23 @@ project, use its folder name in lowercase, with hyphens for spaces. A second cli
 
 ## Optional session hooks
 
-The hook examples use the native `hive ace hook-start` and `hive ace hook-stop` commands. Replace `<absolute-path-to-hive>` with the built binary path:
+Copy the example for your client and replace `<absolute-path-to-hive>` with the path of the program:
 
-- [Claude Code hooks](../examples/claude-settings-hooks.json)
-- [Codex hooks](../examples/codex-hooks.json)
+- [Claude Code](../examples/claude-settings-hooks.json), into `~/.claude/settings.json`
+- [Codex](../examples/codex-hooks.json), into `~/.codex/hooks.json`. Codex runs new or changed hooks only after you trust
+  them on its `/hooks` screen
 
-Review and trust changed Codex hooks in Codex's `/hooks` screen before relying on them.
+| Hook | What it does |
+|---|---|
+| SessionStart | Adds the lessons that fit the project |
+| Stop | Notes which lessons the agent cited, and asks for an ACE checkpoint after 25 tool calls with an edit. `HIVE_ACE_DISABLE=1` turns off the question |
+| PostToolUse, Codex only | Tells Stop which tools ran and which files a patch touched, since Codex advises against reading its transcript. It runs in the background and stores no commands and no contents |
 
-SessionStart adds relevant playbook lessons. Stop asks for an ACE checkpoint after enough tool calls and edits; `HIVE_ACE_DISABLE=1` turns off that prompt.
+Codex does not tell hooks about patches that fail, so it leaves no `HOT_FILE` traces.
 
 The checkpoint runs the `hive-ace` skill, which proposes the [lessons](ace.md). Copy the folder
-[`skills/hive-ace`](../skills/hive-ace) to `~/.claude/skills/`, `~/.codex/skills/` or `~/.gemini/antigravity/skills/`.
+[`skills/hive-ace`](../skills/hive-ace) to `~/.claude/skills/` for Claude Code, and to `~/.agents/skills/` for Codex and
+Antigravity.
 
 ## Maintenance
 
@@ -314,10 +330,11 @@ The checkpoint runs the `hive-ace` skill, which proposes the [lessons](ace.md). 
 | Run tests and record the outcome for the learning loop | `hive ledger score-run -- cargo test` (or `python scripts/testcache.py run -- cargo test`) |
 | Check which binary, config and ledger a client uses | `hive --version`, then `hive status` |
 | Check the vault | `hive lint` |
+| Go through what agents proposed | `hive status` counts it. File or delete the notes in `inbox/` |
 | Measure the learning loop on a ledger copy | `hive replay` with `HIVE_LEDGER` and `HIVE_VAULT` pointed at copies |
 | Evaluate retrieval with your private question set | `hive eval [path/to/eval_golden.json]` |
 | Rehearse a release | Start the `release` workflow by hand in GitHub Actions: it tests, builds and packs, and drafts nothing |
-| Release | Set the version in `Cargo.toml` (then run `cargo check`, which updates `Cargo.lock`), `pyproject.toml` and the download links in the docs. Give the changelog section its number and push the tag `v<version>`. The `release` workflow makes a draft with all files. Read it, then publish it |
+| Release | Set the version in `Cargo.toml` (then run `cargo check`, which updates `Cargo.lock`), `pyproject.toml` and the download links in the docs, and add new clients to the list in `docs/index.html`. Give the changelog section its number and push the tag `v<version>`. The `release` workflow makes a draft with all files. Read it, then publish it |
 | Refresh a repository graph | `graphify update .` |
 
 `hive bench` force-refreshes the configured index before measuring. It updates the local disposable index, so expect a refresh when you run it.

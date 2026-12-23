@@ -2,7 +2,7 @@
 
 use super::RECOVERED_SUFFIX;
 use rusqlite::Connection;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -139,7 +139,7 @@ pub(crate) fn init_schema(conn: &Connection, schema: &str) -> Result<(), String>
 
 /// Bump when the project or title stored for a note is worked out differently. A key of its own beside `chunker`: an
 /// older hive on the same index reads only that one, so the two do not rebuild the index in turn.
-const FIELDS_VERSION: &str = "1";
+const FIELDS_VERSION: &str = "2";
 
 /// An index built by another chunker version (or before chunking), or with other note fields, is emptied once so the
 /// next refresh re-indexes every note with the current rules. The version lives in its own table instead of
@@ -183,6 +183,30 @@ pub(crate) fn ensure_chunker(conn: &Connection, version: &str) -> Result<(), Str
         let _ = conn.execute_batch("ROLLBACK");
     }
     done.map_err(e)
+}
+
+/// The pieces of a question to look up (`tokens::grams`): all of a short one, and of a long one those that stand in the
+/// fewest notes. They say most, and SQLite's ranking takes minutes for the thousands in a pasted page.
+pub(crate) fn rarest(conn: &Connection, grams: &HashSet<String>) -> Result<Vec<String>, String> {
+    const MAX_PIECES: usize = 64;
+    let mut pieces: Vec<(i64, &String)> = grams.iter().map(|g| (0, g)).collect();
+    if pieces.len() > MAX_PIECES {
+        let e = |e: rusqlite::Error| e.to_string();
+        conn.execute_batch(
+            "CREATE VIRTUAL TABLE IF NOT EXISTS temp.pieces USING fts5vocab(main, notes_fts, row)",
+        )
+        .map_err(e)?;
+        let mut notes = conn
+            .prepare("SELECT doc FROM temp.pieces WHERE term = ?1")
+            .map_err(e)?;
+        for p in &mut pieces {
+            p.0 = notes.query_row([p.1], |r| r.get(0)).unwrap_or(0);
+        }
+        pieces.retain(|p| p.0 > 0);
+    }
+    pieces.sort();
+    pieces.truncate(MAX_PIECES);
+    Ok(pieces.into_iter().map(|p| p.1.clone()).collect())
 }
 
 /// Every indexed note: path -> (mtime, size, sha256).

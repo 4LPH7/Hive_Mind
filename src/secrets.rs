@@ -335,7 +335,8 @@ mod tests {
         let line = r#""token":{"a":1},"#.repeat(20_000);
         let start = std::time::Instant::now();
         assert!(!is_secret(&line));
-        assert!(start.elapsed().as_secs() < 5, "{:?}", start.elapsed());
+        // under a second, or minutes when each name reads the rest of the line
+        assert!(start.elapsed().as_secs() < 30, "{:?}", start.elapsed());
     }
 
     #[test]

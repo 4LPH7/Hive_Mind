@@ -48,13 +48,15 @@ claude mcp add hive -- "$HOME/.local/share/hive/bin/hive.exe" serve
 ## Use it
 
 Each project gets a note, `projects/<project>/_memory.md` in your vault: what it is, where it stands, what is open. You or
-an agent write it, and the [vault manual](examples/vault/AGENTS.md) tells agents how. Agents read through five tools that
-cannot change anything:
+an agent write it, and the [vault manual](examples/vault/AGENTS.md) tells agents how. Agents get seven tools. None of them
+can change or delete a file of yours:
 
 | Tool | What an agent gets |
 |---|---|
 | `hive_context` | Call it first: the project's memory, decisions, lessons and warnings that fit the task, within a token budget |
 | `hive_search` | The notes that match a question |
+| `hive_note` | One note in full |
+| `hive_propose` | A place for what it found out: a new note in `inbox/`, marked as unreviewed until you file it |
 | `hive_graph` | Where code lives, what depends on it and what a change affects, from a [graphify](https://docs.graphify.com) graph |
 | `hive_status` | Which version, vault and index it is connected to |
 | `hive_lint` | What is wrong in the notes: dead links, stale memory, edited records, secrets |

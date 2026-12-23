@@ -445,7 +445,7 @@ pub fn tool_context(
                     // the playbook section, which labels unverified ones.
                     !h.path.starts_with("codices/")
                         && !h.path.ends_with("/_memory.md")
-                        && !h.path.ends_with("/playbook.md")
+                        && !crate::policy::is_playbook(&h.path)
                         && (h.project == slug || h.project.is_empty() || h.project == "global")
                 })
                 .collect();
@@ -454,10 +454,11 @@ pub fn tool_context(
                     .into_iter()
                     .map(|h| {
                         format!(
-                            "- {} ({}, age {}): {}",
+                            "- {} ({}, age {}{}): {}",
                             h.path,
                             h.agent,
                             note_age(&h.updated),
+                            unreviewed(&h.path),
                             h.snippet
                         )
                     })
@@ -624,6 +625,12 @@ pub fn resolve_repo_graph(slug: &str) -> Option<RepoGraph> {
 /// 1-based line of the first body line (after any frontmatter) holding a word that starts with a query
 /// content word; 1 when none does. A display locator only: it never affects ranking.
 pub fn hit_line(text: &str, query: &str) -> usize {
+    let pieces: HashSet<String> = crate::tokens::grams(query).into_iter().collect();
+    if !pieces.is_empty() {
+        if let Some((i, _)) = crate::tokens::best_part(text, &pieces) {
+            return i + 1;
+        }
+    }
     let all = crate::tokens::alnum_words(query, 2);
     let content: Vec<&String> = all
         .iter()
@@ -656,6 +663,14 @@ pub fn hit_line(text: &str, query: &str) -> usize {
         .map_or(1, |(i, _)| i + 1)
 }
 
+/// What a row adds about a note in `inbox/`: agents and tools put notes there, and the user has not filed it yet.
+pub fn unreviewed(path: &str) -> &'static str {
+    match path.starts_with("inbox/") {
+        true => ", unreviewed",
+        false => "",
+    }
+}
+
 /// hive_search concise rows: `- path:line (type) title`.
 pub fn search_concise(idx: &Index, hits: &[crate::index::Hit], query: &str) -> String {
     hits.iter()
@@ -663,7 +678,8 @@ pub fn search_concise(idx: &Index, hits: &[crate::index::Hit], query: &str) -> S
             let title: String = h.title.chars().take(80).collect();
             let text = idx.note(&h.path).ok().flatten().unwrap_or_default();
             let line = hit_line(&text, query);
-            format!("- {}:{} ({}) {}", h.path, line, h.r#type, title)
+            let mark = unreviewed(&h.path);
+            format!("- {}:{} ({}{mark}) {}", h.path, line, h.r#type, title)
         })
         .collect::<Vec<_>>()
         .join("\n")

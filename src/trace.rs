@@ -228,8 +228,7 @@ pub fn propose(
         for witness in witnesses {
             let (session, agent, at) = witness.map_err(|e| e.to_string())?;
             if !crate::policy::is_quarantined(&rules, &session, &agent, at) {
-                if crate::lint::ALLOWED_AGENT.contains(&agent.as_str())
-                    && (author.is_none() || session == t.session_id)
+                if crate::clients::is_agent(&agent) && (author.is_none() || session == t.session_id)
                 {
                     author = Some(agent);
                 }

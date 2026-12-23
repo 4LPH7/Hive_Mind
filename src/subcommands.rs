@@ -1,7 +1,7 @@
 //! The command line of `hive`: every command with its arguments and help text. `commands` holds what they do.
 
 use ai_hive::VERSION;
-use clap::{Args, Parser, Subcommand};
+use clap::{builder::PossibleValuesParser, Args, Parser, Subcommand};
 use std::path::PathBuf;
 
 #[derive(Subcommand)]
@@ -70,6 +70,8 @@ pub enum AceCommands {
     },
     /// SessionStart hook: reads the client's hook JSON on stdin (scope defaults to the cwd's project)
     HookStart { scope: Option<String> },
+    /// PostToolUse hook for Codex: notes the call for the Stop hook (hook JSON on stdin)
+    HookTool,
     /// Stop hook: hot-file traces and the ACE checkpoint decision (hook JSON on stdin)
     HookStop { scope: Option<String> },
 }
@@ -105,7 +107,7 @@ pub enum Commands {
         #[arg(long)]
         install_dir: Option<PathBuf>,
         /// Comma-separated client profiles to export beside Hive
-        #[arg(long, value_delimiter = ',', value_parser = ["codex","cursor","trae","claude","antigravity","vscode","stdio"])]
+        #[arg(long, value_delimiter = ',', value_parser = PossibleValuesParser::new(ai_hive::clients::ids()))]
         agents: Vec<String>,
     },
     /// Remove the per-user executable and shortcut, keeping all notes and settings

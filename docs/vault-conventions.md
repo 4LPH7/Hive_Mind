@@ -15,7 +15,7 @@ exists. `lint.py` enforces the parts that can be checked mechanically.
 | `projects/<slug>/adrs/NNNN-title.md` | One decision per file | Create; never rewrite; supersede | Decisions keep their original reasoning |
 | `projects/<slug>/playbook.md`, `_meta/playbook.md` | ACE lessons | Only via `ace.py apply` | Deterministic merges prevent context collapse |
 | `journal/YYYY-MM-DD.md` | Session log | **Append** only | Chronological record across agents |
-| `inbox/` | Unsorted captures | Create; you triage | Nothing lands in canonical notes unreviewed |
+| `inbox/` | Unsorted captures, and `proposal-*.md` from agents that used `hive_propose` | Create; you triage. Agents see these notes marked `unreviewed` | Nothing lands in canonical notes unreviewed |
 | `templates/` | Note templates | Edit only on purpose | Keeps frontmatter uniform |
 
 `<slug>` is the code folder name, lowercased, spaces to hyphens.
@@ -31,7 +31,7 @@ ones. `_meta/projects-index.md` lists every folder under the projects root.
 ---
 type: project-memory | adr | journal | note
 project: <slug> | all
-agent: claude | codex | antigravity | user
+agent: <client> | user
 status: active | superseded | archived
 updated: YYYY-MM-DD
 source: <commit SHA, session, URL or file path>
@@ -40,6 +40,8 @@ source: <commit SHA, session, URL or file path>
 
 - `type` and `status` feed search ranking (ADRs and project memory rank higher; superseded and archived notes
   rank lower) and Obsidian Bases dashboards.
+- `<client>` is the [ID of the client](setup.md#agent-profiles) that wrote the note, such as `claude` or `codex`. One
+  without an ID uses its name in small letters, digits and hyphens.
 - Inside `projects/<slug>/` the folder decides which project a note belongs to, whatever `project` says. Elsewhere
   `project: all` shows the note in every project.
 - `updated` decides conflicts: if two notes disagree, the newer one wins and the older is fixed or superseded.

@@ -35,8 +35,14 @@ pub fn search(cfg: HiveConfig, a: SearchArgs) -> Done {
     }
     for h in hits {
         println!(
-            "- {} ({}, {}, {}) {}\n  {}",
-            h.path, h.r#type, h.status, h.updated, h.title, h.snippet
+            "- {} ({}{}, {}, {}) {}\n  {}",
+            h.path,
+            h.r#type,
+            ai_hive::mcp::unreviewed(&h.path),
+            h.status,
+            h.updated,
+            h.title,
+            h.snippet
         );
     }
     Ok(())
@@ -85,6 +91,10 @@ pub fn status(cfg: HiveConfig) -> Result<(), String> {
         None
     });
     let active_work = active_work.unwrap_or_default();
+    let waiting = ai_hive::mcp::open_proposals(&idx.vault).len();
+    if waiting > 0 {
+        println!("inbox: {waiting} notes that agents proposed wait for you to file or delete them");
+    }
     for line in ai_hive::mcp::graph_coverage(&active_work, ai_hive::mcp::resolve_repo_graph) {
         println!("{line}");
     }

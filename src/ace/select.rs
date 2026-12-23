@@ -52,6 +52,7 @@ pub(crate) fn select_tokens(text: &str) -> HashSet<String> {
     crate::tokens::alnum_words(text, 3)
         .into_iter()
         .filter(|w| !crate::tokens::is_stopword(w))
+        .chain(crate::tokens::grams(text))
         .collect()
 }
 

@@ -85,7 +85,7 @@ fn without_vault(command: &Commands, why: String) -> Done {
             let input = commands::hook_input();
             println!("{}", ai_hive::hooks::session_context(&input, text));
         }
-        AceCommands::HookStop { .. } => eprintln!("{why}"),
+        AceCommands::HookTool | AceCommands::HookStop { .. } => eprintln!("{why}"),
         _ => return Err(why.into()),
     }
     Ok(())

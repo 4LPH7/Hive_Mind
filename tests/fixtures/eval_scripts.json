@@ -1,0 +1,667 @@
+{
+ "about": "60 notes in 10 languages and 9 scripts, and 2 questions about each that use other word forms than the note. Written for this test.",
+ "notes": {
+  "notes/japanese/database-japanese.md": "---\ntype: note\nproject: scripts\nagent: user\nstatus: active\nupdated: 2026-12-20\n---\n# ローカル保存にSQLiteを選んだ理由\n\nデータベースはSQLiteにした。ファイルが一つで済み、サーバーの設定が要らない。\n",
+  "notes/japanese/backup-japanese.md": "---\ntype: note\nproject: scripts\nagent: user\nstatus: active\nupdated: 2026-12-20\n---\n# 夜間バックアップの手順\n\n毎晩2時に外付けドライブへ写真と設定を複製する。失敗したらメールで通知する。\n",
+  "notes/japanese/login-japanese.md": "---\ntype: note\nproject: scripts\nagent: user\nstatus: active\nupdated: 2026-12-20\n---\n# ログインエラーの原因\n\nトークンの有効期限が15分で切れるため、更新しないと認証に失敗する。\n",
+  "notes/japanese/prices-japanese.md": "---\ntype: note\nproject: scripts\nagent: user\nstatus: active\nupdated: 2026-12-20\n---\n# 仕入先の価格を取り込む\n\n価格表はCSVで届く。区切り文字がセミコロンなので、読み込む前に変換する。\n",
+  "notes/japanese/tests-japanese.md": "---\ntype: note\nproject: scripts\nagent: user\nstatus: active\nupdated: 2026-12-20\n---\n# コミット前のテスト実行\n\n変更を送る前に全部の検査を走らせる。遅い検査は夜に回す。\n",
+  "notes/japanese/invoices-japanese.md": "---\ntype: note\nproject: scripts\nagent: user\nstatus: active\nupdated: 2026-12-20\n---\n# 請求書のPDF作成\n\n顧客ごとに請求書を作る。日本語フォントが無いと文字化けする。\n",
+  "notes/chinese/database-chinese.md": "---\ntype: note\nproject: scripts\nagent: user\nstatus: active\nupdated: 2026-12-20\n---\n# 本地存储选择SQLite的原因\n\n数据库使用SQLite,因为只有一个文件,不需要配置服务器。\n",
+  "notes/chinese/backup-chinese.md": "---\ntype: note\nproject: scripts\nagent: user\nstatus: active\nupdated: 2026-12-20\n---\n# 夜间备份步骤\n\n每天凌晨两点把照片和设置复制到外接硬盘,失败时发送邮件通知。\n",
+  "notes/chinese/login-chinese.md": "---\ntype: note\nproject: scripts\nagent: user\nstatus: active\nupdated: 2026-12-20\n---\n# 登录错误的原因\n\n令牌在十五分钟后过期,不刷新就会认证失败。\n",
+  "notes/chinese/prices-chinese.md": "---\ntype: note\nproject: scripts\nagent: user\nstatus: active\nupdated: 2026-12-20\n---\n# 导入供应商价格\n\n价格表以CSV格式送来,分隔符是分号,导入前需要转换。\n",
+  "notes/chinese/tests-chinese.md": "---\ntype: note\nproject: scripts\nagent: user\nstatus: active\nupdated: 2026-12-20\n---\n# 提交前运行测试\n\n推送更改之前先运行全部检查,慢的检查放到晚上。\n",
+  "notes/chinese/invoices-chinese.md": "---\ntype: note\nproject: scripts\nagent: user\nstatus: active\nupdated: 2026-12-20\n---\n# 生成发票PDF\n\n为每个客户生成发票,缺少中文字体时会出现乱码。\n",
+  "notes/korean/database-korean.md": "---\ntype: note\nproject: scripts\nagent: user\nstatus: active\nupdated: 2026-12-20\n---\n# 로컬 저장소로 SQLite를 고른 이유\n\n데이터베이스는 SQLite를 쓴다. 파일이 하나뿐이고 서버 설정이 필요 없다.\n",
+  "notes/korean/backup-korean.md": "---\ntype: note\nproject: scripts\nagent: user\nstatus: active\nupdated: 2026-12-20\n---\n# 야간 백업 절차\n\n매일 새벽 두 시에 사진과 설정을 외장 드라이브에 복사한다. 실패하면 메일로 알린다.\n",
+  "notes/korean/login-korean.md": "---\ntype: note\nproject: scripts\nagent: user\nstatus: active\nupdated: 2026-12-20\n---\n# 로그인 오류의 원인\n\n토큰이 15분 뒤에 만료되므로 갱신하지 않으면 인증에 실패한다.\n",
+  "notes/korean/prices-korean.md": "---\ntype: note\nproject: scripts\nagent: user\nstatus: active\nupdated: 2026-12-20\n---\n# 공급업체 가격 가져오기\n\n가격표는 CSV로 온다. 구분자가 세미콜론이라서 읽기 전에 변환한다.\n",
+  "notes/korean/tests-korean.md": "---\ntype: note\nproject: scripts\nagent: user\nstatus: active\nupdated: 2026-12-20\n---\n# 커밋 전에 테스트 실행\n\n변경 사항을 보내기 전에 모든 검사를 돌린다. 느린 검사는 밤에 한다.\n",
+  "notes/korean/invoices-korean.md": "---\ntype: note\nproject: scripts\nagent: user\nstatus: active\nupdated: 2026-12-20\n---\n# 청구서 PDF 만들기\n\n고객마다 청구서를 만든다. 한글 글꼴이 없으면 글자가 깨진다.\n",
+  "notes/russian/database-russian.md": "---\ntype: note\nproject: scripts\nagent: user\nstatus: active\nupdated: 2026-12-20\n---\n# Почему выбрали SQLite для локального хранения\n\nБаза данных работает на SQLite: один файл, сервер настраивать не нужно.\n",
+  "notes/russian/backup-russian.md": "---\ntype: note\nproject: scripts\nagent: user\nstatus: active\nupdated: 2026-12-20\n---\n# Ночное резервное копирование\n\nКаждую ночь в два часа фотографии и настройки копируются на внешний диск. При ошибке приходит письмо.\n",
+  "notes/russian/login-russian.md": "---\ntype: note\nproject: scripts\nagent: user\nstatus: active\nupdated: 2026-12-20\n---\n# Причина ошибки входа\n\nТокен истекает через пятнадцать минут, и без обновления проверка не проходит.\n",
+  "notes/russian/prices-russian.md": "---\ntype: note\nproject: scripts\nagent: user\nstatus: active\nupdated: 2026-12-20\n---\n# Загрузка цен поставщика\n\nПрайс приходит в CSV, разделитель точка с запятой, поэтому файл сначала преобразуется.\n",
+  "notes/russian/tests-russian.md": "---\ntype: note\nproject: scripts\nagent: user\nstatus: active\nupdated: 2026-12-20\n---\n# Тесты перед коммитом\n\nПеред отправкой изменений запускаются все проверки, медленные проверки идут ночью.\n",
+  "notes/russian/invoices-russian.md": "---\ntype: note\nproject: scripts\nagent: user\nstatus: active\nupdated: 2026-12-20\n---\n# Создание счетов в PDF\n\nДля каждого клиента создаётся счёт. Без нужного шрифта буквы ломаются.\n",
+  "notes/greek/database-greek.md": "---\ntype: note\nproject: scripts\nagent: user\nstatus: active\nupdated: 2026-12-20\n---\n# Γιατί επιλέξαμε SQLite για τοπική αποθήκευση\n\nΗ βάση δεδομένων είναι SQLite: ένα αρχείο, χωρίς ρύθμιση διακομιστή.\n",
+  "notes/greek/backup-greek.md": "---\ntype: note\nproject: scripts\nagent: user\nstatus: active\nupdated: 2026-12-20\n---\n# Νυχτερινό αντίγραφο ασφαλείας\n\nΚάθε νύχτα στις δύο οι φωτογραφίες αντιγράφονται σε εξωτερικό δίσκο.\n",
+  "notes/greek/login-greek.md": "---\ntype: note\nproject: scripts\nagent: user\nstatus: active\nupdated: 2026-12-20\n---\n# Αιτία σφάλματος σύνδεσης\n\nΤο διακριτικό λήγει μετά από δεκαπέντε λεπτά και χωρίς ανανέωση η σύνδεση αποτυγχάνει.\n",
+  "notes/greek/prices-greek.md": "---\ntype: note\nproject: scripts\nagent: user\nstatus: active\nupdated: 2026-12-20\n---\n# Εισαγωγή τιμών προμηθευτή\n\nΟ τιμοκατάλογος έρχεται σε CSV με ελληνικό ερωτηματικό ως διαχωριστικό.\n",
+  "notes/greek/tests-greek.md": "---\ntype: note\nproject: scripts\nagent: user\nstatus: active\nupdated: 2026-12-20\n---\n# Δοκιμές πριν από το commit\n\nΠριν από την αποστολή τρέχουν όλοι οι έλεγχοι, οι αργοί έλεγχοι τρέχουν τη νύχτα.\n",
+  "notes/greek/invoices-greek.md": "---\ntype: note\nproject: scripts\nagent: user\nstatus: active\nupdated: 2026-12-20\n---\n# Δημιουργία τιμολογίων PDF\n\nΓια κάθε πελάτη δημιουργείται τιμολόγιο. Χωρίς τη σωστή γραμματοσειρά χαλάνε τα γράμματα.\n",
+  "notes/arabic/database-arabic.md": "---\ntype: note\nproject: scripts\nagent: user\nstatus: active\nupdated: 2026-12-20\n---\n# سبب اختيار SQLite للتخزين المحلي\n\nقاعدة البيانات هي SQLite لأنها ملف واحد ولا تحتاج إلى إعداد خادم.\n",
+  "notes/arabic/backup-arabic.md": "---\ntype: note\nproject: scripts\nagent: user\nstatus: active\nupdated: 2026-12-20\n---\n# النسخ الاحتياطي الليلي\n\nكل ليلة في الساعة الثانية تنسخ الصور والملفات إلى قرص خارجي.\n",
+  "notes/arabic/login-arabic.md": "---\ntype: note\nproject: scripts\nagent: user\nstatus: active\nupdated: 2026-12-20\n---\n# سبب خطأ تسجيل الدخول\n\nتنتهي صلاحية الرمز بعد خمس عشرة دقيقة ويفشل التحقق بدون تجديد.\n",
+  "notes/arabic/prices-arabic.md": "---\ntype: note\nproject: scripts\nagent: user\nstatus: active\nupdated: 2026-12-20\n---\n# استيراد أسعار المورد\n\nتصل قائمة الأسعار بصيغة CSV والفاصل هو الفاصلة المنقوطة.\n",
+  "notes/arabic/tests-arabic.md": "---\ntype: note\nproject: scripts\nagent: user\nstatus: active\nupdated: 2026-12-20\n---\n# تشغيل الاختبارات قبل الحفظ\n\nقبل إرسال التغييرات تعمل كل الاختبارات، والبطيئة تعمل ليلا.\n",
+  "notes/arabic/invoices-arabic.md": "---\ntype: note\nproject: scripts\nagent: user\nstatus: active\nupdated: 2026-12-20\n---\n# إنشاء الفواتير\n\nتنشأ فاتورة لكل عميل، وبدون الخط المناسب تتكسر الحروف.\n",
+  "notes/hebrew/database-hebrew.md": "---\ntype: note\nproject: scripts\nagent: user\nstatus: active\nupdated: 2026-12-20\n---\n# למה בחרנו ב-SQLite לאחסון מקומי\n\nמסד הנתונים הוא SQLite: קובץ אחד, בלי הגדרת שרת.\n",
+  "notes/hebrew/backup-hebrew.md": "---\ntype: note\nproject: scripts\nagent: user\nstatus: active\nupdated: 2026-12-20\n---\n# גיבוי לילי\n\nבכל לילה בשעה שתיים התמונות והקבצים מועתקים לכונן חיצוני.\n",
+  "notes/hebrew/login-hebrew.md": "---\ntype: note\nproject: scripts\nagent: user\nstatus: active\nupdated: 2026-12-20\n---\n# סיבת שגיאת ההתחברות\n\nהאסימון פג אחרי חמש עשרה דקות, ובלי חידוש האימות נכשל.\n",
+  "notes/hebrew/prices-hebrew.md": "---\ntype: note\nproject: scripts\nagent: user\nstatus: active\nupdated: 2026-12-20\n---\n# ייבוא מחירי ספק\n\nהמחירון מגיע כ-CSV והמפריד הוא נקודה ופסיק.\n",
+  "notes/hebrew/tests-hebrew.md": "---\ntype: note\nproject: scripts\nagent: user\nstatus: active\nupdated: 2026-12-20\n---\n# הרצת בדיקות לפני שמירה\n\nלפני שליחת השינויים רצות כל הבדיקות, והאיטיות רצות בלילה.\n",
+  "notes/hebrew/invoices-hebrew.md": "---\ntype: note\nproject: scripts\nagent: user\nstatus: active\nupdated: 2026-12-20\n---\n# הפקת חשבוניות\n\nלכל לקוח מופקת חשבונית. בלי הגופן הנכון האותיות נשברות.\n",
+  "notes/hindi/database-hindi.md": "---\ntype: note\nproject: scripts\nagent: user\nstatus: active\nupdated: 2026-12-20\n---\n# लोकल भंडारण के लिए SQLite क्यों चुना\n\nडेटाबेस SQLite है क्योंकि एक ही फ़ाइल है और सर्वर की सेटिंग नहीं चाहिए।\n",
+  "notes/hindi/backup-hindi.md": "---\ntype: note\nproject: scripts\nagent: user\nstatus: active\nupdated: 2026-12-20\n---\n# रात का बैकअप\n\nहर रात दो बजे तस्वीरें और फ़ाइलें बाहरी ड्राइव पर कॉपी होती हैं।\n",
+  "notes/hindi/login-hindi.md": "---\ntype: note\nproject: scripts\nagent: user\nstatus: active\nupdated: 2026-12-20\n---\n# लॉगिन त्रुटि का कारण\n\nटोकन पंद्रह मिनट बाद समाप्त होता है और नवीनीकरण के बिना प्रमाणीकरण विफल होता है।\n",
+  "notes/hindi/prices-hindi.md": "---\ntype: note\nproject: scripts\nagent: user\nstatus: active\nupdated: 2026-12-20\n---\n# आपूर्तिकर्ता की कीमतें आयात करना\n\nमूल्य सूची CSV में आती है और विभाजक अर्धविराम है।\n",
+  "notes/hindi/tests-hindi.md": "---\ntype: note\nproject: scripts\nagent: user\nstatus: active\nupdated: 2026-12-20\n---\n# कमिट से पहले जाँच चलाना\n\nबदलाव भेजने से पहले सभी जाँचें चलती हैं, धीमी जाँचें रात को।\n",
+  "notes/hindi/invoices-hindi.md": "---\ntype: note\nproject: scripts\nagent: user\nstatus: active\nupdated: 2026-12-20\n---\n# चालान की PDF बनाना\n\nहर ग्राहक के लिए चालान बनता है। सही फ़ॉन्ट के बिना अक्षर टूटते हैं।\n",
+  "notes/tamil/database-tamil.md": "---\ntype: note\nproject: scripts\nagent: user\nstatus: active\nupdated: 2026-12-20\n---\n# உள்ளூர் சேமிப்புக்கு SQLite தேர்ந்தெடுத்த காரணம்\n\nதரவுத்தளம் SQLite, ஏனெனில் ஒரே கோப்பு, சேவையக அமைப்பு தேவையில்லை.\n",
+  "notes/tamil/backup-tamil.md": "---\ntype: note\nproject: scripts\nagent: user\nstatus: active\nupdated: 2026-12-20\n---\n# இரவு காப்புப்பிரதி\n\nஒவ்வொரு இரவும் இரண்டு மணிக்கு படங்கள் வெளிப்புற வட்டுக்கு நகலெடுக்கப்படும்.\n",
+  "notes/tamil/login-tamil.md": "---\ntype: note\nproject: scripts\nagent: user\nstatus: active\nupdated: 2026-12-20\n---\n# உள்நுழைவு பிழைக்கு காரணம்\n\nடோக்கன் பதினைந்து நிமிடங்களில் காலாவதியாகும், புதுப்பிக்காவிட்டால் அங்கீகாரம் தோல்வியடையும்.\n",
+  "notes/tamil/prices-tamil.md": "---\ntype: note\nproject: scripts\nagent: user\nstatus: active\nupdated: 2026-12-20\n---\n# வழங்குநர் விலைகளை இறக்குமதி செய்தல்\n\nவிலைப்பட்டியல் CSV ஆக வருகிறது, பிரிப்பான் அரைப்புள்ளி.\n",
+  "notes/tamil/tests-tamil.md": "---\ntype: note\nproject: scripts\nagent: user\nstatus: active\nupdated: 2026-12-20\n---\n# சமர்ப்பிக்கும் முன் சோதனைகள்\n\nமாற்றங்களை அனுப்பும் முன் எல்லா சோதனைகளும் ஓடும், மெதுவானவை இரவில்.\n",
+  "notes/tamil/invoices-tamil.md": "---\ntype: note\nproject: scripts\nagent: user\nstatus: active\nupdated: 2026-12-20\n---\n# ரசீது PDF உருவாக்கம்\n\nஒவ்வொரு வாடிக்கையாளருக்கும் ரசீது உருவாகும். சரியான எழுத்துரு இல்லையென்றால் எழுத்துகள் உடையும்.\n",
+  "notes/thai/database-thai.md": "---\ntype: note\nproject: scripts\nagent: user\nstatus: active\nupdated: 2026-12-20\n---\n# เหตุผลที่เลือก SQLite สำหรับเก็บข้อมูลในเครื่อง\n\nฐานข้อมูลคือ SQLite เพราะมีไฟล์เดียวและไม่ต้องตั้งค่าเซิร์ฟเวอร์\n",
+  "notes/thai/backup-thai.md": "---\ntype: note\nproject: scripts\nagent: user\nstatus: active\nupdated: 2026-12-20\n---\n# สำรองข้อมูลตอนกลางคืน\n\nทุกคืนเวลาตีสองจะคัดลอกรูปภาพและไฟล์ไปยังไดรฟ์ภายนอก\n",
+  "notes/thai/login-thai.md": "---\ntype: note\nproject: scripts\nagent: user\nstatus: active\nupdated: 2026-12-20\n---\n# สาเหตุของข้อผิดพลาดในการเข้าสู่ระบบ\n\nโทเค็นหมดอายุหลังสิบห้านาที ถ้าไม่ต่ออายุ การยืนยันตัวตนจะล้มเหลว\n",
+  "notes/thai/prices-thai.md": "---\ntype: note\nproject: scripts\nagent: user\nstatus: active\nupdated: 2026-12-20\n---\n# นำเข้าราคาจากผู้ขาย\n\nรายการราคามาเป็น CSV ตัวคั่นคืออัฒภาค ต้องแปลงก่อนอ่าน\n",
+  "notes/thai/tests-thai.md": "---\ntype: note\nproject: scripts\nagent: user\nstatus: active\nupdated: 2026-12-20\n---\n# รันการทดสอบก่อนคอมมิต\n\nก่อนส่งการเปลี่ยนแปลงให้รันการตรวจสอบทั้งหมด การตรวจสอบที่ช้าจะรันตอนกลางคืน\n",
+  "notes/thai/invoices-thai.md": "---\ntype: note\nproject: scripts\nagent: user\nstatus: active\nupdated: 2026-12-20\n---\n# สร้างใบแจ้งหนี้ PDF\n\nสร้างใบแจ้งหนี้ให้ลูกค้าแต่ละราย ถ้าไม่มีฟอนต์ภาษาไทยตัวอักษรจะเพี้ยน\n"
+ },
+ "questions": [
+  {
+   "language": "japanese",
+   "query": "どのデータベースを使うことにした?",
+   "expect": "notes/japanese/database-japanese.md"
+  },
+  {
+   "language": "japanese",
+   "query": "サーバー設定は必要?",
+   "expect": "notes/japanese/database-japanese.md"
+  },
+  {
+   "language": "japanese",
+   "query": "バックアップは何時に動く",
+   "expect": "notes/japanese/backup-japanese.md"
+  },
+  {
+   "language": "japanese",
+   "query": "写真を外付けドライブにコピー",
+   "expect": "notes/japanese/backup-japanese.md"
+  },
+  {
+   "language": "japanese",
+   "query": "認証が失敗するのはなぜ",
+   "expect": "notes/japanese/login-japanese.md"
+  },
+  {
+   "language": "japanese",
+   "query": "トークン更新",
+   "expect": "notes/japanese/login-japanese.md"
+  },
+  {
+   "language": "japanese",
+   "query": "価格表の取り込み方法",
+   "expect": "notes/japanese/prices-japanese.md"
+  },
+  {
+   "language": "japanese",
+   "query": "CSVの区切り",
+   "expect": "notes/japanese/prices-japanese.md"
+  },
+  {
+   "language": "japanese",
+   "query": "テストをいつ実行する",
+   "expect": "notes/japanese/tests-japanese.md"
+  },
+  {
+   "language": "japanese",
+   "query": "検査が遅い",
+   "expect": "notes/japanese/tests-japanese.md"
+  },
+  {
+   "language": "japanese",
+   "query": "請求書の文字化け",
+   "expect": "notes/japanese/invoices-japanese.md"
+  },
+  {
+   "language": "japanese",
+   "query": "フォントが足りない",
+   "expect": "notes/japanese/invoices-japanese.md"
+  },
+  {
+   "language": "chinese",
+   "query": "我们选了哪个数据库",
+   "expect": "notes/chinese/database-chinese.md"
+  },
+  {
+   "language": "chinese",
+   "query": "为什么不用服务器",
+   "expect": "notes/chinese/database-chinese.md"
+  },
+  {
+   "language": "chinese",
+   "query": "备份几点开始",
+   "expect": "notes/chinese/backup-chinese.md"
+  },
+  {
+   "language": "chinese",
+   "query": "照片复制到硬盘",
+   "expect": "notes/chinese/backup-chinese.md"
+  },
+  {
+   "language": "chinese",
+   "query": "为什么认证会失败",
+   "expect": "notes/chinese/login-chinese.md"
+  },
+  {
+   "language": "chinese",
+   "query": "令牌多久过期",
+   "expect": "notes/chinese/login-chinese.md"
+  },
+  {
+   "language": "chinese",
+   "query": "怎样导入价格表",
+   "expect": "notes/chinese/prices-chinese.md"
+  },
+  {
+   "language": "chinese",
+   "query": "分隔符转换",
+   "expect": "notes/chinese/prices-chinese.md"
+  },
+  {
+   "language": "chinese",
+   "query": "什么时候要跑测试",
+   "expect": "notes/chinese/tests-chinese.md"
+  },
+  {
+   "language": "chinese",
+   "query": "检查太慢",
+   "expect": "notes/chinese/tests-chinese.md"
+  },
+  {
+   "language": "chinese",
+   "query": "发票乱码",
+   "expect": "notes/chinese/invoices-chinese.md"
+  },
+  {
+   "language": "chinese",
+   "query": "缺字体怎么办",
+   "expect": "notes/chinese/invoices-chinese.md"
+  },
+  {
+   "language": "korean",
+   "query": "어떤 데이터베이스를 쓰나",
+   "expect": "notes/korean/database-korean.md"
+  },
+  {
+   "language": "korean",
+   "query": "서버가 필요한가",
+   "expect": "notes/korean/database-korean.md"
+  },
+  {
+   "language": "korean",
+   "query": "백업은 언제 실행되나",
+   "expect": "notes/korean/backup-korean.md"
+  },
+  {
+   "language": "korean",
+   "query": "사진을 외장 드라이브로 복사",
+   "expect": "notes/korean/backup-korean.md"
+  },
+  {
+   "language": "korean",
+   "query": "인증이 왜 실패하지",
+   "expect": "notes/korean/login-korean.md"
+  },
+  {
+   "language": "korean",
+   "query": "토큰 만료",
+   "expect": "notes/korean/login-korean.md"
+  },
+  {
+   "language": "korean",
+   "query": "가격표를 어떻게 읽나",
+   "expect": "notes/korean/prices-korean.md"
+  },
+  {
+   "language": "korean",
+   "query": "구분자 변환",
+   "expect": "notes/korean/prices-korean.md"
+  },
+  {
+   "language": "korean",
+   "query": "테스트는 언제 돌리나",
+   "expect": "notes/korean/tests-korean.md"
+  },
+  {
+   "language": "korean",
+   "query": "검사가 느리다",
+   "expect": "notes/korean/tests-korean.md"
+  },
+  {
+   "language": "korean",
+   "query": "청구서의 글자가 깨지는 문제",
+   "expect": "notes/korean/invoices-korean.md"
+  },
+  {
+   "language": "korean",
+   "query": "글꼴을 못 찾음",
+   "expect": "notes/korean/invoices-korean.md"
+  },
+  {
+   "language": "russian",
+   "query": "какую базу мы выбираем",
+   "expect": "notes/russian/database-russian.md"
+  },
+  {
+   "language": "russian",
+   "query": "настройка сервера",
+   "expect": "notes/russian/database-russian.md"
+  },
+  {
+   "language": "russian",
+   "query": "когда делаются резервные копии",
+   "expect": "notes/russian/backup-russian.md"
+  },
+  {
+   "language": "russian",
+   "query": "фотография на внешнем диске",
+   "expect": "notes/russian/backup-russian.md"
+  },
+  {
+   "language": "russian",
+   "query": "почему возникают ошибки при входе",
+   "expect": "notes/russian/login-russian.md"
+  },
+  {
+   "language": "russian",
+   "query": "обновить токены",
+   "expect": "notes/russian/login-russian.md"
+  },
+  {
+   "language": "russian",
+   "query": "как загружать цены от поставщиков",
+   "expect": "notes/russian/prices-russian.md"
+  },
+  {
+   "language": "russian",
+   "query": "разделители",
+   "expect": "notes/russian/prices-russian.md"
+  },
+  {
+   "language": "russian",
+   "query": "когда запустить тест",
+   "expect": "notes/russian/tests-russian.md"
+  },
+  {
+   "language": "russian",
+   "query": "медленная проверка",
+   "expect": "notes/russian/tests-russian.md"
+  },
+  {
+   "language": "russian",
+   "query": "счета для клиентов",
+   "expect": "notes/russian/invoices-russian.md"
+  },
+  {
+   "language": "russian",
+   "query": "сломались буквы, какой нужен шрифт",
+   "expect": "notes/russian/invoices-russian.md"
+  },
+  {
+   "language": "greek",
+   "query": "ποια βάση επιλέχθηκε",
+   "expect": "notes/greek/database-greek.md"
+  },
+  {
+   "language": "greek",
+   "query": "ρυθμίσεις διακομιστών",
+   "expect": "notes/greek/database-greek.md"
+  },
+  {
+   "language": "greek",
+   "query": "πότε γίνονται τα αντίγραφα",
+   "expect": "notes/greek/backup-greek.md"
+  },
+  {
+   "language": "greek",
+   "query": "φωτογραφία σε εξωτερικούς δίσκους",
+   "expect": "notes/greek/backup-greek.md"
+  },
+  {
+   "language": "greek",
+   "query": "σφάλματα στις συνδέσεις",
+   "expect": "notes/greek/login-greek.md"
+  },
+  {
+   "language": "greek",
+   "query": "ανανεώσεις διακριτικών",
+   "expect": "notes/greek/login-greek.md"
+  },
+  {
+   "language": "greek",
+   "query": "πώς εισάγουμε τιμές από προμηθευτές",
+   "expect": "notes/greek/prices-greek.md"
+  },
+  {
+   "language": "greek",
+   "query": "διαχωριστικά",
+   "expect": "notes/greek/prices-greek.md"
+  },
+  {
+   "language": "greek",
+   "query": "πότε τρέχει ο αργός έλεγχος",
+   "expect": "notes/greek/tests-greek.md"
+  },
+  {
+   "language": "greek",
+   "query": "δοκιμή πριν σταλεί",
+   "expect": "notes/greek/tests-greek.md"
+  },
+  {
+   "language": "greek",
+   "query": "τιμολόγια πελατών",
+   "expect": "notes/greek/invoices-greek.md"
+  },
+  {
+   "language": "greek",
+   "query": "λείπουν γραμματοσειρές",
+   "expect": "notes/greek/invoices-greek.md"
+  },
+  {
+   "language": "arabic",
+   "query": "أي قاعدة اخترنا",
+   "expect": "notes/arabic/database-arabic.md"
+  },
+  {
+   "language": "arabic",
+   "query": "إعدادات الخادم",
+   "expect": "notes/arabic/database-arabic.md"
+  },
+  {
+   "language": "arabic",
+   "query": "متى تعمل نسخة احتياطية",
+   "expect": "notes/arabic/backup-arabic.md"
+  },
+  {
+   "language": "arabic",
+   "query": "صورة على الأقراص الخارجية",
+   "expect": "notes/arabic/backup-arabic.md"
+  },
+  {
+   "language": "arabic",
+   "query": "أخطاء عند الدخول",
+   "expect": "notes/arabic/login-arabic.md"
+  },
+  {
+   "language": "arabic",
+   "query": "تجديد الرموز",
+   "expect": "notes/arabic/login-arabic.md"
+  },
+  {
+   "language": "arabic",
+   "query": "كيف نستورد السعر من الموردين",
+   "expect": "notes/arabic/prices-arabic.md"
+  },
+  {
+   "language": "arabic",
+   "query": "الفواصل في القوائم",
+   "expect": "notes/arabic/prices-arabic.md"
+  },
+  {
+   "language": "arabic",
+   "query": "متى نشغل اختبارا",
+   "expect": "notes/arabic/tests-arabic.md"
+  },
+  {
+   "language": "arabic",
+   "query": "اختبار بطيء",
+   "expect": "notes/arabic/tests-arabic.md"
+  },
+  {
+   "language": "arabic",
+   "query": "فواتير العملاء",
+   "expect": "notes/arabic/invoices-arabic.md"
+  },
+  {
+   "language": "arabic",
+   "query": "حرف مكسور في الخطوط",
+   "expect": "notes/arabic/invoices-arabic.md"
+  },
+  {
+   "language": "hebrew",
+   "query": "איזה מסד נתונים נבחר",
+   "expect": "notes/hebrew/database-hebrew.md"
+  },
+  {
+   "language": "hebrew",
+   "query": "הגדרות השרת",
+   "expect": "notes/hebrew/database-hebrew.md"
+  },
+  {
+   "language": "hebrew",
+   "query": "מתי רץ הגיבוי",
+   "expect": "notes/hebrew/backup-hebrew.md"
+  },
+  {
+   "language": "hebrew",
+   "query": "תמונה בכוננים חיצוניים",
+   "expect": "notes/hebrew/backup-hebrew.md"
+  },
+  {
+   "language": "hebrew",
+   "query": "שגיאות בהתחברות",
+   "expect": "notes/hebrew/login-hebrew.md"
+  },
+  {
+   "language": "hebrew",
+   "query": "לחדש אסימונים",
+   "expect": "notes/hebrew/login-hebrew.md"
+  },
+  {
+   "language": "hebrew",
+   "query": "איך מייבאים מחירים מספקים",
+   "expect": "notes/hebrew/prices-hebrew.md"
+  },
+  {
+   "language": "hebrew",
+   "query": "מפרידים במחירון",
+   "expect": "notes/hebrew/prices-hebrew.md"
+  },
+  {
+   "language": "hebrew",
+   "query": "מתי להריץ בדיקה",
+   "expect": "notes/hebrew/tests-hebrew.md"
+  },
+  {
+   "language": "hebrew",
+   "query": "הבדיקה איטית",
+   "expect": "notes/hebrew/tests-hebrew.md"
+  },
+  {
+   "language": "hebrew",
+   "query": "חשבונית ללקוחות",
+   "expect": "notes/hebrew/invoices-hebrew.md"
+  },
+  {
+   "language": "hebrew",
+   "query": "אות שבורה בגופנים",
+   "expect": "notes/hebrew/invoices-hebrew.md"
+  },
+  {
+   "language": "hindi",
+   "query": "कौन सा डेटाबेस चुना गया",
+   "expect": "notes/hindi/database-hindi.md"
+  },
+  {
+   "language": "hindi",
+   "query": "सर्वरों की सेटिंग्स",
+   "expect": "notes/hindi/database-hindi.md"
+  },
+  {
+   "language": "hindi",
+   "query": "बैकअप कब चलता है",
+   "expect": "notes/hindi/backup-hindi.md"
+  },
+  {
+   "language": "hindi",
+   "query": "तस्वीरों की कॉपी बाहरी ड्राइव",
+   "expect": "notes/hindi/backup-hindi.md"
+  },
+  {
+   "language": "hindi",
+   "query": "लॉगिन में त्रुटियाँ क्यों",
+   "expect": "notes/hindi/login-hindi.md"
+  },
+  {
+   "language": "hindi",
+   "query": "टोकनों का नवीनीकरण",
+   "expect": "notes/hindi/login-hindi.md"
+  },
+  {
+   "language": "hindi",
+   "query": "कीमत कैसे आयात करें",
+   "expect": "notes/hindi/prices-hindi.md"
+  },
+  {
+   "language": "hindi",
+   "query": "सूचियों का विभाजक",
+   "expect": "notes/hindi/prices-hindi.md"
+  },
+  {
+   "language": "hindi",
+   "query": "जाँचों को कब चलाना है",
+   "expect": "notes/hindi/tests-hindi.md"
+  },
+  {
+   "language": "hindi",
+   "query": "धीमी जाँच",
+   "expect": "notes/hindi/tests-hindi.md"
+  },
+  {
+   "language": "hindi",
+   "query": "ग्राहकों के चालानों",
+   "expect": "notes/hindi/invoices-hindi.md"
+  },
+  {
+   "language": "hindi",
+   "query": "टूटे अक्षरों का फ़ॉन्ट",
+   "expect": "notes/hindi/invoices-hindi.md"
+  },
+  {
+   "language": "tamil",
+   "query": "எந்த தரவுத்தளத்தை தேர்ந்தெடுத்தோம்",
+   "expect": "notes/tamil/database-tamil.md"
+  },
+  {
+   "language": "tamil",
+   "query": "சேவையகத்தின் அமைப்புகள்",
+   "expect": "notes/tamil/database-tamil.md"
+  },
+  {
+   "language": "tamil",
+   "query": "காப்புப்பிரதிகள் எப்போது",
+   "expect": "notes/tamil/backup-tamil.md"
+  },
+  {
+   "language": "tamil",
+   "query": "படங்களை வெளிப்புற வட்டில் நகல்",
+   "expect": "notes/tamil/backup-tamil.md"
+  },
+  {
+   "language": "tamil",
+   "query": "உள்நுழைவில் பிழைகள்",
+   "expect": "notes/tamil/login-tamil.md"
+  },
+  {
+   "language": "tamil",
+   "query": "டோக்கனை புதுப்பிப்பது",
+   "expect": "notes/tamil/login-tamil.md"
+  },
+  {
+   "language": "tamil",
+   "query": "விலையை எப்படி இறக்குமதி செய்வது",
+   "expect": "notes/tamil/prices-tamil.md"
+  },
+  {
+   "language": "tamil",
+   "query": "பிரிப்பானாக எது",
+   "expect": "notes/tamil/prices-tamil.md"
+  },
+  {
+   "language": "tamil",
+   "query": "சோதனையை எப்போது ஓட்டுவது",
+   "expect": "notes/tamil/tests-tamil.md"
+  },
+  {
+   "language": "tamil",
+   "query": "மெதுவான சோதனை",
+   "expect": "notes/tamil/tests-tamil.md"
+  },
+  {
+   "language": "tamil",
+   "query": "வாடிக்கையாளர் ரசீதுகள்",
+   "expect": "notes/tamil/invoices-tamil.md"
+  },
+  {
+   "language": "tamil",
+   "query": "எழுத்துருக்கள் இல்லாதபோது",
+   "expect": "notes/tamil/invoices-tamil.md"
+  },
+  {
+   "language": "thai",
+   "query": "เราเลือกฐานข้อมูลอะไร",
+   "expect": "notes/thai/database-thai.md"
+  },
+  {
+   "language": "thai",
+   "query": "ตั้งค่าเซิร์ฟเวอร์ไหม",
+   "expect": "notes/thai/database-thai.md"
+  },
+  {
+   "language": "thai",
+   "query": "สำรองข้อมูลตอนไหน",
+   "expect": "notes/thai/backup-thai.md"
+  },
+  {
+   "language": "thai",
+   "query": "คัดลอกรูปไปไดรฟ์ภายนอก",
+   "expect": "notes/thai/backup-thai.md"
+  },
+  {
+   "language": "thai",
+   "query": "ทำไมเข้าสู่ระบบผิดพลาด",
+   "expect": "notes/thai/login-thai.md"
+  },
+  {
+   "language": "thai",
+   "query": "ต่ออายุโทเค็น",
+   "expect": "notes/thai/login-thai.md"
+  },
+  {
+   "language": "thai",
+   "query": "นำเข้าราคาอย่างไร",
+   "expect": "notes/thai/prices-thai.md"
+  },
+  {
+   "language": "thai",
+   "query": "แปลงตัวคั่น",
+   "expect": "notes/thai/prices-thai.md"
+  },
+  {
+   "language": "thai",
+   "query": "ต้องรันทดสอบเมื่อไร",
+   "expect": "notes/thai/tests-thai.md"
+  },
+  {
+   "language": "thai",
+   "query": "การตรวจสอบช้า",
+   "expect": "notes/thai/tests-thai.md"
+  },
+  {
+   "language": "thai",
+   "query": "ใบแจ้งหนี้ของลูกค้า",
+   "expect": "notes/thai/invoices-thai.md"
+  },
+  {
+   "language": "thai",
+   "query": "ตัวอักษรเพี้ยนเพราะฟอนต์",
+   "expect": "notes/thai/invoices-thai.md"
+  }
+ ]
+}

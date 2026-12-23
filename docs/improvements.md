@@ -52,3 +52,14 @@ replacing `HIVE_BIN`.
 **Problem.** The weights for titles, decisions and memory notes are set by hand.
 
 **When.** There are enough sessions with a test outcome to compare weights on them.
+
+## 6. Session hooks for Antigravity
+
+**Problem.** Antigravity [sends its hooks](https://antigravity.google/docs/hooks) other fields than Claude Code and Codex
+(`conversationId`, `transcriptPath`) and expects other answers (`injectSteps`, `"decision": "continue"`). So
+`hooks/antigravity_sync.py`, which passes everything on unchanged, has no effect.
+
+**Smallest version.** Read those fields in `HookInput::parse`, answer in that form, and count tool calls with its
+`PostToolUse` hook, as for Codex.
+
+**When.** Someone works with Antigravity and wants the lessons there.

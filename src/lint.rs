@@ -12,7 +12,6 @@ static WIKILINK: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"!?\[\[([^\]]+)\
 
 pub const ALLOWED_TYPE: &[&str] = &["project-memory", "adr", "journal", "note", "codex"];
 pub const ALLOWED_STATUS: &[&str] = &["active", "superseded", "archived"];
-pub const ALLOWED_AGENT: &[&str] = &["claude", "codex", "antigravity", "user"];
 pub const REQUIRED_FIELDS: &[&str] = &["type", "project", "agent", "status", "updated"];
 pub const EXEMPT_FRONTMATTER: &[&str] = &["AGENTS.md", "CLAUDE.md", "GEMINI.md"];
 pub const MEMORY_CAP: usize = 150;
@@ -183,20 +182,23 @@ fn check_frontmatter(
     }
     if let Some(a) = meta
         .get("agent")
-        .filter(|a| !ALLOWED_AGENT.contains(&a.as_str()))
+        .filter(|a| !a.is_empty() && !crate::clients::is_known_agent(a))
     {
-        out.push(if intact_codex {
+        out.push(if crate::clients::is_agent(a) {
+            let msg = format!(
+                "agent: hive knows no client {a:?}; if it is not misspelled, there is nothing to fix"
+            );
+            finding("WARN", "agent-unlisted", rel, msg)
+        } else if intact_codex {
             let msg = format!(
                 "agent: {a:?} in an immutable codex written before the agent check; nothing to fix"
             );
             finding("INFO", "codex-agent-unknown", rel, msg)
         } else {
-            finding(
-                "ERROR",
-                "bad-value",
-                rel,
-                format!("agent: {a:?} not in {ALLOWED_AGENT:?}"),
-            )
+            let msg = format!(
+                "agent: {a:?} is neither `user` nor the name of a client in small letters, digits and hyphens"
+            );
+            finding("ERROR", "bad-value", rel, msg)
         });
     }
     out
@@ -222,6 +224,39 @@ fn check_caps(rel: &str, content: &str, body: &str) -> Vec<Finding> {
         out.push(finding("ERROR", "memory-missing-what-it-is", rel, msg));
     }
     out
+}
+
+/// What is wrong with one note by itself, whatever else the vault holds. `rules` are the shipped bans for the vault.
+pub(crate) fn check_note(
+    rel: &str,
+    content: &str,
+    meta: &HashMap<String, String>,
+    body: &str,
+    rules: &[crate::ratchet::Rule],
+) -> Vec<Finding> {
+    let mut out = check_text(rel, content, rules);
+    // CODEX-04: codices are immutable; a body hash mismatch means someone edited one
+    let mut intact_codex = false;
+    if meta.get("type").map(String::as_str) == Some("codex") {
+        match crate::codex::verify(content) {
+            Some(problem) => out.push(finding("ERROR", "codex-tampered", rel, problem)),
+            None => intact_codex = true,
+        }
+    }
+    let has_frontmatter = content.starts_with("---") || content.starts_with("\u{feff}---");
+    out.extend(check_frontmatter(rel, has_frontmatter, meta, intact_codex));
+    // Sourced claim checks: every agent note; legacy ones WARN, recent ones ERROR
+    out.extend(hygiene::check_source(rel, meta));
+    out.extend(hygiene::check_note_length(rel, content));
+    out.extend(check_caps(rel, content, body));
+    out
+}
+
+/// The shipped bans that lint applies to notes.
+pub(crate) fn vault_bans(vault: &Path) -> Result<Vec<crate::ratchet::Rule>, String> {
+    let mut rules = crate::ratchet::load_rules(vault)?;
+    rules.retain(|r| r.target == "vault");
+    Ok(rules)
 }
 
 fn check_journal(rel: &str, body: &str) -> Vec<Finding> {
@@ -390,8 +425,7 @@ pub fn lint(vault: &Path, staged: Option<&Staged>) -> Vec<Finding> {
     let mut superseded: Vec<(String, Vec<String>)> = Vec::new();
     let mut stem_counts: HashMap<String, Vec<String>> = HashMap::new();
     let mut memories: HashMap<String, (String, String)> = HashMap::new();
-    let mut ratchet_rules = crate::ratchet::load_rules(vault).unwrap_or_default();
-    ratchet_rules.retain(|r| r.target == "vault");
+    let bans = vault_bans(vault).unwrap_or_default();
 
     for rel in all_files.iter().filter(|r| r.ends_with(".md")) {
         let full_path = vault.join(rel);
@@ -411,7 +445,6 @@ pub fn lint(vault: &Path, staged: Option<&Staged>) -> Vec<Finding> {
                 continue;
             }
         };
-        let has_frontmatter = content.starts_with("---") || content.starts_with("\u{feff}---");
         let (meta, _title, body) = parse_note(&content);
 
         let stem = Path::new(rel)
@@ -425,26 +458,11 @@ pub fn lint(vault: &Path, staged: Option<&Staged>) -> Vec<Finding> {
                 .push(rel.clone());
         }
 
-        findings.extend(check_text(rel, &content, &ratchet_rules));
-
-        // CODEX-04: codices are immutable; a body hash mismatch means someone edited one
-        let mut intact_codex = false;
-        if meta.get("type").map(String::as_str) == Some("codex") {
-            match crate::codex::verify(&content) {
-                Some(problem) => findings.push(finding("ERROR", "codex-tampered", rel, problem)),
-                None => intact_codex = true,
-            }
-        }
-        findings.extend(check_frontmatter(rel, has_frontmatter, &meta, intact_codex));
-
-        // Sourced claim checks: every agent note; legacy ones WARN, recent ones ERROR
-        findings.extend(hygiene::check_source(rel, &meta));
+        findings.extend(check_note(rel, &content, &meta, &body, &bans));
         if rel.starts_with("inbox/") {
             let mtime = hygiene::file_date(&full_path);
             findings.extend(hygiene::check_inbox_stale(rel, &meta, mtime, today));
         }
-        findings.extend(hygiene::check_note_length(rel, &content));
-        findings.extend(check_caps(rel, &content, &body));
 
         if rel.ends_with("/_memory.md") && meta.get("status").map(String::as_str) == Some("active")
         {

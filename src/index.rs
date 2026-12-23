@@ -356,7 +356,11 @@ impl Index {
             let meta_text = format!("{} {} {}", project, ntype, rel_words.join(" "));
 
             for c in crate::chunk::chunks(&body) {
-                let chunk_meta = format!("{meta_text} {}", c.heading);
+                let mut grams = crate::tokens::grams(&format!("{title} {} {}", c.heading, c.text));
+                // once each: the ranking counts all of a row's words as its length
+                grams.sort_unstable();
+                grams.dedup();
+                let chunk_meta = format!("{meta_text} {} {}", c.heading, grams.join(" "));
                 tx.execute(
                     "INSERT INTO notes_fts VALUES(?,?,?,?)",
                     params![&rel, &title, chunk_meta.trim_end(), &c.text],
@@ -373,6 +377,11 @@ impl Index {
         self.embed_missing()?;
         self.last_refresh = Some(now);
         Ok(changed)
+    }
+
+    /// The next `refresh` walks the vault, however short ago the last one did.
+    pub fn look_again(&mut self) {
+        self.last_refresh = None;
     }
 
     /// Embed every note without a vector for its current sha and model (new, changed, or indexed by a build
@@ -523,7 +532,10 @@ impl Index {
 
         static TERMS: std::sync::LazyLock<Regex> =
             std::sync::LazyLock::new(|| Regex::new(r"\w+").unwrap());
-        let terms: Vec<&str> = TERMS.find_iter(query).map(|m| m.as_str()).collect();
+        let mut terms: Vec<&str> = TERMS.find_iter(query).map(|m| m.as_str()).collect();
+        let grams: HashSet<String> = crate::tokens::grams(query).into_iter().collect();
+        let looked_up = db::rarest(&self.conn, &grams)?;
+        terms.extend(looked_up.iter().map(String::as_str));
         if terms.is_empty() {
             return Ok(Vec::new());
         }
@@ -620,9 +632,9 @@ impl Index {
         hits.truncate(keep);
 
         // ADR 0012: the model is consulted only when BM25 is weak (no hit, or the best hit covers too little of
-        // the query); confident keyword queries never load it.
+        // the query); confident keyword queries never load it. It knows English: for another script it returns noise.
         #[cfg(feature = "semantic")]
-        {
+        if grams.is_empty() {
             let covers = |p: &str| coverage.get(p).copied().unwrap_or(0.0) >= COVERAGE_RESCUE;
             if hits.first().is_none_or(|h| !covers(&h.path)) {
                 let have: HashSet<String> = hits.iter().map(|h| h.path.clone()).collect();
@@ -648,11 +660,20 @@ impl Index {
                  WHERE notes_fts MATCH ?1 AND rowid = ?2",
             )
             .map_err(|e| e.to_string())?;
+        // SQLite's snippet looks for words, and a piece is none
+        let mut body = self
+            .conn
+            .prepare("SELECT body FROM notes_fts WHERE rowid = ?1")
+            .map_err(|e| e.to_string())?;
         for h in hits.iter_mut().filter(|h| h.snippet.is_empty()) {
             if let Some(rowid) = rowids.get(&h.path) {
-                let s: String = stmt
-                    .query_row(params![match_expr, rowid], |r| r.get(0))
-                    .unwrap_or_default();
+                let part = (!grams.is_empty())
+                    .then(|| body.query_row(params![rowid], |r| r.get::<_, String>(0)))
+                    .and_then(|text| crate::tokens::best_part(&text.ok()?, &grams));
+                let s = part.map(|(_, text)| text).unwrap_or_else(|| {
+                    stmt.query_row(params![match_expr, rowid], |r| r.get(0))
+                        .unwrap_or_default()
+                });
                 h.snippet = s.split_whitespace().collect::<Vec<_>>().join(" ");
             }
         }

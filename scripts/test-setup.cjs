@@ -11,7 +11,8 @@ const vault = path.join(root, 'My notes');
 const dest = path.join(root, 'My Apps/Hive/hive.exe');
 Object.assign(env, {USERPROFILE:root, HOME:root, APPDATA:root, XDG_CONFIG_HOME:root,
   HIVE_SETUP_EXE:exe, HIVE_SETUP_DEST:dest, HIVE_SETUP_VAULT:vault,
-  HIVE_SETUP_PROJECTS:path.join(root,'Code'), HIVE_SETUP_CLIENTS:'Codex\nexample\n\nClaude\njson'});
+  HIVE_SETUP_PROJECTS:path.join(root,'Code'), HIVE_SETUP_CLIENTS:'Codex\nexample\n\nClaude\njson',
+  HIVE_SETUP_IDS:'codex,cursor'});
 const run = (cmd,args) => execFileSync(cmd,args,{env,encoding:'utf8',timeout:60000});
 try {
   const script = fs.readFileSync('src/setup.ps1','utf8').replace('$null = $window.ShowDialog()', `

@@ -167,7 +167,7 @@ the report. The duplicate still returns a nonzero exit status and adds no credit
 ## Triggers
 
 - Claude Code and Codex `Stop` hooks (`hive ace hook-stop`): after at least 25 additional tool calls and one
-  edit, the hook requests an ACE checkpoint. It respects the client's active-stop flag to prevent loops.
+  edit, the hook requests an ACE checkpoint. For Codex the `PostToolUse` hook (`hive ace hook-tool`) counts them. It respects the client's active-stop flag to prevent loops.
   Set `HIVE_ACE_DISABLE=1` to disable the checkpoint prompt.
 - Antigravity: follow the vault's session-end protocol and run the `hive-ace` skill.
 

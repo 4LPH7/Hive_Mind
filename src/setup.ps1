@@ -48,7 +48,7 @@ $projects.Text = $env:HIVE_SETUP_PROJECTS
 $bin.Text = [IO.Path]::GetDirectoryName($env:HIVE_SETUP_DEST)
 $pickBin.Add_Click({ Select-Folder $bin })
 $info.Text = 'To move an existing installation, uninstall it first. Your notes stay in place.'
-$ids = 'codex','cursor','trae','claude','antigravity','vscode','stdio'
+$ids = $env:HIVE_SETUP_IDS -split ','
 foreach ($entry in ($env:HIVE_SETUP_CLIENTS -split '\n\n')) {
     $label = ($entry -split ' / |\n')[0]
     [void]$client.Items.Add($label)

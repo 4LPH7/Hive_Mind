@@ -26,7 +26,7 @@ New checks start as WARN and move to ERROR after triage.
 | Code | Fires when | Fix |
 |------|-----------|-----|
 | `frontmatter-missing` | A note has no frontmatter, or a required key (`type`, `project`, `agent`, `status`, `updated`) is missing or empty. Root `AGENTS.md`, `CLAUDE.md`, `GEMINI.md` are exempt | Add the block from the matching template |
-| `bad-value` | `type` is not `project-memory`, `adr`, `journal`, `note` or `codex`; `status` is not `active`, `superseded` or `archived`; `agent` is not `claude`, `codex`, `antigravity` or `user` (an intact codex is INFO instead, see below) | Use a listed value |
+| `bad-value` | `type` is not `project-memory`, `adr`, `journal`, `note` or `codex`; `status` is not `active`, `superseded` or `archived`; `agent` is neither `user` nor a client's name in small letters, digits and hyphens (an intact codex is INFO instead, see below) | Use a listed value |
 | `line-cap` | A `_memory.md` exceeds 150 lines or `_meta/active-work.md` exceeds 40 | Rewrite it shorter; these are state, not logs |
 | `memory-missing-what-it-is` | A `_memory.md` has no `## What it is` section. Without it, search cannot match the project by what it is | Add one or two sentences saying what the project is |
 | `superseded-adr-missing-link` | An ADR has `status: superseded` but links to no other ADR | Link the ADR that replaced it |
@@ -42,6 +42,7 @@ New checks start as WARN and move to ERROR after triage.
 
 | Code | Fires when | Fix |
 |------|-----------|-----|
+| `agent-unlisted` | `agent` is no [client hive knows](setup.md#agent-profiles). `hive quarantine --agent` goes by this name, so a misspelled one escapes it | Fix the spelling. For another client there is nothing to do |
 | `source-unverifiable` | `source:` holds no commit sha, URL, path, session or run id, or `unknown-legacy` | Make it checkable |
 | `broken-link` | A `[[wikilink]]` matches no note or file. Code spans, fenced blocks, aliases (`\|`, including table-escaped `\\|`), headings and attachments are handled | Fix the target or create the note |
 | `lesson-unrecorded` | Lessons have no row in `playbook.meta.jsonl`, so agents see them as `UNVERIFIED` | Restore a lost file from git. For a playbook from before 2.7, see `hive ace approve` in [ACE playbooks](ace.md#lesson-states) |
@@ -64,7 +65,7 @@ New checks start as WARN and move to ERROR after triage.
 | Code | Fires when | Fix |
 |------|-----------|-----|
 | `projects-index-missing` | `_meta/projects-index.md` does not exist, so `project-unindexed` cannot run | Create it (slug, path, tracked) |
-| `codex-agent-unknown` | An intact codex carries an `agent` outside the list (written before 2.11, when `hive codex write` still accepted any agent). Its provenance hash covers `agent`, so editing it would be `codex-tampered` | Nothing; lint never raises an ERROR nobody can clear |
+| `codex-agent-unknown` | An intact codex carries an `agent` that is no client's name, such as `unknown` (written before 2.11, when `hive codex write` still accepted any agent). Its provenance hash covers `agent`, so editing it would be `codex-tampered` | Nothing; lint never raises an ERROR nobody can clear |
 
 ## Why `source:`
 

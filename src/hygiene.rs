@@ -322,7 +322,7 @@ pub fn check_source(rel: &str, meta: &HashMap<String, String>) -> Vec<Finding> {
         .is_some_and(|a| !a.is_empty() && a != "user");
     if !by_agent
         || !SOURCED_PREFIXES.iter().any(|p| rel.starts_with(p))
-        || rel.ends_with("/playbook.md")
+        || crate::policy::is_playbook(rel)
     {
         return Vec::new();
     }

@@ -8,9 +8,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 Fixes from a full review of 2.15.1. Each fix has a regression test. The search index is rebuilt
-once on first use. Until every client is updated, a note indexed by an older hive keeps its old project name. Copy
-`skills/hive-ace` to your agents again: it now explains the `UNVERIFIED` label. If you use `hive skill`, `polish` or
-`untangle`, read "Removed" before you update.
+once on first use. Until every client is updated, a note indexed by an older hive keeps its old project name, and search in
+other scripts can miss it. Copy `skills/hive-ace` to your agents again: it now explains the `UNVERIFIED` label. If you use
+`hive skill`, `polish` or `untangle`, read "Removed" before you update.
 
 After updating, run `hive lint` once:
 - `lesson-unrecorded`: lessons from before 2.7 have no state record and now count as unproven. Read them with
@@ -20,6 +20,10 @@ After updating, run `hive lint` once:
 
 Outside Windows, `hive status` tells you when your ledger is still in the cache folder and where to move it.
 
+If you use Codex, copy its [hooks](examples/codex-hooks.json) again and trust them on its `/hooks` screen. Without the new
+`PostToolUse` entry it gets no ACE checkpoints. Antigravity and VS Code read their settings from
+[new places](docs/setup.md#agent-profiles).
+
 ### Changed
 - Lessons that are not canonical are marked `UNVERIFIED` in `hive_context`, `ace show` and the SessionStart hook.
   They were always shown, but looked like proven ones.
@@ -28,7 +32,12 @@ Outside Windows, `hive status` tells you when your ledger is still in the cache 
 - A lesson confirms another only when it adds words to it. A swapped word makes it a new lesson.
 - `hive_context` lists the newest 20 ADRs that are still in force instead of all of them.
 - `hive_search` over MCP leaves a ledger row like the command line does, so `hive mine` sees what agents could not find.
-- The server answers MCP 2026-07-28 with 2025-11-25, the newest version it implements.
+- Notes in `inbox/` are marked `unreviewed` in search results and in `hive_context`.
+- A call to a tool that does not exist is a protocol error, as every version of MCP asks, not an ordinary answer.
+- `agent` in a note can be any client from the installer, or the name of another one. Lint warns about a name it does not
+  know (`agent-unlisted`) instead of refusing it.
+- The installer prints the current settings for Antigravity (`~/.gemini/config/mcp_config.json`) and VS Code
+  (`~/.copilot/mcp-config.json`). VS Code removes the mode that reads `.vscode/mcp.json` in February 2027.
 - A lesson without a state record is unproven instead of canonical. `hive ace approve <scope> --yes` accepts the lessons
   of an old playbook.
 - One delta is one vote `helpful` and one `harmful` per lesson, whatever number it gives, and `"remove"` needs a
@@ -45,6 +54,15 @@ Outside Windows, `hive status` tells you when your ledger is still in the cache 
   5 ms limit for session start.
 
 ### Added
+- `hive_note` shows one note in full, quoted and in pages. Agents used to see only snippets of most notes.
+- `hive_propose` lets an agent leave a new note in `inbox/` for you to file or delete. It cannot change a note, and what it
+  writes has to pass lint. `hive status` says how many wait. The two tools add about 330 tokens to the start of a session.
+- MCP 2026-07-28, beside the four versions before it. Clients of both generations can use one server.
+- Search in scripts other than Latin. Notes in Japanese, Chinese or Thai were found only by whole sentences, and those in
+  Korean, Russian, Greek, Arabic or Tamil only by the exact form of a word. Lessons that fit a task are found the same way.
+- Client profiles for GitHub Copilot CLI, Devin Desktop (once Windsurf), Zed, OpenCode, Kiro and JetBrains Junie.
+- `hive ace hook-tool`, a `PostToolUse` hook for Codex.
+- 120 public questions about 60 notes in 10 languages.
 - `hive_context` names every part that is missing from the pack and why, with the budget that would fit it.
 - Lint codes `unreadable`, `trust-file-damaged`, `lesson-id-twice`, `lesson-unrecorded`, `lesson-unread` and
   `link-outside-vault`.
@@ -57,6 +75,8 @@ Outside Windows, `hive status` tells you when your ledger is still in the cache 
 ### Security
 - Lesson states, quarantine rules and ratchet rules that cannot be read are an error. One bad byte used to make every
   lesson trusted or lift every quarantine, and the next save made it permanent.
+- A note named `playbook.md`, or with a name that ends so, escaped `hive quarantine`. Only the real playbooks are exempt now,
+  whose lessons are judged one by one.
 - Votes of a quarantined session no longer prove lessons, and all of its notes are hidden, not only the ones in `inbox/`
   and `codices/`. A quarantined lesson stays hidden when its state record is lost.
 - `hive lint --staged` checks the staged bytes. It read the copy on disk, and checked nothing when the vault is a
@@ -74,6 +94,9 @@ Outside Windows, `hive status` tells you when your ledger is still in the cache 
 - The example vault's commit hook is executable. Git on Linux and macOS ignored it.
 
 ### Fixed
+- Codex sessions: cited lessons were not noticed, the ACE checkpoint never came, `HIVE_SNAPSHOT=1` saved nothing, and the
+  Stop hook could answer in plain text, which Codex reports as an error.
+- `HOT_FILE` traces name the agent that left them. They all said `claude`.
 - "Never do X" no longer counts as a vote for "Always do X", nor does a lesson about another port or crate. In scripts
   other than Latin, unrelated lessons merged when the few Latin words in them matched.
 - The lesson limit counts characters, not bytes.
@@ -104,8 +127,7 @@ Outside Windows, `hive status` tells you when your ledger is still in the cache 
 
 ### Removed
 - The `hive_skill` tool and the `hive skill` command. Hive is a memory, and Claude Code and Codex load skills themselves.
-  Nothing in hive goes online any more, and the tool list that every agent loads is 13% shorter. Ledgers with old `skill`
-  rows keep working.
+  Nothing in hive goes online any more. Ledgers with old `skill` rows keep working.
 - `skills/polish` and `skills/untangle`, which have nothing to do with memory. 2.15.1 is the last version with them:
   `git checkout v2.15.1 -- skills/polish skills/untangle` brings them back.
 - The lint check `adr-stale`. It read a file format graphify does not write, so it found nothing real.

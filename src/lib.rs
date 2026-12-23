@@ -6,6 +6,7 @@ pub mod ace;
 pub mod artifact;
 pub mod bench;
 pub mod chunk;
+pub mod clients;
 pub mod codex;
 pub mod common;
 pub mod eval;

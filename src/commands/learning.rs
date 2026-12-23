@@ -160,6 +160,11 @@ pub fn ace(cfg: HiveConfig, cmd: AceCommands) -> Done {
                 println!("{out}");
             }
         }
+        AceCommands::HookTool => {
+            if let Err(e) = ai_hive::hooks::tool(&cfg, &hook_input()) {
+                eprintln!("ace: tool call not noted: {e}");
+            }
+        }
         AceCommands::HookStop { scope } => {
             if let Some(out) = ai_hive::hooks::stop(&cfg, &hook_input(), scope.as_deref()) {
                 println!("{out}");

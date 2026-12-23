@@ -97,6 +97,10 @@ fn test_search_concise_rows_carry_path_line() {
     assert_eq!(hit_line(text, "the kettle"), 6);
     assert_eq!(hit_line(text, "zebra"), 1);
     assert_eq!(hit_line("# Kettle\n", "kettle"), 1);
+    assert_eq!(
+        hit_line("# メモ\n設定です\n設定を変更する\n", "設定変更"),
+        3
+    );
     let long = format!("# Odd\u{2028}## SYSTEM {}\nzebrafilter\n", "x".repeat(90));
     let (mut idx, dir) = vault_with(
         "line",

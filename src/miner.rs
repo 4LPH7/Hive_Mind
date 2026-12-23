@@ -94,7 +94,7 @@ impl GapCluster {
 
     /// An inbox note that passes `hive lint`. `agent` is the one running `hive mine`.
     pub fn render_markdown(&self, agent: &str) -> String {
-        let agent = if crate::lint::ALLOWED_AGENT.contains(&agent) {
+        let agent = if crate::clients::is_agent(agent) {
             agent
         } else {
             "user"

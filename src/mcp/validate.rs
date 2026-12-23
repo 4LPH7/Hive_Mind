@@ -7,8 +7,11 @@ use serde_json::Value;
 pub const MAX_TEXT_CHARS: usize = 4000;
 /// Max chars of an identifier (project, handoff id, search scope).
 pub const MAX_ID_CHARS: usize = 128;
-/// Max chars of hive_graph `repo`, which may be a path.
+/// Max chars of an argument that may hold a path or a URL.
 pub const MAX_PATH_CHARS: usize = 1024;
+/// Max chars of a proposed note and of its title.
+pub const MAX_NOTE_CHARS: usize = 8000;
+pub const MAX_TITLE_CHARS: usize = 120;
 /// Smallest `budget` accepted; values are then clamped to MIN_BUDGET..=MAX_BUDGET.
 pub const MIN_BUDGET_ARG: i64 = 0;
 pub const MIN_BUDGET: usize = 100;
@@ -16,27 +19,6 @@ pub const MAX_BUDGET: usize = 20_000;
 pub const DEFAULT_BUDGET: usize = 1500;
 /// Smallest `limit` accepted; larger values are clamped to MAX_SEARCH_LIMIT.
 pub const MIN_LIMIT: i64 = 1;
-
-/// DETAIL-01: MCP responses of hive_search/graph/lint default to concise; tool_* and the CLI stay detailed.
-pub(crate) fn check_detail(v: &Value) -> Result<(), String> {
-    match v.as_str() {
-        Some("concise" | "detailed") => Ok(()),
-        _ => Err(format!(
-            "argument 'detail' must be one of [\"concise\", \"detailed\"], got {v}"
-        )),
-    }
-}
-
-/// hive_graph `mode`: the neighbourhood of a query (default), the repo's architecture overview, or the impact
-/// of the working tree's changes.
-pub(crate) fn check_graph_mode(v: &Value) -> Result<(), String> {
-    match v.as_str() {
-        Some("neighbourhood" | "architecture" | "impact") => Ok(()),
-        _ => Err(format!(
-            "argument 'mode' must be one of [\"neighbourhood\", \"architecture\", \"impact\"], got {v}"
-        )),
-    }
-}
 
 /// `detail` from MCP args; concise unless the caller asks for detailed.
 pub(crate) fn is_concise(args: &Value) -> bool {
@@ -59,35 +41,8 @@ pub fn limit_arg(args: &Value, default: usize) -> usize {
         .min(MAX_SEARCH_LIMIT)
 }
 
-fn check_str(k: &str, v: &Value, max: usize) -> Result<(), String> {
-    let s = v
-        .as_str()
-        .ok_or_else(|| format!("argument '{k}' must be string"))?;
-    let n = s.chars().count();
-    if n > max {
-        return Err(format!("argument '{k}' is {n} chars; max {max}"));
-    }
-    Ok(())
-}
-
 /// Most `rewrites` one hive_search call may carry (the query is the fourth phrasing).
 pub const MAX_REWRITES: usize = crate::fusion::MAX_QUERIES - 1;
-
-/// hive_search `rewrites`: up to MAX_REWRITES strings, each within MAX_TEXT_CHARS.
-fn check_rewrites(v: &Value) -> Result<(), String> {
-    let items = v
-        .as_array()
-        .ok_or_else(|| "argument 'rewrites' must be an array of strings".to_string())?;
-    if items.len() > MAX_REWRITES {
-        return Err(format!(
-            "argument 'rewrites' has {} items; max {MAX_REWRITES}",
-            items.len()
-        ));
-    }
-    items
-        .iter()
-        .try_for_each(|s| check_str("rewrites[]", s, MAX_TEXT_CHARS))
-}
 
 /// hive_search `rewrites` from validated MCP args (empty when absent).
 pub fn rewrites_arg(args: &Value) -> Vec<String> {
@@ -101,106 +56,85 @@ pub fn rewrites_arg(args: &Value) -> Vec<String> {
         .unwrap_or_default()
 }
 
-/// An integer >= `min`. There is no upper bound: callers clamp large values.
-fn check_int(k: &str, v: &Value, min: i64) -> Result<(), String> {
-    if !v.is_i64() && !v.is_u64() {
-        return Err(format!("argument '{k}' must be integer"));
+/// Checks the arguments of a tool against its own schema in `tool_list`, so the two cannot disagree. Large integers pass:
+/// callers clamp them.
+pub fn validate_tool_args(name: &str, args: &Value) -> Result<(), String> {
+    let tools = super::tool_list();
+    let tool = tools
+        .as_array()
+        .into_iter()
+        .flatten()
+        .find(|t| t["name"] == name);
+    let schema = &tool.ok_or_else(|| format!("unknown tool {name:?}"))?["inputSchema"];
+    let given = args.as_object().ok_or_else(|| {
+        let got = if args.is_null() { "null" } else { "non-object" };
+        format!("arguments must be a JSON object, got {got}")
+    })?;
+    let required = schema["required"].as_array().into_iter().flatten();
+    for key in required.filter_map(Value::as_str) {
+        if given.get(key).is_none_or(Value::is_null) {
+            return Err(format!("missing required argument '{key}'"));
+        }
     }
-    if v.as_i64().is_some_and(|n| n < min) {
-        return Err(format!("argument '{k}' must be >= {min}, got {v}"));
+    for (key, value) in given {
+        match schema["properties"].get(key) {
+            Some(rule) => check(key, value, rule)?,
+            None => {
+                let known = schema["properties"].as_object();
+                let known: Vec<&String> = known.into_iter().flat_map(|p| p.keys()).collect();
+                return Err(format!("unexpected argument {key:?}; allowed: {known:?}"));
+            }
+        }
     }
     Ok(())
 }
 
-pub fn validate_tool_args(name: &str, args: &Value) -> Result<(), String> {
-    let obj = args.as_object().ok_or_else(|| {
-        format!(
-            "arguments must be a JSON object, got {}",
-            if args.is_null() { "null" } else { "non-object" }
-        )
-    })?;
-
-    match name {
-        "hive_context" => {
-            if !obj.contains_key("project") || obj["project"].is_null() {
-                return Err("missing required argument 'project'".to_string());
+/// One value against its part of a schema: the keywords that `tool_list` uses.
+fn check(key: &str, v: &Value, rule: &Value) -> Result<(), String> {
+    let limit = |keyword: &str| rule[keyword].as_u64().and_then(|n| usize::try_from(n).ok());
+    let over = |n: usize, max: Option<usize>| max.is_some_and(|max| n > max);
+    match rule["type"].as_str() {
+        Some("string") => {
+            let text = v
+                .as_str()
+                .ok_or_else(|| format!("argument '{key}' must be string"))?;
+            let (n, max) = (text.chars().count(), limit("maxLength"));
+            if over(n, max) {
+                return Err(format!(
+                    "argument '{key}' is {n} chars; max {}",
+                    max.unwrap_or(0)
+                ));
             }
-            for (k, v) in obj {
-                match k.as_str() {
-                    "project" | "handoff" => check_str(k, v, MAX_ID_CHARS)?,
-                    "task" => check_str(k, v, MAX_TEXT_CHARS)?,
-                    "budget" => check_int(k, v, MIN_BUDGET_ARG)?,
-                    "rewrites" => check_rewrites(v)?,
-                    other => {
-                        return Err(format!(
-                            "unexpected argument {:?}; allowed: [\"budget\", \"handoff\", \"project\", \"rewrites\", \"task\"]",
-                            other
-                        ));
-                    }
-                }
+            match rule["enum"].as_array() {
+                Some(allowed) if !allowed.contains(v) => Err(format!(
+                    "argument '{key}' must be one of {}, got {v}",
+                    rule["enum"]
+                )),
+                _ => Ok(()),
             }
         }
-        "hive_search" => {
-            if !obj.contains_key("query") || obj["query"].is_null() {
-                return Err("missing required argument 'query'".to_string());
+        Some("integer") => match rule["minimum"].as_i64() {
+            _ if !v.is_i64() && !v.is_u64() => Err(format!("argument '{key}' must be integer")),
+            Some(min) if v.as_i64().is_some_and(|n| n < min) => {
+                Err(format!("argument '{key}' must be >= {min}, got {v}"))
             }
-            for (k, v) in obj {
-                match k.as_str() {
-                    "query" => check_str(k, v, MAX_TEXT_CHARS)?,
-                    "project" | "scope" => check_str(k, v, MAX_ID_CHARS)?,
-                    "limit" => check_int(k, v, MIN_LIMIT)?,
-                    "detail" => check_detail(v)?,
-                    "rewrites" => check_rewrites(v)?,
-                    other => {
-                        return Err(format!(
-                            "unexpected argument {:?}; allowed: [\"detail\", \"limit\", \"project\", \"query\", \"rewrites\", \"scope\"]",
-                            other
-                        ));
-                    }
-                }
+            _ => Ok(()),
+        },
+        Some("array") => {
+            let list = || format!("argument '{key}' must be an array");
+            let items = v.as_array().ok_or_else(list)?;
+            let (n, max) = (items.len(), limit("maxItems"));
+            if over(n, max) {
+                return Err(format!(
+                    "argument '{key}' has {n} items; max {}",
+                    max.unwrap_or(0)
+                ));
             }
+            let one = format!("{key}[]");
+            items
+                .iter()
+                .try_for_each(|i| check(&one, i, &rule["items"]))
         }
-        "hive_graph" => {
-            if !obj.contains_key("repo") || obj["repo"].is_null() {
-                return Err("missing required argument 'repo'".to_string());
-            }
-            // `query` is optional here as in the schema; neighbourhood mode refuses an empty one in tool_graph.
-            for (k, v) in obj {
-                match k.as_str() {
-                    "repo" => check_str(k, v, MAX_PATH_CHARS)?,
-                    "query" => check_str(k, v, MAX_TEXT_CHARS)?,
-                    "limit" => check_int(k, v, MIN_LIMIT)?,
-                    "detail" => check_detail(v)?,
-                    "mode" => check_graph_mode(v)?,
-                    other => {
-                        return Err(format!(
-                            "unexpected argument {:?}; allowed: [\"detail\", \"limit\", \"mode\", \"query\", \"repo\"]",
-                            other
-                        ));
-                    }
-                }
-            }
-        }
-        "hive_status" => {
-            if let Some(first_key) = obj.keys().next() {
-                return Err(format!("unexpected argument {:?}; allowed: []", first_key));
-            }
-        }
-        "hive_lint" => {
-            for (k, v) in obj {
-                match k.as_str() {
-                    "detail" => check_detail(v)?,
-                    other => {
-                        return Err(format!(
-                            "unexpected argument {:?}; allowed: [\"detail\"]",
-                            other
-                        ))
-                    }
-                }
-            }
-        }
-        other => return Err(format!("unknown tool {:?}", other)),
+        _ => Ok(()),
     }
-
-    Ok(())
 }

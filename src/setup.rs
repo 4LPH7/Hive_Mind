@@ -1,6 +1,7 @@
 //! Per-user install. The desktop wizard calls the same command as the npm launcher.
 use crate::commands::status;
 use crate::subcommands::Cli;
+use ai_hive::clients::CLIENTS;
 use ai_hive::common::{config_dirs, load_config, set_config};
 use std::fs;
 use std::io::{self, Write};
@@ -66,40 +67,14 @@ fn quoted(path: &Path) -> Result<String, String> {
     Ok(serde_json::to_string(&s.replace(std::path::MAIN_SEPARATOR, "/")).unwrap())
 }
 
-const CLIENTS: &[(&str, &str)] = &[
-    ("codex", "Codex / ~/.codex/config.toml"),
-    ("cursor", "Cursor / ~/.cursor/mcp.json"),
-    (
-        "trae",
-        "TRAE / MCP settings, add a local stdio server manually",
-    ),
-    ("claude", "Claude Code / .mcp.json"),
-    (
-        "antigravity",
-        "Antigravity / ~/.gemini/antigravity/mcp_config.json",
-    ),
-    ("vscode", "VS Code / .vscode/mcp.json"),
-    ("stdio", "Other MCP clients / stdio command and arguments"),
-];
-
 fn profiles(dest: &Path, agents: &[String]) -> Result<String, String> {
     let cmd = quoted(dest)?;
-    let mut entries = vec![];
-    for &(id, label) in CLIENTS {
-        if !agents.is_empty() && !agents.iter().any(|a| a == id) {
-            continue;
-        }
-        let server = format!(r#"{{"command":{cmd},"args":["serve"]}}"#);
-        let body = match id {
-            "codex" => format!("[mcp_servers.hive]\ncommand = {cmd}\nargs = [\"serve\"]"),
-            "vscode" => format!(
-                r#"{{"servers":{{"hive":{{"type":"stdio","command":{cmd},"args":["serve"]}}}}}}"#
-            ),
-            "stdio" => server,
-            _ => format!(r#"{{"mcpServers":{{"hive":{server}}}}}"#),
-        };
-        entries.push(format!("{label}\n{body}"));
-    }
+    let wanted = CLIENTS
+        .iter()
+        .filter(|c| agents.is_empty() || agents.iter().any(|a| a == c.id));
+    let entries: Vec<String> = wanted
+        .map(|c| format!("{}\n{}", c.label, c.settings(&cmd)))
+        .collect();
     Ok(entries.join("\n\n"))
 }
 
@@ -294,6 +269,7 @@ pub fn window() -> Result<(), String> {
         .env("HIVE_SETUP_PROJECTS", cfg.projects)
         .env("HIVE_SETUP_CONFIG", cfg.config_source.unwrap_or_default())
         .env("HIVE_SETUP_CLIENTS", profiles(&dest, &[])?)
+        .env("HIVE_SETUP_IDS", ai_hive::clients::ids().join(","))
         .status()
         .map_err(|e| format!("Cannot open Windows PowerShell: {e}"))?;
     if !result.success() {

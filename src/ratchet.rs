@@ -145,11 +145,7 @@ pub fn accept(
 
 /// Vault files that legitimately quote banned tokens: the lessons, proposals, the rule store.
 fn exempt(rel: &str) -> bool {
-    rel == "_meta/playbook.md"
-        || rel.starts_with("inbox/ratchet-")
-        || (rel.starts_with("projects/")
-            && rel.ends_with("/playbook.md")
-            && rel.matches('/').count() == 2)
+    crate::policy::is_playbook(rel) || rel.starts_with("inbox/ratchet-")
 }
 
 /// (rule, 1-based line) for every rule of this target whose glob matches rel and whose pattern is in text.

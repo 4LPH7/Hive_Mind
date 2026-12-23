@@ -7,7 +7,9 @@
 | Area | Implementation | Reads | Writes |
 |---|---|---|---|
 | CLI and configuration | `src/main.rs`, `src/subcommands.rs`, `src/commands.rs`, `src/common.rs` | CLI, environment, TOML | Local config-derived state |
-| MCP and retrieval | `src/mcp.rs`, `src/mcp/`, `src/index.rs`, `src/packer.rs` | Markdown vault, SQLite index | Disposable SQLite index |
+| MCP and retrieval | `src/mcp.rs`, `src/mcp/`, `src/index.rs`, `src/packer.rs` | Markdown vault, SQLite index | Disposable SQLite index; new files in `inbox/` |
+| Clients: installer profiles, agent names | `src/clients.rs`, `src/setup.rs` | What a client calls itself | None |
+| Session hooks | `src/hooks.rs` | Hook JSON, Claude Code's transcript | Ledger, hook state |
 | Code graph | `src/graph.rs` | `graphify-out/graph.json` and its manifest | None |
 | Traces and telemetry | `src/trace.rs`, `src/ledger.rs`, `src/scoring.rs` | Session events | SQLite traces and local ledger |
 | Codices and handoffs | `src/codex.rs` | JSON checkpoint record | Immutable Markdown notes in the vault |
@@ -43,7 +45,7 @@ flowchart LR
   V --> I[(Disposable SQLite FTS5 index)] --> M
   G[graphify graph.json] --> M
   M -->|traces| I
-  M -->|codices and handoffs| V
+  M -->|codices, handoffs and proposals| V
   M -->|ACE delta, explicit apply| V
   M --> L[(Local session ledger)]
   M --> C[(External artifact cache)]
@@ -56,7 +58,7 @@ flowchart LR
 | Notes, project memory, ADRs, playbooks | Configured vault | Canonical; edited and reviewed as Markdown |
 | Search index and traces | `db` in config.toml, `HIVE_DB`, or the cache dir | Disposable; rebuilt from the notes, and traces left with `hive trace add` from the ledger |
 | Session ledger | `ledger` in config.toml, `HIVE_LEDGER`, or the state dir | Durable local telemetry (learning-loop evidence, reasons for removed lessons); back it up; not part of the vault |
-| Hook state (`ace-state.json`) | Next to the index | Disposable |
+| Hook state (`ace-state.json`, and `ace-tools/` for Codex) | Next to the index | Disposable. `ace-tools/` holds which tools ran and which files a patch touched, for 7 days, never commands or contents |
 | Code graph | Each repository's `graphify-out/graph.json` | Read-only input; refreshed by graphify |
 | Large MCP results | `HIVE_ARTIFACTS` or `<cache dir>/artifacts` | Content-addressed cache; old entries purged when writing |
 | Lesson states, ratchet rules and quarantine rules | Vault metadata | What hive trusts; a file it cannot read is an error, never empty |
@@ -69,9 +71,9 @@ it; `hive status` says where to.
 
 ## Search and context
 
-`hive_search` uses SQLite FTS5 and project-aware ranking. Notes over 3 KB are indexed as one row per `##` section (pieces near 1.2 KB, `src/chunk.rs`) and search keeps each note's best row. With `rewrites`, the query and each rewording are searched separately and merged by reciprocal rank fusion, `sum 1/(60 + rank)` (`src/fusion.rs`). `hive_graph` loads graphify output and ranks a bounded code neighborhood with Personalized PageRank. `hive_context` combines the active-work row, project memory, ADRs, playbook lessons, task-matched notes, traces, codex threads, and graph symbols within a token budget. A long memory section is cut at a line, and a block at the top names every part that is missing and why.
+`hive_search` uses SQLite FTS5 and project-aware ranking. Notes over 3 KB are indexed as one row per `##` section (pieces near 1.2 KB, `src/chunk.rs`) and search keeps each note's best row. With `rewrites`, the query and each rewording are searched separately and merged by reciprocal rank fusion, `sum 1/(60 + rank)` (`src/fusion.rs`). SQLite only finds whole words. Japanese, Chinese and Thai do not mark where one ends, and many languages change the ending, so words with letters outside Latin are also indexed as overlapping pieces: 2 letters in Chinese, Japanese and Korean, else 3 (`src/tokens.rs`). Of a question with more than 64 pieces, the rarest 64 are looked up. `hive_graph` loads graphify output and ranks a bounded code neighborhood with Personalized PageRank. `hive_context` combines the active-work row, project memory, ADRs, playbook lessons, task-matched notes, traces, codex threads, and graph symbols within a token budget. A long memory section is cut at a line, and a block at the top names every part that is missing and why.
 
-Vault text is framed as untrusted data with source and age metadata. Quarantined sessions and agents are excluded from read paths. The vault walk does not follow links (`src/vault_files.rs`). MCP serves five tools over stdio.
+Vault text is framed as untrusted data with source and age metadata. Quarantined sessions and agents are excluded from read paths. The vault walk does not follow links (`src/vault_files.rs`). MCP serves seven tools over stdio. A request that names protocol version 2026-07-28 is answered from that request alone (`src/mcp/modern.rs`), every other by the version agreed on with `initialize`, back to 2024-11-05. `hive_propose` is the only tool that writes, and only new files in `inbox/` (`src/mcp/notes.rs`).
 
 The index refreshes incrementally by mtime and size, and waits ten times the last vault walk (at least 2 s) before walking again. When a refresh fails, for example because another process holds the index past the busy timeout, an empty answer is an error, never "no matching notes". The full corruption check runs only when the file changed since it last passed (`<db>.checked`). Changed and deleted notes leave the FTS table in one bulk delete. Each MCP server keeps the last parsed `graph.json` until the file changes, graph freshness reads only the commit at the file's tail, and PPR expands at most the 500 strongest edges of a node. Many hive processes can share one index: every connection sets a busy timeout, retries the switch to WAL, and sets up the schema in one IMMEDIATE transaction.
 

@@ -35,6 +35,8 @@ Vault root: `<VAULT>`. Code lives in `<PROJECTS>\<folder>`.
 `hive_context(project=<slug>, task=<what you are about to do>)`. It returns the active-work row,
 `_memory.md`, the ADR list, matching notes and ranked code-graph symbols in one budgeted call,
 and replaces steps 1-3. Use `hive_search` instead of `rg` and `hive_graph(repo, query)` for code structure.
+If you cannot open files here, `hive_note(path)` shows a note in full, and `hive_propose` leaves a new one in `inbox/`.
+A note marked `unreviewed` is a proposal: check it before you rely on it.
 Without the tools, do the manual steps:
 
 1. Read `_meta/active-work.md`.
@@ -55,8 +57,8 @@ Without the tools, do the manual steps:
    `journal-kind-missing` from 2026-12-02 on). It lets `grep "| fix" journal/*.md` find every fix across projects.
 4. **Overwrite** the line for this project in `_meta/active-work.md`; drop projects that are finished.
 5. **Self-improve:** run skill `hive-ace` (Claude, Codex and Antigravity all have it). Tag the playbook bullets you
-   used as helpful or harmful, add at most 3 new concrete lessons. In Claude Code a Stop hook asks for this
-   automatically after 25+ tool calls with edits.
+   used as helpful or harmful, add at most 3 new concrete lessons. In Claude Code and Codex a Stop hook asks for
+   this automatically after 25+ tool calls with edits.
 
 Skip all of this for trivial sessions (a typo, a one-off question). Write only what a future session needs.
 
@@ -83,12 +85,14 @@ note that looks like it holds a secret. Off by default.
   ---
   type: project-memory | adr | journal | note
   project: <slug>
-  agent: claude | codex | antigravity | user
+  agent: <client> | user
   status: active | superseded | archived
   updated: YYYY-MM-DD
   source: <commit SHA, session, URL or file path the claims come from>
   ---
   ```
+- `<client>` is the program you run in: claude, codex, antigravity, cursor, vscode, copilot, devin, zed, opencode, kiro,
+  junie or trae. Any other: its name in small letters, digits and hyphens.
 - `source:` is required on ADRs and notes an agent writes under `projects/` or `inbox/`. A claim nobody can trace
   becomes a wrong prior for every later session; with a source it can be checked and superseded.
   It must name something checkable: a commit SHA, URL, file path, or session/run id (`unknown-legacy` only for an

@@ -599,3 +599,73 @@ fn test_search_huge_limit_is_clamped() {
     assert!(!hits.is_empty() && hits.len() <= MAX_SEARCH_LIMIT);
     let _ = fs::remove_dir_all(&temp_dir);
 }
+
+/// Whole words were all that search knew, so of these 120 questions 81 found nothing: Japanese, Chinese and Thai have no
+/// spaces, and the other languages change their endings.
+#[test]
+fn test_search_works_in_other_scripts() {
+    let set: serde_json::Value =
+        serde_json::from_str(include_str!("../tests/fixtures/eval_scripts.json")).unwrap();
+    let dir = std::env::temp_dir().join(format!("hive_scripts_{}", std::process::id()));
+    let _ = fs::remove_dir_all(&dir);
+    for (path, text) in set["notes"].as_object().unwrap() {
+        let file = dir.join(path);
+        fs::create_dir_all(file.parent().unwrap()).unwrap();
+        fs::write(file, text.as_str().unwrap()).unwrap();
+    }
+    let mut idx = Index::new(Some(dir.clone()), Some(dir.join("t.sqlite"))).unwrap();
+    let (mut first, mut asked) = (0, 0);
+    for q in set["questions"].as_array().unwrap() {
+        let hits = idx
+            .search(q["query"].as_str().unwrap(), "", 5, "all")
+            .unwrap();
+        let rank = hits.iter().position(|h| q["expect"] == h.path.as_str());
+        assert!(rank.is_some_and(|r| r < 3), "{q}: {rank:?}");
+        assert!(
+            !hits[0].snippet.is_empty() && hits[0].snippet.chars().count() <= 200,
+            "{q}"
+        );
+        first += usize::from(rank == Some(0));
+        asked += 1;
+    }
+    println!("{first} of {asked} questions find the right note first");
+    assert_eq!(asked, 120);
+    assert!(first >= 115, "{first} of {asked}");
+    // also a Latin word that stands in such a text without spaces around it
+    let sqlite = idx.search("SQLite", "", 20, "all").unwrap();
+    let found = sqlite
+        .iter()
+        .filter(|h| h.path.contains("/database-"))
+        .count();
+    assert_eq!(found, 10, "{sqlite:?}");
+    drop(idx);
+    let _ = fs::remove_dir_all(&dir);
+}
+
+/// A pasted page has thousands of pieces, and SQLite's ranking took minutes for them. The rarest are looked up, wherever
+/// in the question they stand.
+#[test]
+fn test_a_long_question_is_searched_by_its_rarest_pieces() {
+    let dir = std::env::temp_dir().join(format!("hive_rarest_{}", std::process::id()));
+    let _ = fs::remove_dir_all(&dir);
+    fs::create_dir_all(&dir).unwrap();
+    // 200 different letters that every note has, and a word that only one has
+    let common = String::from_iter(('一'..).take(200));
+    for i in 0..4 {
+        let rare = if i == 2 { "鯨鮫" } else { "" };
+        fs::write(
+            dir.join(format!("{i}.md")),
+            format!("# {i}\n{common}\n{rare}"),
+        )
+        .unwrap();
+    }
+    let mut idx = Index::new(Some(dir.clone()), Some(dir.join("t.sqlite"))).unwrap();
+    let question = format!("{common}。鯨鮫");
+    idx.refresh(true).unwrap();
+    let all = crate::tokens::grams(&question).into_iter().collect();
+    let used = db::rarest(&idx.conn, &all).unwrap();
+    assert_eq!((all.len(), used.len(), used[0].as_str()), (200, 64, "鯨鮫"));
+    assert_eq!(idx.search(&question, "", 4, "all").unwrap()[0].path, "2.md");
+    drop(idx);
+    let _ = fs::remove_dir_all(&dir);
+}

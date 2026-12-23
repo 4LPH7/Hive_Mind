@@ -29,3 +29,19 @@ other tools.
 ```sh
 hive --vault tests/fixtures/eval_vault --db target/eval.sqlite eval tests/fixtures/eval_fixture.json --multi
 ```
+
+### Other languages
+
+A second set asks [120 questions](../tests/fixtures/eval_scripts.json) about 60 short notes in Japanese, Chinese, Korean,
+Russian, Greek, Arabic, Hebrew, Hindi, Tamil and Thai, in other word forms than the notes have. The right note comes first
+for 118 of them and is among the first 3 for all. Up to 2.15.1 it came first for 29, and 81 questions found nothing. With 6
+notes per language this shows that search works there, not how well it ranks among thousands.
+
+```sh
+cargo test other_scripts -- --nocapture
+```
+
+Such notes take about twice as much room in the index as before, 5 to 6 times their own size. A question over 5,000
+Japanese notes takes 0.1 s, a pasted page of 4,000 letters 0.5 s. A vault with only English notes gives the same results as
+before. In one with both, an English note can drop a place: with these 60 notes added, 1 of the 50 questions above lost
+its note from the first 5.

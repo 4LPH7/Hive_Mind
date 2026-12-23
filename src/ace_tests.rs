@@ -45,7 +45,8 @@ fn test_select_drops_unrelated_bullets_keeps_two_pins() {
          ## pitfalls\n- [pit-00004] seen=1 helpful=1 harmful=0 :: Caption timing drifts when the subtitle offset is wrong\n\
          ## commands\n- [cmd-00001] seen=9 helpful=9 harmful=0 :: Write scripts to files before running them\n\
          ## conventions\n- [con-00002] seen=8 helpful=8 harmful=0 :: Keep commits small and conventional\n\
-         - [con-00005] seen=8 helpful=8 harmful=0 :: Prefer early returns over nesting\n",
+         - [con-00005] seen=8 helpful=8 harmful=0 :: Prefer early returns over nesting\n\
+         - [con-00006] seen=1 helpful=1 harmful=0 :: 設定の変更は必ず記録する\n",
     )
     .unwrap();
     super::approve_with_lock(&vault, "global", true).unwrap();
@@ -65,7 +66,11 @@ fn test_select_drops_unrelated_bullets_keeps_two_pins() {
         ids("fix the caption timing"),
         vec!["cmd-00001", "con-00002", "pit-00004"]
     );
-    assert_eq!(ids("").len(), 5, "no task, no filter");
+    assert_eq!(
+        ids("設定を変更したい"),
+        vec!["cmd-00001", "con-00002", "con-00006"]
+    );
+    assert_eq!(ids("").len(), 6, "no task, no filter");
     let _ = std::fs::remove_dir_all(&vault);
 }
 

@@ -20,11 +20,10 @@ pub fn write(
     now: i64,
 ) -> Result<PathBuf, String> {
     let project = crate::common::validate_slug(project)?;
-    if !crate::lint::ALLOWED_AGENT.contains(&agent) {
+    if !crate::clients::is_agent(agent) {
         return Err(format!(
-            "codex: agent {agent:?} is not one of {:?}, so hive lint would reject the note; \
-             set HIVE_AGENT to the agent writing it",
-            crate::lint::ALLOWED_AGENT
+            "codex: hive lint would reject the note, since {agent:?} is no agent. Set HIVE_AGENT to the one writing it, \
+             such as claude or codex"
         ));
     }
     let (sha, text) = render(&project, rec, agent, session, date);

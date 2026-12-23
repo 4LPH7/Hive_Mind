@@ -1,7 +1,9 @@
-//! Agent session hooks (Claude Code / Codex `SessionStart` and `Stop`). The hook's stdin JSON carries the
+//! Agent session hooks (Claude Code / Codex `SessionStart`, `PostToolUse` and `Stop`). The hook's stdin JSON carries the
 //! client's cwd, session id and transcript path; a hook never fails the session.
 //!
 //! - start: inject the top playbook lessons for the cwd's project into the session.
+//! - tool: note one tool call for `stop`. Only for a client whose transcript has no documented format: Codex says that
+//!   hooks should not rely on it. Claude Code's transcript has all this already.
 //! - stop: leave HOT_FILE traces for files this session keeps failing on (TRACE-05), and once 25+ tool calls
 //!   with at least one edit have run since the last checkpoint, block the stop with a request to run the
 //!   `hive-ace` skill. With HIVE_SNAPSHOT=1 it first commits the vault notes this session wrote (`hive snapshot`).
@@ -24,6 +26,11 @@ pub struct HookInput {
     pub session_id: Option<String>,
     pub transcript_path: Option<String>,
     pub stop_hook_active: bool,
+    pub last_assistant_message: Option<String>,
+    /// Only Codex sends one.
+    pub turn_id: Option<String>,
+    pub tool_name: Option<String>,
+    pub tool_input: Value,
     pub present: bool,
 }
 
@@ -41,6 +48,10 @@ impl HookInput {
                 .get("stop_hook_active")
                 .and_then(Value::as_bool)
                 .unwrap_or(false),
+            last_assistant_message: s("last_assistant_message"),
+            turn_id: s("turn_id"),
+            tool_name: s("tool_name"),
+            tool_input: m.get("tool_input").cloned().unwrap_or_default(),
             present: true,
         }
     }
@@ -50,7 +61,8 @@ impl HookInput {
         let agent = self
             .transcript_path
             .as_deref()
-            .and_then(crate::ledger::agent_from_hint);
+            .and_then(crate::ledger::agent_from_hint)
+            .or_else(|| self.turn_id.as_ref().map(|_| "codex".to_string()));
         crate::ledger::set_context(agent.as_deref(), self.session_id.as_deref());
     }
 
@@ -152,13 +164,19 @@ fn tool_items(transcript: &Path) -> Vec<Value> {
         .collect()
 }
 
-/// Bullet ids (`str-00004`) in the assistant's own text blocks. Hook context, tool results, user turns and
+/// Bullet ids (`str-00004`) in a text.
+fn ids_in(text: &str) -> impl Iterator<Item = String> + '_ {
+    static ID: std::sync::LazyLock<regex::Regex> =
+        std::sync::LazyLock::new(|| regex::Regex::new(r"\b[a-z]{3}-\d{5}\b").unwrap());
+    ID.find_iter(text).map(|m| m.as_str().to_string())
+}
+
+/// Bullet ids in the assistant's own text blocks. Hook context, tool results, user turns and
 /// thinking also carry injected ids, so they never count as a cite.
 pub fn cited_ids(transcript: &Path) -> std::collections::BTreeSet<String> {
     let Ok(text) = std::fs::read_to_string(transcript) else {
         return Default::default();
     };
-    let re = regex::Regex::new(r"\b[a-z]{3}-\d{5}\b").expect("static regex");
     text.lines()
         .filter(|l| l.contains("\"assistant\""))
         .filter_map(|l| serde_json::from_str::<Value>(l).ok())
@@ -171,11 +189,7 @@ pub fn cited_ids(transcript: &Path) -> std::collections::BTreeSet<String> {
         .flatten()
         .filter(|i| i.get("type").and_then(Value::as_str) == Some("text"))
         .filter_map(|i| i.get("text").and_then(Value::as_str).map(str::to_string))
-        .flat_map(|t| {
-            re.find_iter(&t)
-                .map(|m| m.as_str().to_string())
-                .collect::<Vec<_>>()
-        })
+        .flat_map(|t| ids_in(&t).collect::<Vec<_>>())
         .collect()
 }
 
@@ -249,6 +263,67 @@ static ACE_APPLY: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|
     regex::Regex::new(r#"\bhive(?:\.exe)?["']?\s+ace\s+apply\s+([A-Za-z0-9._-]+)"#).unwrap()
 });
 
+static PATCHED: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
+    regex::Regex::new(r"(?m)^\*\*\* (?:Add File|Update File|Delete File|Move to): (.+)$").unwrap()
+});
+
+/// A tool log is of no use once its session is over, and nobody says when that is.
+const TOOL_LOG_KEEP: std::time::Duration = std::time::Duration::from_secs(7 * 86400);
+
+/// Where `tool` notes the calls of a session. The name is a hash, since the id comes from outside.
+fn tool_log(cfg: &HiveConfig, session: &str) -> PathBuf {
+    let name = format!("{}.jsonl", &crate::common::sha256(session.as_bytes())[..32]);
+    state_path(cfg).with_file_name("ace-tools").join(name)
+}
+
+/// PostToolUse: one line for one call, in the form of Claude Code's transcript, which `stop` reads anyway. It holds which
+/// tool ran, which files a patch touched and which playbook `hive ace apply` wrote, never the patch or the command.
+pub fn tool(cfg: &HiveConfig, input: &HookInput) -> std::io::Result<()> {
+    use std::io::Write;
+    let (Some(session), Some(name)) = (&input.session_id, &input.tool_name) else {
+        return Ok(());
+    };
+    let text = |key: &str| input.tool_input.get(key).and_then(Value::as_str);
+    let command = text("command").unwrap_or_default();
+    let cwd = Path::new(input.cwd.as_deref().unwrap_or_default());
+    let edit = |file: &str| serde_json::json!({"type": "tool_use", "name": "Edit", "input": {"file_path": cwd.join(file)}});
+    let mut calls: Vec<Value> = if name == "apply_patch" {
+        let files = PATCHED.captures_iter(command);
+        files.map(|c| edit(c[1].trim_end())).collect()
+    } else if EDIT_TOOLS.contains(&name.as_str()) {
+        text("file_path").map(edit).into_iter().collect()
+    } else {
+        Vec::new()
+    };
+    if calls.is_empty() {
+        let applied = ACE_APPLY.captures_iter(command);
+        let applied: Vec<String> = applied
+            .map(|c| format!("hive ace apply {}", &c[1]))
+            .collect();
+        let input = serde_json::json!({"command": applied.join("; ")});
+        calls.push(serde_json::json!({"type": "tool_use", "name": name, "input": input}));
+    }
+
+    let log = tool_log(cfg, session);
+    if let (false, Some(dir)) = (log.exists(), log.parent()) {
+        std::fs::create_dir_all(dir)?;
+        for old in std::fs::read_dir(dir)?.flatten() {
+            let changed = old.metadata().and_then(|m| m.modified()).ok();
+            let age = changed.and_then(|t| t.elapsed().ok());
+            if age.is_some_and(|a| a > TOOL_LOG_KEEP) {
+                let _ = std::fs::remove_file(old.path());
+            }
+        }
+    }
+    // calls can run side by side; one short write in append mode stays one line
+    let line = format!("{}\n", serde_json::json!({"message": {"content": calls}}));
+    let mut log = std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(log)?;
+    log.write_all(line.as_bytes())
+}
+
 /// Vault files this session wrote: successful Write/Edit/MultiEdit/NotebookEdit and lean-ctx ctx_patch/ctx_edit
 /// calls, plus the playbook and its `.meta.jsonl` sidecar for every `hive ace apply <scope>` shell call.
 /// A tool call whose result is an error wrote nothing, so it is skipped. A relative path is resolved against
@@ -297,15 +372,12 @@ pub fn vault_writes(transcript: &Path, vault: &Path, cwd: Option<&Path>) -> Vec<
 }
 
 /// HIVE_SNAPSHOT=1: commit the vault notes this session wrote (and only those). Never fails the hook.
-fn snapshot_session(cfg: &HiveConfig, input: &HookInput) {
+fn snapshot_session(cfg: &HiveConfig, input: &HookInput, transcript: &Path) {
     if std::env::var("HIVE_SNAPSHOT").as_deref() != Ok("1") {
         return;
     }
-    let Some(transcript) = &input.transcript_path else {
-        return;
-    };
     let cwd = input.cwd.as_deref().map(Path::new);
-    let paths = vault_writes(Path::new(transcript), &cfg.vault, cwd);
+    let paths = vault_writes(transcript, &cfg.vault, cwd);
     if paths.is_empty() {
         return;
     }
@@ -381,21 +453,25 @@ pub fn stop(cfg: &HiveConfig, input: &HookInput, scope: Option<&str>) -> Option<
         None,
         None,
     );
+    let Some(session) = &input.session_id else {
+        // a client takes JSON from this hook or nothing at all; only a person at a terminal gets a line
+        return (!input.present).then(|| format!("ace: stop hook triggered for scope '{scope}'"));
+    };
+    let log = Some(tool_log(cfg, session)).filter(|log| log.is_file());
+    let transcript = log.or(input.transcript_path.as_ref().map(PathBuf::from));
     // ADR 0011: cites first, also on the stop that follows an ACE checkpoint, where they are most likely
-    if let (Some(session), Some(transcript)) = (&input.session_id, &input.transcript_path) {
-        let ids = cited_ids(Path::new(transcript));
-        crate::scoring::record_cites(&cfg.ledger, &cfg.vault, session, &ids);
-    }
-    // before the early returns: the second Stop (stop_hook_active) is when ACE playbook writes land;
+    let mut ids = transcript.as_deref().map(cited_ids).unwrap_or_default();
+    ids.extend(ids_in(
+        input.last_assistant_message.as_deref().unwrap_or_default(),
+    ));
+    crate::scoring::record_cites(&cfg.ledger, &cfg.vault, session, &ids);
+    let transcript = &transcript?;
+    // before the early return: the second Stop (stop_hook_active) is when ACE playbook writes land;
     // after the cites, so a snapshot includes the playbook lines this Stop's credit just changed
-    snapshot_session(cfg, input);
+    snapshot_session(cfg, input, transcript);
     if input.stop_hook_active || std::env::var("HIVE_ACE_DISABLE").is_ok_and(|v| !v.is_empty()) {
         return None;
     }
-    let (Some(session), Some(transcript)) = (&input.session_id, &input.transcript_path) else {
-        return Some(format!("ace: stop hook triggered for scope '{scope}'"));
-    };
-    let transcript = Path::new(transcript);
     if let Err(e) = emit_hot_files(cfg, transcript, session) {
         eprintln!("ace: hot-file traces skipped: {e}");
     }
@@ -436,7 +512,7 @@ fn emit_hot_files(cfg: &HiveConfig, transcript: &Path, session: &str) -> Result<
             "HOT_FILE",
             &target,
             &format!("{n} failed tool calls in one session"),
-            "claude",
+            &crate::ledger::resolve_agent(None),
             session,
             now,
         )?;

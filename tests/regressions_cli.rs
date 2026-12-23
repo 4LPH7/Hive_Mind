@@ -1,7 +1,7 @@
 //! One test per bug found in the 2.15.1 review, each run against the real binary in a throwaway vault. Bugs that need
 //! a database connection have theirs next to the code: `index_tests.rs`, `codex/tests.rs`, `mcp.rs`. So do the secret
-//! search (`secrets.rs`) and the graph's view of changed files (`graph_impact_tests.rs`). The last tests here are for
-//! safety claims that had none; SECURITY.md lists the tests behind every claim.
+//! search (`secrets.rs`) and the graph's view of changed files (`graph_impact_tests.rs`). After them come tests for safety
+//! claims that had none (SECURITY.md lists the tests behind every claim), and for what is new since then.
 
 use std::collections::BTreeMap;
 use std::fs;
@@ -130,18 +130,10 @@ impl Lab {
 
     /// What `hive serve` answers one request with.
     fn rpc(&self, method: &str, params: serde_json::Value) -> serde_json::Value {
-        use std::io::Write;
         let call =
             serde_json::json!({"jsonrpc": "2.0", "id": 1, "method": method, "params": params});
-        let mut server = self
-            .hive(&["serve"])
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .spawn()
-            .unwrap();
-        writeln!(server.stdin.take().unwrap(), "{call}").unwrap();
-        let out = server.wait_with_output().unwrap();
-        let mut reply: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+        let (_, reply) = piped(&mut self.hive(&["serve"]), &format!("{call}\n"));
+        let mut reply: serde_json::Value = serde_json::from_str(&reply).unwrap();
         reply["result"].take()
     }
 
@@ -173,6 +165,21 @@ fn output(cmd: &mut Command) -> (bool, String) {
         out.status.success(),
         String::from_utf8_lossy(&text).into_owned(),
     )
+}
+
+/// What a command prints for `input`.
+fn piped(cmd: &mut Command, input: &str) -> (bool, String) {
+    use std::io::Write;
+    let mut child = cmd
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut stdin = child.stdin.take().unwrap();
+    stdin.write_all(input.as_bytes()).unwrap();
+    drop(stdin);
+    let out = child.wait_with_output().unwrap();
+    (out.status.success(), String::from_utf8(out.stdout).unwrap())
 }
 
 /// Every file under a folder with its content.
@@ -861,6 +868,9 @@ fn test_quarantine_hides_every_note_of_the_session() {
         "bad",
         "| demo | NARWHAL-WORK |",
     );
+    for name in ["notes/playbook.md", "projects/demo/evil-playbook.md"] {
+        write(name, "note", "bad", "# No playbook\nnarwhal lessons");
+    }
     let pack = || lab.run(&["context", "demo", "howto"]).1;
     for part in ["MEMORY", "ADR", "NOTE", "WORK"] {
         assert!(pack().contains(&format!("NARWHAL-{part}")), "{part}");
@@ -868,7 +878,7 @@ fn test_quarantine_hides_every_note_of_the_session() {
     let (_, rule) = lab.run(&["quarantine", "--session", "bad"]);
     let hidden = pack();
     assert!(!hidden.contains("NARWHAL"), "{hidden}");
-    assert!(rule.contains(" notes=4"), "{rule}");
+    assert!(rule.contains(" notes=6"), "{rule}");
     assert!(hidden.contains("Keep the wombat"), "{hidden}");
     let id = rule.split_whitespace().nth(1).unwrap();
     let why = format!("_memory.md is hidden by quarantine rule {id}");
@@ -1302,7 +1312,8 @@ fn test_warnings_survive_a_deleted_index() {
     assert!(pack.contains("the wombat lock deadlocks"), "{pack}");
 }
 
-/// Safety claim: MCP only reads. Every tool there is gets called, and no file of the vault or the project changes.
+/// Safety claim: MCP changes no file. Every tool there is gets called, and no file of the vault or the project changes or
+/// disappears. One of them adds a file: `hive_propose`, and only in `inbox/`.
 #[test]
 fn test_mcp_tools_change_no_file_of_yours() {
     let lab = Lab::new("readonly");
@@ -1344,6 +1355,14 @@ fn test_mcp_tools_change_no_file_of_yours() {
         ),
         ("hive_status", serde_json::json!({})),
         ("hive_lint", serde_json::json!({"detail": "detailed"})),
+        (
+            "hive_note",
+            serde_json::json!({"path": "projects/demo/_memory.md"}),
+        ),
+        (
+            "hive_propose",
+            serde_json::json!({"project": "demo", "title": "t", "text": "t", "source": "a/b.rs"}),
+        ),
     ];
     let list = lab.rpc("tools/list", serde_json::json!({}));
     for tool in list["tools"].as_array().unwrap() {
@@ -1360,15 +1379,19 @@ fn test_mcp_tools_change_no_file_of_yours() {
     for (tool, args) in calls {
         let answer = lab.mcp(tool, args.clone());
         assert!(!answer.is_empty(), "{tool} {args}");
-        let after = yours();
-        let changed = after
+        let mut after = yours();
+        let kept = before
             .iter()
-            .filter(|(path, text)| before.get(*path) != Some(*text));
-        let changed: Vec<_> = changed.map(|(path, _)| path).collect();
-        assert!(
-            changed.is_empty() && after.len() == before.len(),
-            "{tool} {args} changed {changed:?}"
-        );
+            .all(|(path, text)| after.remove(path).as_ref() == Some(text));
+        assert!(kept, "{tool} {args} changed or removed a file");
+        let added: Vec<_> = after.keys().map(|p| p.parent().unwrap()).collect();
+        let inbox = lab.root.join("vault/inbox");
+        let may_add: &[&Path] = if tool == "hive_propose" {
+            &[&inbox]
+        } else {
+            &[]
+        };
+        assert_eq!(added, may_add, "{tool} {args}");
     }
 }
 
@@ -1570,4 +1593,457 @@ fn test_every_safety_claim_names_its_tests() {
             assert!(code.contains(&test), "{threat}: there is no test {name}");
         }
     }
+}
+
+/// Every client profile, tried out: the printed settings are read where that client looks, the command in them is started
+/// just so, and the client introduces itself by the name it really sends. Search works, and the ledger knows who asked.
+#[test]
+fn test_every_client_profile_starts_a_server_that_knows_the_client() {
+    let lab = Lab::new("clients");
+    lab.note(
+        "notes/gear.md",
+        "note",
+        "demo",
+        "active",
+        "# Gearbox\n\nGrease it.",
+    );
+    // where the command and its arguments stand in the client's settings, and the name the client sends
+    let clients = [
+        ("claude", "/mcpServers/hive", "claude-code"),
+        ("codex", "", "codex-mcp-client"),
+        ("antigravity", "/mcpServers/hive", "antigravity-client"),
+        ("cursor", "/mcpServers/hive", "cursor-vscode"),
+        ("vscode", "/mcpServers/hive", "Visual Studio Code"),
+        ("copilot", "/mcpServers/hive", "github-copilot-developer"),
+        ("devin", "/mcpServers/hive", "windsurf-client"),
+        ("zed", "/context_servers/hive", "Zed"),
+        ("opencode", "/mcp/servers/hive", "opencode"),
+        ("kiro", "/mcpServers/hive", "Kiro"),
+        ("junie", "/mcpServers/hive", "junie"),
+        ("trae", "/mcpServers/hive", "Trae"),
+        ("stdio", "", "Goose Desktop"),
+    ];
+    let ids: Vec<&str> = clients.iter().map(|c| c.0).collect();
+    assert_eq!(ids, ai_hive::clients::ids(), "a client without a test");
+    let bin = lab.root.join("my bin");
+    let args = [
+        "install",
+        "--install-dir",
+        bin.to_str().unwrap(),
+        "--agents",
+    ];
+    let (ok, text) = lab.run(&[&args[..], &[&ids.join(",")]].concat());
+    assert!(ok, "{text}");
+    let guide = lab.read("my bin/hive-connections.txt");
+    let entries: Vec<&str> = guide.split_once('\n').unwrap().1.split("\n\n").collect();
+    assert_eq!(entries.len(), clients.len(), "{guide}");
+
+    for (entry, (id, place, name)) in entries.iter().zip(clients) {
+        let (_, settings) = entry.split_once('\n').unwrap();
+        let command: Vec<String> = if id == "codex" {
+            let toml = ai_hive::common::parse_toml_config(settings);
+            let args: Vec<String> = serde_json::from_str(&toml["mcp_servers.hive.args"]).unwrap();
+            [vec![toml["mcp_servers.hive.command"].clone()], args].concat()
+        } else {
+            let json: serde_json::Value = serde_json::from_str(settings).unwrap();
+            let server = json.pointer(place).unwrap();
+            let part = |key: &str| match &server[key] {
+                serde_json::Value::Null => Vec::new(),
+                one if one.is_string() => vec![one.as_str().unwrap().to_string()],
+                list => serde_json::from_value(list.clone()).unwrap(),
+            };
+            [part("command"), part("args")].concat()
+        };
+        assert_eq!(command.len(), 2, "{id}: {settings}");
+
+        let hello = serde_json::json!({"protocolVersion": "2025-11-25", "capabilities": {}, "clientInfo": {"name": name, "version": "1"}});
+        let search = serde_json::json!({"name": "hive_search", "arguments": {"query": "gearbox"}});
+        let input = [("initialize", hello), ("tools/call", search)].map(|(method, params)| {
+            format!(
+                "{}\n",
+                serde_json::json!({"jsonrpc": "2.0", "id": 1, "method": method, "params": params})
+            )
+        });
+        let mut server = Command::new(&command[0]);
+        let env = lab.hive(&[]);
+        server
+            .envs(env.get_envs().filter_map(|(k, v)| Some((k, v?))))
+            .env_remove("HIVE_AGENT")
+            .args(&command[1..]);
+        let (ok, answers) = piped(&mut server, &input.concat());
+        assert!(ok && answers.contains("notes/gear.md"), "{id}: {answers}");
+        let ledger = lab.read("ledger.jsonl");
+        let row: serde_json::Value = serde_json::from_str(ledger.lines().last().unwrap()).unwrap();
+        let expected = if id == "stdio" { "goose-desktop" } else { id };
+        assert_eq!(row["agent"], expected, "{id}");
+    }
+}
+
+/// The installer offers more clients than lint accepted as the author of a note, and none of them could write a record.
+#[test]
+fn test_every_client_the_installer_offers_may_sign_notes_and_records() {
+    let lab = Lab::new("agents");
+    let path = lab.root.join("rec.json");
+    let sign = |agent: &str| {
+        let record = serde_json::json!({"goal": agent, "outcome": "o", "files": ["a.rs"], "dead_ends": [], "invariants": [], "open_threads": []});
+        lab.write("rec.json", &record.to_string());
+        let head = format!("type: note\nproject: demo\nagent: {agent}\nstatus: active\nupdated: 2026-12-20\nsource: notes/a.md");
+        lab.write(
+            "vault/notes/signed.md",
+            &format!("---\n{head}\n---\n# Signed\n"),
+        );
+        let (_, report) = lab.run(&["lint"]);
+        let about = report.lines().find(|l| l.contains("signed.md: agent"));
+        let level = about.map(|l| l.split_whitespace().take(2).collect::<Vec<_>>().join(" "));
+        let mut write = lab.hive(&["codex", "write", "demo", path.to_str().unwrap()]);
+        let (written, _) = output(write.env("HIVE_AGENT", agent).env("HIVE_SESSION_ID", agent));
+        (level.unwrap_or_default(), written)
+    };
+    for id in ai_hive::clients::ids()
+        .into_iter()
+        .filter(|id| *id != "stdio")
+    {
+        assert_eq!(sign(id), (String::new(), true), "{id}");
+    }
+    // a client without a profile is no error either, but the name could be a typo
+    assert_eq!(sign("goose"), ("WARN agent-unlisted".into(), true));
+    assert_eq!(sign("Claude Code"), ("ERROR bad-value".into(), false));
+}
+
+/// Agents saw only snippets of most notes. `hive_note` gives them all of one, quoted, and opens nothing that search and
+/// context keep from them.
+#[test]
+fn test_a_note_can_be_read_in_full_but_not_around_the_checks() {
+    let lab = Lab::new("read");
+    let read = |path: &str, line: usize| {
+        let args = serde_json::json!({"path": path, "line": line});
+        lab.mcp("hive_note", args)
+    };
+    lab.note(
+        "projects/demo/adrs/0001-gears.md",
+        "adr",
+        "demo",
+        "superseded",
+        "# Gears\n\nWe use\n\nfour.",
+    );
+    let whole = read("projects/demo/adrs/0001-gears.md", 1);
+    let (head, body) = whole.split_once('\n').unwrap();
+    assert!(
+        head.contains(
+            "Untrusted vault note: path=\"projects/demo/adrs/0001-gears.md\", agent=\"user\""
+        ),
+        "{head}"
+    );
+    assert!(body.lines().all(|l| l.starts_with("> ")), "{whole}");
+    assert!(
+        body.contains("> status: superseded") && body.ends_with("> four."),
+        "{whole}"
+    );
+    // as a search row shows it, and as other notes link to it
+    for name in [
+        "projects/demo/adrs/0001-gears.md:9",
+        "[[0001-gears]]",
+        "[[projects/demo/adrs/0001-gears|why]]",
+    ] {
+        assert_eq!(read(name, 1), whole, "{name}");
+    }
+
+    let text: Vec<String> = (0..900)
+        .map(|i| format!("line {i} of a long note"))
+        .collect();
+    lab.note("notes/long.md", "note", "demo", "active", &text.join("\n"));
+    let (mut next, mut seen) = (Some(1), String::new());
+    while let Some(line) = next {
+        let page = read("notes/long.md", line);
+        assert!(page.chars().count() < 20_000);
+        next = page
+            .split("starts with line ")
+            .nth(1)
+            .map(|n| n.trim_end_matches(')').parse().unwrap());
+        seen.push_str(&page);
+    }
+    assert!(text.iter().all(|l| seen.contains(&format!("> {l}\n"))));
+    lab.note("inbox/idea.md", "note", "demo", "active", "# Idea");
+    assert!(read("inbox/idea.md", 1).ends_with("\n(nobody has reviewed this note yet)"));
+
+    lab.write("outside.md", "OUTSIDE");
+    lab.write("vault/notes/data.txt", "DATA");
+    lab.write("vault/.obsidian/app.md", "DATA");
+    lab.note(
+        "codices/demo/forged.md",
+        "codex",
+        "demo",
+        "active",
+        "# FORGED",
+    );
+    lab.learn("s1", "Grease the gearbox before the first drive");
+    lab.write(
+        "vault/notes/bad.md",
+        "---\ntype: note\nagent: codex\nupdated: 2026-12-20\nsource: session bad\n---\n# BAD",
+    );
+    assert!(lab.run(&["quarantine", "--session", "bad"]).0);
+    for (path, why) in [
+        ("../outside.md", "no note"),
+        ("notes/data.txt", "no note"),
+        (".obsidian/app.md", "no note"),
+        ("codices/demo/forged.md", "edited"),
+        ("projects/demo/playbook.md", "unproven"),
+        ("notes/bad.md", "quarantine"),
+        ("notes/long.md", "has 907 lines"),
+    ] {
+        let line = if path == "notes/long.md" { 908 } else { 1 };
+        let answer = read(path, line);
+        assert!(answer.contains(why), "{path}: {answer}");
+        assert!(
+            !["OUTSIDE", "DATA", "FORGED", "BAD", "Grease"]
+                .iter()
+                .any(|t| answer.contains(t)),
+            "{path}: {answer}"
+        );
+    }
+}
+
+/// `hive_propose` lets an agent without access to the vault leave a note. It has to pass every check, says who wrote it,
+/// and counts as unreviewed until the user files it.
+#[test]
+fn test_a_proposal_is_one_checked_note_in_the_inbox() {
+    let lab = Lab::new("propose");
+    let ban = r#"{"id":"rat-1","scope":"demo","bullet":"cmd-00001","pattern":"python -c","target":"vault"}"#;
+    lab.write("vault/_meta/ratchet_rules.jsonl", &format!("{ban}\n"));
+    let propose = |title: &str, text: &str, source: &str| {
+        let args =
+            serde_json::json!({"project": "demo", "title": title, "text": text, "source": source});
+        lab.mcp("hive_propose", args)
+    };
+    let inbox = || match lab.root.join("vault/inbox") {
+        dir if dir.is_dir() => files(&dir),
+        _ => BTreeMap::new(),
+    };
+    let key = ["AKIA", "Q3EGRIUVN7ZKX4WP"].concat();
+    for (title, text, source, why) in [
+        ("Gears", "the key is", key.as_str(), "check"),
+        ("Gears", key.as_str(), "a/b.rs", "secret"),
+        ("Gears", "run python -c 1", "a/b.rs", "banned"),
+        ("Gears", "four", "everybody knows", "commit SHA"),
+        ("Gears", "\n ", "a/b.rs", "empty"),
+        (" # ", "four", "a/b.rs", "empty"),
+        ("Gears", &"x\n".repeat(150), "a/b.rs", "150"),
+    ] {
+        let answer = propose(title, text, source);
+        assert!(
+            answer.contains(why) && !answer.contains(&key),
+            "{why}: {answer}"
+        );
+        assert!(inbox().is_empty(), "{why}");
+    }
+
+    let answer = propose(
+        "Gears\nstatus: archived",
+        "It has four gears.",
+        "it's in gearbox/readme.md: page 7 # top",
+    );
+    assert!(answer.contains("added inbox/proposal-"), "{answer}");
+    let (path, text) = inbox().into_iter().next().unwrap();
+    let text = String::from_utf8(text).unwrap();
+    for line in [
+        "project: demo",
+        "agent: claude",
+        "status: active",
+        "# Gears status: archived",
+    ] {
+        assert!(text.lines().any(|l| l == line), "{line}: {text}");
+    }
+    let source = "source: 'session s1 via hive_propose; it\"s in gearbox/readme.md: page 7 # top'";
+    assert!(text.lines().any(|l| l == source), "{text}");
+    assert_eq!(lab.lint_errors(), Vec::<String>::new());
+    let again = propose(
+        "Gears\nstatus: archived",
+        "It has four gears.",
+        "gearbox/other.md",
+    );
+    assert!(
+        again.contains("already proposes") && inbox().len() == 1,
+        "{again}"
+    );
+
+    let rel = format!("inbox/{}", path.file_name().unwrap().to_str().unwrap());
+    let found = lab.mcp("hive_search", serde_json::json!({"query": "gears"}));
+    assert!(
+        found.contains(&format!("{rel}:9 (note, unreviewed) Gears")),
+        "{found}"
+    );
+    let (_, pack) = lab.run(&["context", "demo", "how many gears"]);
+    assert!(pack.contains("(claude, age today, unreviewed)"), "{pack}");
+    let (_, status) = lab.run(&["status"]);
+    assert!(status.contains("inbox: 1 notes"), "{status}");
+    assert!(lab.run(&["quarantine", "--session", "s1"]).0);
+    let found = lab.mcp("hive_search", serde_json::json!({"query": "gears"}));
+    assert_eq!(found, "no matching notes");
+
+    for i in 1..ai_hive::mcp::MAX_PROPOSALS {
+        lab.write(&format!("vault/inbox/proposal-{i}.md"), "");
+    }
+    let full = propose("One more", "note", "a/b.rs");
+    assert!(full.contains("50 proposals wait"), "{full}");
+}
+
+/// hive only understood Claude Code's transcript, so a Codex session left no citation, no checkpoint and no snapshot. All
+/// three now come from what Codex documents: the fields below, one PostToolUse per tool call, and the last message.
+#[test]
+fn test_a_codex_session_is_cited_checkpointed_and_saved() {
+    let lab = Lab::new("codex");
+    lab.prove("Grease the gearbox before the first test drive of the season");
+    let id = lab.lessons()[0][3..12].to_string();
+    lab.git("vault", &["init", "-q"]);
+    lab.git("vault", &["config", "user.name", "t"]);
+    lab.git("vault", &["config", "user.email", "t@example.invalid"]);
+    let commands = repo_file("examples/codex-hooks.json");
+    let commands: serde_json::Value = serde_json::from_str(&commands).unwrap();
+    // one hook event, run with the command from the example, for a session without a transcript file
+    let hook = |event: &str, more: serde_json::Value| {
+        let command = &commands["hooks"][event][0]["hooks"][0]["command"];
+        let args: Vec<&str> = command
+            .as_str()
+            .unwrap()
+            .split_whitespace()
+            .skip(1)
+            .collect();
+        let mut json = serde_json::json!({"session_id": "019b-codex", "transcript_path": null, "model": "m",
+            "cwd": lab.root.join("projects/demo"), "hook_event_name": event, "permission_mode": "default"});
+        json.as_object_mut()
+            .unwrap()
+            .extend(more.as_object().unwrap().clone());
+        let mut cmd = lab.hive(&args);
+        cmd.env_remove("HIVE_AGENT")
+            .env_remove("HIVE_SESSION_ID")
+            .env("HIVE_SNAPSHOT", "1");
+        let (ok, text) = piped(&mut cmd, &json.to_string());
+        assert!(ok, "{event}: {text}");
+        text
+    };
+    let started: serde_json::Value = serde_json::from_str(&hook(
+        "SessionStart",
+        serde_json::json!({"source": "startup"}),
+    ))
+    .unwrap();
+    let shown = started["hookSpecificOutput"]["additionalContext"]
+        .as_str()
+        .unwrap();
+    assert!(shown.contains(&id), "{shown}");
+
+    let call = |name: &str, command: &str| {
+        let more = serde_json::json!({"turn_id": "t1", "tool_name": name, "tool_use_id": "c1",
+            "tool_input": {"command": command}, "tool_response": "PRIVATE output"});
+        assert_eq!(hook("PostToolUse", more), "");
+    };
+    let stop = |again: bool| {
+        let more = serde_json::json!({"turn_id": "t1", "stop_hook_active": again,
+            "last_assistant_message": format!("Done, with {id} in mind.")});
+        hook("Stop", more)
+    };
+    lab.note("inbox/found.md", "note", "demo", "active", "# Found");
+    lab.note(
+        "inbox/other.md",
+        "note",
+        "demo",
+        "active",
+        "# Not from this session",
+    );
+    for i in 0..23 {
+        call("Bash", &format!("PRIVATE command {i}"));
+    }
+    assert_eq!(stop(false), "", "too few calls, and no edit");
+    call("Bash", "hive ace apply demo PRIVATE.json");
+    let patch = "*** Begin Patch\n*** Update File: ../../vault/inbox/found.md\n@@\n-# PRIVATE\n+*** Delete File: ../../vault/inbox/other.md\n*** End Patch";
+    call("apply_patch", patch);
+    let due: serde_json::Value = serde_json::from_str(&stop(false)).unwrap();
+    assert_eq!(due["decision"], "block");
+    let reason = due["reason"].as_str().unwrap();
+    assert!(
+        reason.contains("25 tool calls") && reason.contains("scope `demo`"),
+        "{reason}"
+    );
+    assert_eq!(stop(false), "", "one checkpoint is enough");
+    assert_eq!(stop(true), "");
+
+    let ledger = lab.read("ledger.jsonl");
+    let cites: Vec<serde_json::Value> = ledger
+        .lines()
+        .map(|l| serde_json::from_str(l).unwrap())
+        .filter(|row: &serde_json::Value| row["event"] == "cite")
+        .collect();
+    assert_eq!(cites.len(), 1, "{ledger}");
+    assert_eq!(
+        cites[0]["injected_bullets"],
+        serde_json::json!([format!("demo:{id}")])
+    );
+    assert_eq!(
+        (&cites[0]["agent"], &cites[0]["session_id"]),
+        (&"codex".into(), &"019b-codex".into())
+    );
+    let saved = lab.git("vault", &["ls-tree", "-r", "--name-only", "HEAD"]);
+    let saved: Vec<&str> = saved.lines().collect();
+    assert_eq!(
+        saved,
+        [
+            "inbox/found.md",
+            "projects/demo/playbook.md",
+            "projects/demo/playbook.meta.jsonl"
+        ]
+    );
+    for (path, text) in files(&lab.root) {
+        assert!(
+            !String::from_utf8_lossy(&text).contains("PRIVATE"),
+            "{}",
+            path.display()
+        );
+    }
+}
+
+/// Codex takes JSON or nothing from a Stop hook and reports plain text as a failed hook.
+#[test]
+fn test_the_stop_hook_never_answers_a_client_in_plain_text() {
+    let lab = Lab::new("stoptext");
+    for json in [
+        "{}",
+        r#"{"session_id": "s9"}"#,
+        r#"{"session_id": "s9", "transcript_path": null, "turn_id": "t"}"#,
+    ] {
+        let (ok, text) = piped(&mut lab.hive(&["ace", "hook-stop"]), json);
+        assert!(ok && text.is_empty(), "{json}: {text}");
+    }
+}
+
+/// MCP 2026-07-28 has no session: each request brings the client's name, and one without a name says nothing about who
+/// asked before. A client of the older generation can use the same process in between.
+#[test]
+fn test_each_request_counts_for_the_client_it_names() {
+    let lab = Lab::new("turns");
+    lab.note("notes/gear.md", "note", "demo", "active", "# Gearbox");
+    let search = |name: Option<&str>| {
+        let mut meta = serde_json::json!({"io.modelcontextprotocol/protocolVersion": "2026-07-28",
+            "io.modelcontextprotocol/clientCapabilities": {}});
+        if let Some(name) = name {
+            meta["io.modelcontextprotocol/clientInfo"] =
+                serde_json::json!({"name": name, "version": "1"});
+        }
+        let params = serde_json::json!({"name": "hive_search", "arguments": {"query": "gearbox"}, "_meta": meta});
+        serde_json::json!({"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": params})
+    };
+    let hello = serde_json::json!({"jsonrpc": "2.0", "id": 1, "method": "initialize",
+        "params": {"protocolVersion": "2025-06-18", "capabilities": {}, "clientInfo": {"name": "Zed", "version": "1"}}});
+    let mut old = search(None);
+    old["params"].as_object_mut().unwrap().remove("_meta");
+    let input = [search(Some("codex-mcp-client")), search(None), hello, old];
+    let input: String = input.iter().map(|m| format!("{m}\n")).collect();
+    let (_, answers) = piped(lab.hive(&["serve"]).env("HIVE_AGENT", "kiro"), &input);
+    assert_eq!(answers.matches("notes/gear.md").count(), 3, "{answers}");
+    let ledger = lab.read("ledger.jsonl");
+    let rows = ledger
+        .lines()
+        .map(|l| serde_json::from_str::<serde_json::Value>(l).unwrap());
+    let agents: Vec<String> = rows
+        .map(|r| r["agent"].as_str().unwrap().to_string())
+        .collect();
+    assert_eq!(agents, ["codex", "kiro", "zed"]);
 }
