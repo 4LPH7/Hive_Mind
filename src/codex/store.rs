@@ -6,7 +6,8 @@ use rusqlite::Connection;
 use std::io::Write;
 use std::path::{Path, PathBuf};
 
-/// Validate, write the note (never overwrite), leave DEAD_END traces; returns the note path.
+/// Validate, write the note (never overwrite), leave DEAD_END traces; returns the note path. When the traces cannot
+/// be stored the note goes too, so the same record can be written again.
 #[allow(clippy::too_many_arguments)]
 pub fn write(
     vault: &Path,
@@ -19,11 +20,10 @@ pub fn write(
     now: i64,
 ) -> Result<PathBuf, String> {
     let project = crate::common::validate_slug(project)?;
-    if !crate::lint::ALLOWED_AGENT.contains(&agent) {
+    if !crate::clients::is_agent(agent) {
         return Err(format!(
-            "codex: agent {agent:?} is not one of {:?}, so hive lint would reject the note; \
-             set HIVE_AGENT to the agent writing it",
-            crate::lint::ALLOWED_AGENT
+            "codex: hive lint would reject the note, since {agent:?} is no agent. Set HIVE_AGENT to the one writing it, \
+             such as claude or codex"
         ));
     }
     let (sha, text) = render(&project, rec, agent, session, date);
@@ -56,16 +56,24 @@ pub fn write(
             }
             _ => e.to_string(),
         })?;
-    fh.write_all(text.as_bytes()).map_err(|e| e.to_string())?;
+    let written = fh.write_all(text.as_bytes()).map_err(|e| e.to_string());
+    drop(fh);
     let target = rec.files.first().map(String::as_str).unwrap_or("session");
-    for dead_end in &rec.dead_ends {
-        let summary: String = dead_end
-            .chars()
-            .take(crate::trace::MAX_SUMMARY_CHARS)
-            .collect();
-        crate::trace::add(
-            conn, &project, "DEAD_END", target, &summary, agent, session, now,
-        )?;
+    let saved = written.and_then(|()| {
+        rec.dead_ends.iter().try_for_each(|dead_end| {
+            let summary: String = dead_end
+                .chars()
+                .take(crate::trace::MAX_SUMMARY_CHARS)
+                .collect();
+            crate::trace::add(
+                conn, &project, "DEAD_END", target, &summary, agent, session, now,
+            )
+            .map(|_| ())
+        })
+    });
+    if let Err(e) = saved {
+        let _ = std::fs::remove_file(&path);
+        return Err(format!("{kind}: not saved, run it again: {e}"));
     }
     Ok(path)
 }

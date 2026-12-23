@@ -46,9 +46,9 @@ footer{border-top:1px solid var(--line)}
 <nav><strong><span>⬡</span> HIVE MIND</strong><a href="#configure">Setup</a><a href="playground/">Playground</a><a href="https://github.com/4LPH7/Hive_Mind">GitHub ↗</a></nav>
 <main>
 <img src="https://raw.githubusercontent.com/4LPH7/Hive_Mind/main/assets/readme/hero.svg" alt="Hive Mind. One shared memory for your coding agents.">
-<div class="actions"><a class="cta" href="https://github.com/4LPH7/Hive_Mind/releases/download/v2.15.1/hive-2.15.1-x86_64-pc-windows-msvc.exe">↓ Download for Windows x64</a><a href="#configure">Customize npx setup</a><a href="https://github.com/4LPH7/Hive_Mind/blob/main/docs/setup.md#build-and-verify">macOS &amp; Linux</a></div>
+<div class="actions"><a class="cta" href="https://github.com/4LPH7/Hive_Mind/releases/download/v3.0.0/hive-3.0.0-x86_64-pc-windows-msvc.exe">↓ Download for Windows x64</a><a href="#configure">Customize npx setup</a><a href="https://github.com/4LPH7/Hive_Mind/blob/main/docs/setup.md#linux-and-macos">macOS &amp; Linux</a></div>
 <section id="configure"><form id="builder">
-<small>HIVE 2.15.1 &nbsp; / &nbsp; WINDOWS X64</small>
+<small>HIVE 3.0.0 &nbsp; / &nbsp; WINDOWS X64</small>
 <h1>Choose your setup</h1>
 <p>Give your agents the same local Markdown notes. Leave paths blank to use your current settings or the defaults shown. Your choices stay in this tab.</p>
 <label>Install folder<input type="text" name="install-dir" placeholder="~\.local\share\hive\bin"></label>
@@ -73,7 +73,7 @@ footer{border-top:1px solid var(--line)}
 <script>
 const byId=id=>document.getElementById(id);
 const builder=byId('builder'), copy=byId('copy'), command=byId('command'), feedback=byId('feedback');
-for(const [id,name] of Object.entries({codex:'Codex',cursor:'Cursor',trae:'TRAE',claude:'Claude Code',antigravity:'Antigravity',vscode:'VS Code',stdio:'Other stdio'})){
+for(const [id,name] of Object.entries({claude:'Claude Code',codex:'Codex',antigravity:'Antigravity',cursor:'Cursor',vscode:'VS Code',copilot:'Copilot CLI',devin:'Devin',zed:'Zed',opencode:'OpenCode',kiro:'Kiro',junie:'Junie',trae:'TRAE',stdio:'Other stdio'})){
  const label=document.createElement('label'),box=document.createElement('input');
  box.type='checkbox';box.value=id;box.name='agent';label.append(box,' '+name);byId('clients').append(label);
 }
@@ -91,7 +91,7 @@ function update(){
  const agents=new FormData(builder).getAll('agent');
  if(agents.length)args.push('--agents',agents.join(','));
  if(byId('demo').checked)args.push('--demo');
- command.textContent='npx --yes https://github.com/4LPH7/Hive_Mind/releases/download/v2.15.1/hive-setup.tgz'+(args.length?' install '+args.join(' '):'');
+ command.textContent='npx --yes https://github.com/4LPH7/Hive_Mind/releases/download/v3.0.0/hive-setup.tgz'+(args.length?' install '+args.join(' '):'');
 }
 builder.oninput=update;
 builder.onsubmit=e=>e.preventDefault();

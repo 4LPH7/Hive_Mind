@@ -4,6 +4,7 @@ project: {{title}}
 agent: claude
 status: active
 updated: {{date:YYYY-MM-DD}}
+source:
 ---
 # {{title}} - project memory
 

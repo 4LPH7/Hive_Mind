@@ -66,32 +66,14 @@ pub fn set_context(agent: Option<&str>, session_id: Option<&str>) {
     }
 }
 
-/// Map an MCP `clientInfo.name` or a transcript path to a stable agent label.
-/// Unknown hints become a sanitized short label instead of "unknown".
+/// The agent label for an MCP `clientInfo.name` or the path of a session file. A client hive does not know keeps its own
+/// name; an unknown path says nothing about the agent.
 pub fn agent_from_hint(hint: &str) -> Option<String> {
-    let h = hint.to_ascii_lowercase();
-    if h.trim().is_empty() {
-        return None;
+    match crate::clients::find(hint) {
+        Some(id) => Some(id.to_string()),
+        None if hint.contains(['/', '\\']) => None,
+        None => crate::clients::label(hint),
     }
-    if h.contains("claude") {
-        return Some("claude".into());
-    }
-    if h.contains("codex") {
-        return Some("codex".into());
-    }
-    if h.contains("antigravity") || h.contains("gemini") {
-        return Some("antigravity".into());
-    }
-    if h.contains('/') || h.contains('\\') {
-        return None; // an unrecognised path says nothing about the agent
-    }
-    let label: String = h
-        .chars()
-        .map(|c| if c.is_ascii_alphanumeric() { c } else { '-' })
-        .take(40)
-        .collect();
-    let label = label.trim_matches('-').to_string();
-    (!label.is_empty()).then_some(label)
 }
 
 /// One id per process: an MCP stdio server lives exactly as long as one agent session.
@@ -174,7 +156,7 @@ pub fn is_bullet_id(s: &str) -> bool {
         && b[4..].iter().all(u8::is_ascii_digit)
 }
 
-/// (scope, id) of a `scope:id` ref; None for a legacy bare id or any other `x:y` (`skill:name`).
+/// (scope, id) of a `scope:id` ref; None for a legacy bare id or any other `x:y` (`skill:name` in rows up to 2.15).
 pub fn split_ref(raw: &str) -> Option<(&str, &str)> {
     raw.rsplit_once(':')
         .filter(|(s, id)| !s.is_empty() && is_bullet_id(id))
@@ -198,7 +180,7 @@ pub fn record(
         agent: resolve_agent(agent),
         project: project.to_string(),
         event: event.to_string(),
-        query: query.to_string(),
+        query: crate::secrets::scrub_secrets(query),
         hits: hits.to_vec(),
         injected_bullets: injected_bullets.to_vec(),
         duration_ms: (duration_ms * 100.0).round() / 100.0,
@@ -308,6 +290,15 @@ pub fn repo_head(dir: &Path) -> String {
         .filter(|o| o.status.success())
         .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string())
         .unwrap_or_default()
+}
+
+/// The top folder of the git repo around `dir`.
+pub fn repo_top(dir: &Path) -> Result<PathBuf, String> {
+    let timeout = std::time::Duration::from_secs(20);
+    let args = ["rev-parse", "--show-toplevel"];
+    let out = crate::git_read::git_output(dir, &args, None, timeout)?;
+    let top = String::from_utf8_lossy(&out);
+    Ok(PathBuf::from(top.trim_end_matches(['\n', '\r'])))
 }
 
 /// A row's ts as unix seconds (None when it is not RFC 3339).
@@ -477,48 +468,55 @@ fn append_entry(ledger_path: &Path, entry: &LedgerEntry) -> bool {
     }
 }
 
+/// The ledger's text, "" when there is none yet. A byte that is not UTF-8 is replaced, so it spoils its own row at
+/// most: it used to make the whole history read as empty. Any other failure is an error.
+pub fn read_text(ledger_path: &Path) -> Result<String, String> {
+    match fs::read(ledger_path) {
+        Ok(bytes) => Ok(String::from_utf8(bytes)
+            .unwrap_or_else(|e| String::from_utf8_lossy(e.as_bytes()).into_owned())),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(String::new()),
+        Err(e) => Err(format!("cannot read {}: {e}", ledger_path.display())),
+    }
+}
+
+/// The rows of the ledger, of one project or the last `tail` when asked. Damaged rows are left out and counted on
+/// stderr.
 pub fn read_ledger(
     ledger_path: &Path,
     tail: Option<usize>,
     project: Option<&str>,
-) -> Vec<LedgerEntry> {
-    if !ledger_path.is_file() {
-        return Vec::new();
+) -> Result<Vec<LedgerEntry>, String> {
+    let content = read_text(ledger_path)?;
+    let (mut entries, mut damaged) = (Vec::new(), 0);
+    for line in content.lines().map(str::trim).filter(|l| !l.is_empty()) {
+        match serde_json::from_str::<LedgerEntry>(line) {
+            Ok(entry) if project.is_none_or(|p| entry.project == p) => entries.push(entry),
+            Ok(_) => {}
+            Err(_) => damaged += 1,
+        }
     }
-    let content = match fs::read_to_string(ledger_path) {
-        Ok(c) => c,
-        Err(_) => return Vec::new(),
-    };
-    let mut entries = Vec::new();
-    for line in content.lines() {
-        let trimmed = line.trim();
-        if trimmed.is_empty() {
-            continue;
-        }
-        if let Ok(entry) = serde_json::from_str::<LedgerEntry>(trimmed) {
-            if let Some(p) = project {
-                if entry.project != p {
-                    continue;
-                }
-            }
-            entries.push(entry);
-        }
+    if damaged > 0 {
+        eprintln!(
+            "hive ledger: {damaged} damaged rows skipped in {}",
+            ledger_path.display()
+        );
     }
     if let Some(n) = tail {
         if n > 0 && entries.len() > n {
             entries = entries.split_off(entries.len() - n);
         }
     }
-    entries
+    Ok(entries)
 }
 
 /// The rows of one session. Stop hooks score a single session, and parsing every row of a long-lived ledger
 /// cost ~0.4 s per Stop at 200k rows (47 MB): a line is parsed only if it contains the session id as a JSON
 /// string, which any spacing of the `session_id` key still matches.
 pub fn read_session(ledger_path: &Path, session: &str) -> Vec<LedgerEntry> {
-    let Ok(content) = fs::read_to_string(ledger_path) else {
-        return Vec::new();
-    };
+    let content = read_text(ledger_path).unwrap_or_else(|e| {
+        eprintln!("hive ledger: {e}");
+        String::new()
+    });
     let needle = serde_json::to_string(session).unwrap_or_default();
     content
         .lines()
@@ -551,6 +549,7 @@ mod tests {
         ];
         fs::write(&tmp, lines.join("\n") + "\n").unwrap();
         let want: Vec<String> = read_ledger(&tmp, None, None)
+            .unwrap()
             .into_iter()
             .filter(|e| e.session_id == "abc")
             .map(|e| e.query)
@@ -618,7 +617,7 @@ mod tests {
         );
         assert!(ok);
 
-        let entries = read_ledger(&tmp, None, None);
+        let entries = read_ledger(&tmp, None, None).unwrap();
         assert_eq!(entries.len(), 1);
         assert_eq!(entries[0].event, "query");
         assert_eq!(entries[0].project, "ai-hive");
@@ -644,30 +643,12 @@ mod tests {
     }
 
     #[test]
-    fn test_agent_from_hint_maps_clients_and_paths() {
-        assert_eq!(agent_from_hint("claude-code").as_deref(), Some("claude"));
-        assert_eq!(
-            agent_from_hint(r"C:\Users\x\.claude\projects\a\s.jsonl").as_deref(),
-            Some("claude")
-        );
-        assert_eq!(
-            agent_from_hint("codex-mcp-client").as_deref(),
-            Some("codex")
-        );
-        assert_eq!(
-            agent_from_hint("Antigravity IDE").as_deref(),
-            Some("antigravity")
-        );
-        assert_eq!(
-            agent_from_hint("gemini-cli").as_deref(),
-            Some("antigravity")
-        );
-        assert_eq!(
-            agent_from_hint("Cursor Editor").as_deref(),
-            Some("cursor-editor")
-        );
-        assert_eq!(agent_from_hint("  "), None);
-        assert_eq!(agent_from_hint(r"C:\Temp\tmp1\t.jsonl"), None);
+    fn test_an_unknown_client_keeps_its_name_and_an_unknown_path_has_none() {
+        let agent = |hint: &str| agent_from_hint(hint);
+        assert_eq!(agent("Cursor Editor").as_deref(), Some("cursor"));
+        assert_eq!(agent("Goose Desktop").as_deref(), Some("goose-desktop"));
+        assert_eq!(agent("  "), None);
+        assert_eq!(agent(r"C:\Temp\tmp1\t.jsonl"), None);
     }
 
     #[test]
@@ -696,7 +677,7 @@ mod tests {
             "abc123",
             "949fe75"
         ));
-        let entries = read_ledger(&tmp, None, None);
+        let entries = read_ledger(&tmp, None, None).unwrap();
         assert_eq!(entries.len(), 2);
         let apply = &entries[1];
         assert_eq!(apply.event, "ace_apply");

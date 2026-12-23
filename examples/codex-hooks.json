@@ -2,9 +2,15 @@
   "hooks": {
     "SessionStart": [
       {
-        "matcher": "startup|resume|clear",
         "hooks": [
           {"type": "command", "command": "\"<absolute-path-to-hive>\" ace hook-start", "timeout": 10}
+        ]
+      }
+    ],
+    "PostToolUse": [
+      {
+        "hooks": [
+          {"type": "command", "command": "\"<absolute-path-to-hive>\" ace hook-tool", "timeout": 10, "async": true}
         ]
       }
     ],

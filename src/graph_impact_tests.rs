@@ -221,22 +221,34 @@ fn test_gather_reads_diff_old_text_and_untracked_files() {
         assert!(out.status.success(), "git {args:?}: {out:?}");
     };
     git(&["init", "-q"]);
-    std::fs::write(dir.join("src/a.rs"), "fn a() {\n    1\n}\n").unwrap();
-    git(&["add", "src/a.rs"]);
+    // git quotes a name that is not ASCII unless told otherwise, and the quoted one matched nothing
+    for name in ["src/a.rs", "src/鍵.rs"] {
+        std::fs::write(dir.join(name), "fn a() {\n    1\n}\n").unwrap();
+        git(&["add", name]);
+    }
     git(&["commit", "-q", "-m", "init"]);
-    std::fs::write(dir.join("src/a.rs"), "fn a() {\n    2\n}\n").unwrap();
+    for name in ["src/a.rs", "src/鍵.rs"] {
+        std::fs::write(dir.join(name), "fn a() {\n    2\n}\n").unwrap();
+    }
     std::fs::write(dir.join("src/new.rs"), "fn n() {}\n").unwrap();
     std::fs::create_dir_all(dir.join("node_modules/x")).unwrap();
     std::fs::write(dir.join("node_modules/x/i.js"), "x\n").unwrap();
 
     let c = gather(&dir, "HEAD").unwrap();
-    assert_eq!(c.hunks, vec![("src/a.rs".to_string(), 2, 2)]);
+    assert_eq!(
+        c.hunks,
+        vec![
+            ("src/a.rs".to_string(), 2, 2),
+            ("src/鍵.rs".to_string(), 2, 2)
+        ]
+    );
     assert_eq!(
         c.new_files,
         vec!["src/new.rs".to_string()],
         "vendored untracked files are dropped"
     );
     assert_eq!(c.sources["src/a.rs"], "fn a() {\n    1\n}\n");
+    assert_eq!(c.sources["src/鍵.rs"], c.sources["src/a.rs"]);
     assert!(gather(&dir, "no-such-ref")
         .unwrap_err()
         .contains("git diff failed"));

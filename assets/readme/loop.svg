@@ -29,7 +29,7 @@
   <circle r="5" fill="#8B5CF6" filter="url(#glow)"><animateMotion dur="9s" begin="4.5s" repeatCount="indefinite"><mpath href="#loop"/></animateMotion></circle>
   <circle r="5" fill="#34D399" filter="url(#glow)"><animateMotion dur="9s" begin="6.0s" repeatCount="indefinite"><mpath href="#loop"/></animateMotion></circle>
   <circle r="5" fill="#DDD6FE" filter="url(#glow)"><animateMotion dur="9s" begin="7.5s" repeatCount="indefinite"><mpath href="#loop"/></animateMotion></circle>
-  <text x="600" y="262" text-anchor="middle" font-family="'Segoe UI', Inter, -apple-system, BlinkMacSystemFont, Helvetica, Arial, sans-serif" font-size="15" fill="#6B6B7B"><tspan fill="#DDD6FE" font-weight="700">hive_context</tspan> injects only canonical knowledge into the next session · quarantine pulls anything back</text>
+  <text x="600" y="262" text-anchor="middle" font-family="'Segoe UI', Inter, -apple-system, BlinkMacSystemFont, Helvetica, Arial, sans-serif" font-size="15" fill="#6B6B7B"><tspan fill="#DDD6FE" font-weight="700">hive_context</tspan> puts proven lessons first and labels the rest · quarantine pulls anything back</text>
   <g font-family="'Segoe UI', Inter, -apple-system, BlinkMacSystemFont, Helvetica, Arial, sans-serif">
     <circle cx="120" cy="130" r="42" fill="#050507" stroke="#E4E4EB" stroke-width="2"/>
     <circle cx="120" cy="130" r="42" fill="#E4E4EB" fill-opacity=".10">

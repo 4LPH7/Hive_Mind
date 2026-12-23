@@ -40,6 +40,111 @@ fn test_corrupt_index_is_moved_aside_and_rebuilt() {
     let _ = fs::remove_dir_all(&root);
 }
 
+/// The full check runs again only when the file changed since it last passed: it cost most of every search on a big
+/// vault. Damage always changes the file, so it is still found at the next open.
+#[test]
+fn test_unchanged_index_is_not_checked_again() {
+    let root = std::env::temp_dir().join(format!("hive-checked-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&root);
+    fs::create_dir_all(root.join("vault")).unwrap();
+    let db = root.join("hive.sqlite");
+    drop(Index::new(Some(root.join("vault")), Some(db.clone())).unwrap());
+    assert!(healthy(&db));
+
+    let passed = fs::metadata(&db).unwrap();
+    let garbage = vec![0xffu8; usize::try_from(passed.len()).unwrap()];
+    fs::write(&db, garbage).unwrap();
+    let touch = |t| {
+        fs::File::options()
+            .write(true)
+            .open(&db)
+            .unwrap()
+            .set_modified(t)
+    };
+    touch(passed.modified().unwrap()).unwrap();
+    assert!(healthy(&db), "same size and time: the check is skipped");
+    touch(std::time::SystemTime::now()).unwrap();
+    assert!(
+        !healthy(&db),
+        "a changed file is checked, and this one is damaged"
+    );
+    let _ = fs::remove_dir_all(&root);
+}
+
+/// An index built by 2.15.1 stores project names as typed. It is rebuilt once, and still looks current to 2.15.1, which
+/// reads only the `chunker` key: otherwise two versions on one index would rebuild it for each other at every start.
+#[test]
+fn test_index_with_old_project_names_is_rebuilt_once() {
+    let root = std::env::temp_dir().join(format!("hive-fields-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&root);
+    fs::create_dir_all(root.join("projects/demo")).unwrap();
+    let text = "---\ntype: note\nproject: Demo\nstatus: active\n---\n# Plan\nnarwhal";
+    fs::write(root.join("projects/demo/plan.md"), text).unwrap();
+    let open = || Index::new(Some(root.clone()), Some(root.join("t.sqlite"))).unwrap();
+    let mut idx = open();
+    idx.refresh(true).unwrap();
+    idx.conn
+        .execute_batch(
+            "UPDATE notes SET project = 'Demo'; DELETE FROM index_meta WHERE key != 'chunker'",
+        )
+        .unwrap();
+    drop(idx);
+
+    let mut idx = open();
+    assert_eq!(
+        idx.search("narwhal", "demo", 5, "project").unwrap().len(),
+        1
+    );
+    let meta = |key: &str| -> String {
+        let sql = "SELECT value FROM index_meta WHERE key = ?1";
+        idx.conn.query_row(sql, [key], |r| r.get(0)).unwrap()
+    };
+    assert_eq!(meta("chunker"), crate::chunk::CHUNKER_VERSION);
+    let _ = fs::remove_dir_all(&root);
+}
+
+/// Another process can hold the index for longer than the busy timeout. "No matching notes" from an index that could
+/// not be refreshed told agents that nothing is known, so an empty answer is an error then; real hits still count.
+#[test]
+fn test_empty_answer_from_a_stale_index_is_an_error() {
+    let root = std::env::temp_dir().join(format!("hive-stale-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&root);
+    fs::create_dir_all(root.join("projects/demo")).unwrap();
+    let note = |name: &str, body: &str| {
+        let head = "---\ntype: adr\nproject: demo\nstatus: active\n---\n";
+        fs::write(
+            root.join("projects/demo").join(name),
+            format!("{head}{body}"),
+        )
+        .unwrap();
+    };
+    note("a.md", "# Old\nwombat");
+    let mut idx = Index::new(Some(root.clone()), Some(root.join("t.sqlite"))).unwrap();
+    assert_eq!(idx.search("wombat", "demo", 5, "project").unwrap().len(), 1);
+
+    note("b.md", "# New\nnarwhal");
+    idx.last_refresh = None;
+    idx.conn.execute_batch("PRAGMA query_only=ON").unwrap(); // every write fails, as on a locked index
+    assert_eq!(idx.search("wombat", "demo", 5, "project").unwrap().len(), 1);
+    let err = idx.search("narwhal", "demo", 5, "project").unwrap_err();
+    assert!(err.contains("could not be refreshed"), "{err}");
+    let pack = crate::mcp::tool_context(&mut idx, "other", "narwhal", &[], 1500, "").unwrap();
+    assert!(
+        pack.contains("Missing from this context")
+            && pack.contains("ADRs, notes for this task: the note index could not be refreshed"),
+        "hive_context says what it could not read: {pack}"
+    );
+
+    idx.conn.execute_batch("PRAGMA query_only=OFF").unwrap();
+    assert_eq!(
+        idx.search("narwhal", "demo", 5, "project").unwrap().len(),
+        1,
+        "retried at once"
+    );
+    drop(idx);
+    let _ = fs::remove_dir_all(&root);
+}
+
 #[test]
 fn test_fts5_in_memory() {
     let temp_dir = std::env::temp_dir().join(format!("hive_test_{}", std::process::id()));
@@ -493,4 +598,74 @@ fn test_search_huge_limit_is_clamped() {
     let hits = idx.search("clamp", "proj", usize::MAX, "project").unwrap();
     assert!(!hits.is_empty() && hits.len() <= MAX_SEARCH_LIMIT);
     let _ = fs::remove_dir_all(&temp_dir);
+}
+
+/// Whole words were all that search knew, so of these 120 questions 81 found nothing: Japanese, Chinese and Thai have no
+/// spaces, and the other languages change their endings.
+#[test]
+fn test_search_works_in_other_scripts() {
+    let set: serde_json::Value =
+        serde_json::from_str(include_str!("../tests/fixtures/eval_scripts.json")).unwrap();
+    let dir = std::env::temp_dir().join(format!("hive_scripts_{}", std::process::id()));
+    let _ = fs::remove_dir_all(&dir);
+    for (path, text) in set["notes"].as_object().unwrap() {
+        let file = dir.join(path);
+        fs::create_dir_all(file.parent().unwrap()).unwrap();
+        fs::write(file, text.as_str().unwrap()).unwrap();
+    }
+    let mut idx = Index::new(Some(dir.clone()), Some(dir.join("t.sqlite"))).unwrap();
+    let (mut first, mut asked) = (0, 0);
+    for q in set["questions"].as_array().unwrap() {
+        let hits = idx
+            .search(q["query"].as_str().unwrap(), "", 5, "all")
+            .unwrap();
+        let rank = hits.iter().position(|h| q["expect"] == h.path.as_str());
+        assert!(rank.is_some_and(|r| r < 3), "{q}: {rank:?}");
+        assert!(
+            !hits[0].snippet.is_empty() && hits[0].snippet.chars().count() <= 200,
+            "{q}"
+        );
+        first += usize::from(rank == Some(0));
+        asked += 1;
+    }
+    println!("{first} of {asked} questions find the right note first");
+    assert_eq!(asked, 120);
+    assert!(first >= 115, "{first} of {asked}");
+    // also a Latin word that stands in such a text without spaces around it
+    let sqlite = idx.search("SQLite", "", 20, "all").unwrap();
+    let found = sqlite
+        .iter()
+        .filter(|h| h.path.contains("/database-"))
+        .count();
+    assert_eq!(found, 10, "{sqlite:?}");
+    drop(idx);
+    let _ = fs::remove_dir_all(&dir);
+}
+
+/// A pasted page has thousands of pieces, and SQLite's ranking took minutes for them. The rarest are looked up, wherever
+/// in the question they stand.
+#[test]
+fn test_a_long_question_is_searched_by_its_rarest_pieces() {
+    let dir = std::env::temp_dir().join(format!("hive_rarest_{}", std::process::id()));
+    let _ = fs::remove_dir_all(&dir);
+    fs::create_dir_all(&dir).unwrap();
+    // 200 different letters that every note has, and a word that only one has
+    let common = String::from_iter(('一'..).take(200));
+    for i in 0..4 {
+        let rare = if i == 2 { "鯨鮫" } else { "" };
+        fs::write(
+            dir.join(format!("{i}.md")),
+            format!("# {i}\n{common}\n{rare}"),
+        )
+        .unwrap();
+    }
+    let mut idx = Index::new(Some(dir.clone()), Some(dir.join("t.sqlite"))).unwrap();
+    let question = format!("{common}。鯨鮫");
+    idx.refresh(true).unwrap();
+    let all = crate::tokens::grams(&question).into_iter().collect();
+    let used = db::rarest(&idx.conn, &all).unwrap();
+    assert_eq!((all.len(), used.len(), used[0].as_str()), (200, 64, "鯨鮫"));
+    assert_eq!(idx.search(&question, "", 4, "all").unwrap()[0].path, "2.md");
+    drop(idx);
+    let _ = fs::remove_dir_all(&dir);
 }

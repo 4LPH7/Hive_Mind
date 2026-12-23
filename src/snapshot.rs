@@ -73,8 +73,28 @@ pub fn vault_rel(vault: &Path, path: &Path) -> Option<String> {
                 || s.eq_ignore_ascii_case(".git")
                 || s.eq_ignore_ascii_case("playbook.lock")
                 || s.eq_ignore_ascii_case("_conflicts.lock")
+                || s.eq_ignore_ascii_case("quarantine.lock")
         });
     (!blocked).then_some(rel)
+}
+
+/// Why nobody should commit this file unseen; None when nothing speaks against it.
+fn unsafe_to_commit(path: &Path) -> Option<String> {
+    let bytes = match std::fs::read(path) {
+        Ok(bytes) => bytes,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return None, // a deletion
+        Err(e) => return Some(format!("cannot be read ({e})")),
+    };
+    let is_note = path.extension().is_some_and(|x| x == "md" || x == "jsonl");
+    let text = match is_note {
+        true => crate::vault_files::note_text(bytes),
+        // an attachment: UTF-16 is ASCII with a zero byte after every letter
+        false => Some(String::from_utf8_lossy(&bytes).replace('\0', "")),
+    };
+    match text {
+        None => Some("not UTF-8, so it cannot be checked for secrets".into()),
+        Some(text) => crate::secrets::is_secret(&text).then(|| "suspected secret".into()),
+    }
 }
 
 /// Stage and commit only `paths` in the vault repo. Ok carries a one-line status, also for a no-op.
@@ -104,19 +124,16 @@ pub fn snapshot(vault: &Path, paths: &[PathBuf]) -> Result<String, String> {
     if rels.is_empty() {
         return Ok("snapshot: no vault paths to commit".into());
     }
-    // An unattended commit gets no human look: refuse before staging anything when a note holds what the
-    // shared secret pattern (the one lint's secret-detected uses) calls a credential.
-    let leaked: Vec<&str> = rels
+    // An unattended commit gets no human look: refuse before staging anything when a file holds what the
+    // shared secret search (the one lint's secret-detected uses) calls a credential, or cannot be searched.
+    let refused: Vec<String> = rels
         .iter()
-        .filter(|r| {
-            std::fs::read_to_string(vault.join(r)).is_ok_and(|t| crate::secrets::is_secret(&t))
-        })
-        .map(String::as_str)
+        .filter_map(|r| Some(format!("{r}: {}", unsafe_to_commit(&vault.join(r))?)))
         .collect();
-    if !leaked.is_empty() {
+    if !refused.is_empty() {
         return Err(format!(
-            "snapshot refused: suspected secret in {}; remove it, then commit by hand",
-            leaked.join(", ")
+            "snapshot refused; fix this, then commit by hand:\n{}",
+            refused.join("\n")
         ));
     }
     let with = |head: &[&'static str], tail: &[String]| -> Vec<String> {

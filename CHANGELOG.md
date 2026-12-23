@@ -5,6 +5,137 @@ All notable changes to `ai-hive` will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [3.0.0] - 2026-12-23
+
+Fixes from a full review of 2.15.1, each with a regression test, and two new tools for agents. A command and a tool are
+gone, hence 3.0.0: if you use `hive skill`, `polish` or `untangle`, read "Removed" before you update.
+
+The search index is rebuilt once on first use. Until every client is updated, a note indexed by an older hive keeps its
+old project name, and search in other scripts can miss it. Copy `skills/hive-ace` to your agents again: it now explains
+the `UNVERIFIED` label.
+
+After updating, run `hive lint` once:
+- `lesson-unrecorded`: lessons from before 2.7 have no state record and now count as unproven. Read them with
+  `hive ace approve <scope>`, then accept them with `--yes`.
+- `trust-file-damaged`: a line hive used to skip without a word is now an error, and until it is repaired the lessons it
+  decides about are not shown.
+
+Outside Windows, `hive status` tells you when your ledger is still in the cache folder and where to move it.
+
+If you use Codex, copy its hooks from `examples/codex-hooks.json` again and trust them on its `/hooks` screen. Without the
+new `PostToolUse` entry it gets no ACE checkpoints. Antigravity and VS Code read their settings from new places, listed in
+`docs/setup.md`.
+
+### Changed
+- Lessons that are not canonical are marked `UNVERIFIED` in `hive_context`, `ace show` and the SessionStart hook.
+  They were always shown, but looked like proven ones.
+- `hive ace apply` refuses a delta with an ADD it cannot store (more than one line, over 300 characters, an unknown
+  section, a secret, a 6th ADD) and says why. It used to skip that ADD and exit 0.
+- A lesson confirms another only when it adds words to it. A swapped word makes it a new lesson.
+- `hive_context` lists the newest 20 ADRs that are still in force instead of all of them.
+- `hive_search` over MCP leaves a ledger row like the command line does, so `hive mine` sees what agents could not find.
+- Notes in `inbox/` are marked `unreviewed` in search results and in `hive_context`.
+- A call to a tool that does not exist is a protocol error, as every version of MCP asks, not an ordinary answer.
+- `agent` in a note can be any client from the installer, or the name of another one. Lint warns about a name it does not
+  know (`agent-unlisted`) instead of refusing it.
+- The installer prints the current settings for Antigravity (`~/.gemini/config/mcp_config.json`) and VS Code
+  (`~/.copilot/mcp-config.json`). VS Code removes the mode that reads `.vscode/mcp.json` in February 2027.
+- A lesson without a state record is unproven instead of canonical. `hive ace approve <scope> --yes` accepts the lessons
+  of an old playbook.
+- One delta is one vote `helpful` and one `harmful` per lesson, whatever number it gives, and `"remove"` needs a
+  `"reason"`, which `hive audit <id>` shows.
+- The ledger's default place is `~/.local/state/hive` instead of `~/.cache/hive`, outside Windows. A ledger in the old
+  place stays in use until you move it.
+- Links in the vault are not followed. `hive lint` names the ones that lead out of it.
+- `hive lint --staged` and the ratchet gate stop with an error when git cannot say what is staged.
+- The docs no longer claim more than hive does: a checksum finds an edited codex but not a forged one, and a lesson that
+  loses a conflict is not hidden. The performance table is measured again.
+- The README fits on one page. All tools and commands are in `docs/commands.md`, measurements in `docs/performance.md`,
+  and the safety model in `SECURITY.md`.
+- CI runs with a read-only token and actions pinned to a commit. It also tests macOS, the Windows installer and the
+  5 ms limit for session start.
+
+### Added
+- `hive_note` shows one note in full, quoted and in pages. Agents used to see only snippets of most notes.
+- `hive_propose` lets an agent leave a new note in `inbox/` for you to file or delete. It cannot change a note, and what it
+  writes has to pass lint. `hive status` says how many wait. The two tools add about 330 tokens to the start of a session.
+- MCP 2026-07-28, beside the four versions before it. Clients of both generations can use one server.
+- Search in scripts other than Latin. Notes in Japanese, Chinese or Thai were found only by whole sentences, and those in
+  Korean, Russian, Greek, Arabic or Tamil only by the exact form of a word. Lessons that fit a task are found the same way.
+- Client profiles for GitHub Copilot CLI, Devin Desktop (once Windsurf), Zed, OpenCode, Kiro and JetBrains Junie.
+- `hive ace hook-tool`, a `PostToolUse` hook for Codex.
+- 120 public questions about 60 notes in 10 languages.
+- `hive_context` names every part that is missing from the pack and why, with the budget that would fit it.
+- Lint codes `unreadable`, `trust-file-damaged`, `lesson-id-twice`, `lesson-unrecorded`, `lesson-unread` and
+  `link-outside-vault`.
+- Downloads for Linux x64 and macOS on Apple silicon. GitHub builds every release file from the tag and signs which
+  commit it came from. The setup guide says how to check that.
+- `SECURITY.md`: how to report a problem, the safety model with the tests behind every row, and what hive does not
+  protect against.
+- 50 public questions about 48 made-up notes to measure search, and `tools/bench_scale.py` to measure speed.
+
+### Security
+- Lesson states, quarantine rules and ratchet rules that cannot be read are an error. One bad byte used to make every
+  lesson trusted or lift every quarantine, and the next save made it permanent.
+- Votes of a quarantined session no longer prove lessons, and all of its notes are hidden, not only the ones in `inbox/`
+  and `codices/`. In a playbook that goes lesson by lesson. A quarantined lesson stays hidden when its state record is
+  lost.
+- `hive lint --staged` checks the staged bytes. It read the copy on disk, and checked nothing when the vault is a
+  subfolder of its repository, for names that are not ASCII, and when git failed.
+- `hive snapshot` refuses notes that are not UTF-8 and finds secrets in UTF-16 attachments. A UTF-16 note with a key in
+  it used to be committed.
+- The secret check knows `aws_secret_access_key`, `DB_PASS=`, `passwd:`, bold Markdown labels, and Hugging Face,
+  SendGrid, Telegram, Slack and Discord webhook formats. Code, placeholders and masked values no longer set it off.
+- Scrubbing a private key removes the key, not only its first line.
+- A line break in a lesson no longer writes a second, trusted bullet.
+- Quarantined lessons no longer show up in search or in `hive_context`, and parallel `hive quarantine` calls keep every
+  rule.
+- Secrets in queries are redacted before they reach the ledger, and before `hive mine` writes them into the vault.
+- Detailed `hive_search` results are quoted as untrusted text, and the server instructions say so for every tool.
+- The example vault's commit hook is executable. Git on Linux and macOS ignored it.
+
+### Fixed
+- `hive uninstall` could not remove itself when Windows had started it by a short path such as `C:\Users\RUNNER~1`.
+- Codex sessions: cited lessons were not noticed, the ACE checkpoint never came, `HIVE_SNAPSHOT=1` saved nothing, and the
+  Stop hook could answer in plain text, which Codex reports as an error.
+- `HOT_FILE` traces name the agent that left them. They all said `claude`.
+- "Never do X" no longer counts as a vote for "Always do X", nor does a lesson about another port or crate. In scripts
+  other than Latin, unrelated lessons merged when the few Latin words in them matched.
+- The lesson limit counts characters, not bytes.
+- Errors print as written, without `\"` and `\n` in the text.
+- Notes with `project: all`, a differently written project name, or the `_memory` the template produces were missing
+  from searches in their own project. Inside `projects/<slug>/` the folder decides now.
+- An index that cannot be refreshed no longer answers "no matching notes".
+- `hive handoff write` and `hive codex write` can be repeated after a failure.
+- A non-ASCII `built_at_commit` in `graph.json` no longer takes the MCP server down.
+- Graph results rank tests in `tests/`, `*_test.*` and `*.test.*` files below the code they test.
+- The index gets its full corruption check only when the file changed since it last passed.
+- `hive pre-commit` passes in repositories without a `Cargo.toml`.
+- `hive mine` writes notes that pass lint and keeps your edits to earlier ones. The installer's demo note passes lint
+  too, and the project memory template has its `source:` line.
+- `HIVE_ALLOWED_REPOS` also accepts the system's path separator, and `roots.toml` a list on one line.
+- A misspelled project name gets the closest names instead of an empty memory.
+- A `# comment` in a code block is not a note's title, and a title is always one line. A Unicode line separator in it
+  could make one short search result look like two.
+- The tool descriptions agents read no longer promise a check for orphaned notes.
+- The tests no longer add a row to your own ledger.
+- `hive ace apply` keeps playbook text it did not write: your intro, header keys, sections and list items were deleted.
+- A long memory section is cut at a line instead of being dropped whole.
+- One byte that is not UTF-8 in the ledger costs one row instead of the whole history.
+- Traces left with `hive trace add` survive a deleted or rebuilt index.
+- Loops of links no longer list notes many times over or hang `hive status` and `hive lint`.
+- The ratchet gate and `hive graph --mode impact` see renamed files and names that are not ASCII.
+- A damaged `_conflicts.md` no longer makes `hive ace apply` report a failure after it has saved.
+
+### Removed
+- The `hive_skill` tool and the `hive skill` command. Hive is a memory, and Claude Code and Codex load skills themselves.
+  Nothing in hive goes online any more. Ledgers with old `skill` rows keep working.
+- `skills/polish` and `skills/untangle`, which have nothing to do with memory. 2.15.1 is the last version with them:
+  `git checkout v2.15.1 -- skills/polish skills/untangle` brings them back.
+- The lint check `adr-stale`. It read a file format graphify does not write, so it found nothing real.
+- `skills=` in the output of `hive ledger score`, and `tools/calibrate_tokens.py`, which compared against nothing.
+- The `hive` script entry in `pyproject.toml` (it could not start) and the empty unittest step in the commit hook.
+
 ## [2.15.1] - 2026-12-20
 
 - Use OS locks for playbooks and serialize cross-project updates to the shared conflict report.

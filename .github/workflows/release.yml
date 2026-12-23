@@ -1,0 +1,120 @@
+name: release
+
+# Push a tag `v<version>`: this tests the commit, builds hive from it on every platform, signs which commit and workflow
+# each file came from, and puts the files into a draft release. A person reads the draft and publishes it.
+# Started by hand it does the same without the last step, as a rehearsal.
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions: {}
+
+jobs:
+  version:
+    name: tag, version and changelog agree
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - id: version
+        run: |
+          version=$(sed -n 's/^version = "\(.*\)"$/\1/p' Cargo.toml | head -n 1)
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          [ "$GITHUB_REF_TYPE" = tag ] || exit 0
+          [ "$GITHUB_REF_NAME" = "v$version" ] || { echo "::error::The tag is $GITHUB_REF_NAME, Cargo.toml says $version"; exit 1; }
+          grep -qF "## [$version]" CHANGELOG.md || { echo "::error::CHANGELOG.md has no section for $version"; exit 1; }
+
+  tests:
+    needs: version
+    permissions:
+      contents: read
+    uses: ./.github/workflows/tests.yml
+
+  build:
+    name: build (${{ matrix.target }})
+    needs: [version, tests]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    permissions:
+      contents: read
+    strategy:
+      matrix:
+        include:
+          - { target: x86_64-pc-windows-msvc, os: windows-latest }
+          - { target: x86_64-unknown-linux-musl, os: ubuntu-latest }
+          - { target: aarch64-apple-darwin, os: macos-latest }
+    env:
+      TARGET: ${{ matrix.target }}
+      VERSION: ${{ needs.version.outputs.version }}
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install stable --profile minimal --no-self-update --target "$TARGET"
+      - name: C compiler for a static Linux binary (it runs on every distribution)
+        if: runner.os == 'Linux'
+        run: sudo apt-get update -q && sudo apt-get install -y -q musl-tools
+      - run: cargo test --locked --target "$TARGET"
+      - run: cargo build --release --locked --target "$TARGET"
+      - name: Pack for Windows (the executable and the npx package)
+        if: runner.os == 'Windows'
+        run: |
+          node scripts/pack-setup.cjs "target/$TARGET/release"
+          mkdir dist && cp "target/$TARGET/release"/hive-*.exe* "target/$TARGET/release"/hive-setup.tgz* dist/
+      - name: Pack for Linux and macOS
+        if: runner.os != 'Windows'
+        run: |
+          built=$("target/$TARGET/release/hive" --version)
+          [ "$built" = "hive $VERSION+$(git rev-parse --short=8 HEAD)" ] || { echo "::error::This binary is $built"; exit 1; }
+          name="hive-$VERSION-$TARGET"
+          mkdir -p "dist/$name" && cp "target/$TARGET/release/hive" LICENSE "dist/$name/"
+          cd dist && tar -czf "$name.tar.gz" "$name" && rm -r "$name"
+          shasum -a 256 "$name.tar.gz" > "$name.tar.gz.sha256"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: hive-${{ matrix.target }}
+          path: dist/*
+          if-no-files-found: error
+
+  draft:
+    name: draft release
+    if: github.ref_type == 'tag'
+    needs: [version, build]
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write # create the draft
+      id-token: write # sign as this workflow
+      attestations: write # store the signatures
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          path: dist
+          merge-multiple: true
+      - name: Sign where the files come from
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-path: dist/*
+      - name: Draft the release, with the changelog as its text
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ needs.version.outputs.version }}
+        run: |
+          {
+            awk -v title="## [$VERSION]" '/^## \[/ {on = index($0, title) == 1; next} on' CHANGELOG.md
+            printf '\n**Check a download:** `gh attestation verify <file> --repo %s`\n' "$GITHUB_REPOSITORY"
+          } > notes.md
+          gh release create "v$VERSION" dist/* --draft --verify-tag --title "Hive Mind $VERSION" --notes-file notes.md

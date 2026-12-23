@@ -70,6 +70,35 @@ pub fn search_multi(
     Ok(rrf(lists, limit))
 }
 
+/// `search_multi` for a caller with a question: also writes the ledger row in which `hive mine` finds the questions
+/// nothing answered.
+pub fn search_recorded(
+    idx: &mut Index,
+    ledger: &std::path::Path,
+    query: &str,
+    rewrites: &[String],
+    project: &str,
+    limit: usize,
+    scope: &str,
+) -> Result<Vec<Hit>, String> {
+    let t0 = std::time::Instant::now();
+    let hits = search_multi(idx, query, rewrites, project, limit, scope)?;
+    let duration_ms = t0.elapsed().as_secs_f64() * 1000.0;
+    let paths: Vec<String> = hits.iter().map(|h| h.path.clone()).collect();
+    crate::ledger::record(
+        ledger,
+        "query",
+        project,
+        query,
+        &paths,
+        &[],
+        duration_ms,
+        None,
+        None,
+    );
+    Ok(hits)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

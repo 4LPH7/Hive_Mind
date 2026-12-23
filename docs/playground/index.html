@@ -92,7 +92,7 @@
     <div class="pill"><span class="dot"></span>HIVE MIND · PLAYGROUND</div>
     <h1>Play with the hive.</h1>
     <p>Two rules decide what every agent sees next session: <b>traces fade</b> on a half-life, and
-      <b>lessons need a quorum</b> of independent sessions before they reach <code>hive_context</code>.
+      <b>lessons need a quorum</b> of independent sessions before they lose their <code>UNVERIFIED</code> label.
       Both simulators below run the same numbers as <code>src/trace.rs</code> and <code>src/quorum.rs</code>.</p>
   </header>
 
@@ -119,7 +119,7 @@
     <h2>Quorum sensing</h2>
     <h3 id="q-title">Promotion lab</h3>
     <p class="lede">A new playbook bullet starts as a <b>scout</b>. Evidence from <b>2+ distinct sessions</b> makes it a
-      <b>quorum</b> bullet; a score of <b>≥ 1.5</b> makes it <b>canonical</b>, the only state injected into agents.
+      <b>quorum</b> bullet; a score of <b>≥ 1.5</b> makes it <b>canonical</b>. Agents see canonical bullets first and the others marked <code>UNVERIFIED</code>.
       Each session counts once, at its strongest evidence.</p>
     <div class="controls">
       <label class="field">Session
@@ -134,9 +134,9 @@
       <button id="reset">Reset</button>
     </div>
     <div class="states" id="states">
-      <div class="state scout">scout<small>hidden</small></div>
-      <div class="state quorum">quorum<small>hidden · 2+ sessions</small></div>
-      <div class="state canonical">canonical<small>injected</small></div>
+      <div class="state scout">scout<small>unverified</small></div>
+      <div class="state quorum">quorum<small>unverified · 2+ sessions</small></div>
+      <div class="state canonical">canonical<small>shown first</small></div>
     </div>
     <div class="grid">
       <div class="ledger" id="ledger" aria-live="polite"><div style="color:var(--muted)">no evidence yet: add some</div></div>
@@ -146,7 +146,7 @@
           <div><b id="mScore">0.00</b><span>score</span></div>
           <div><b id="mGate">1.50</b><span>gate</span></div>
         </div>
-        <div class="verdict" id="verdict">Scouts are written but never injected.</div>
+        <div class="verdict" id="verdict">Agents see scouts marked UNVERIFIED.</div>
       </div>
     </div>
   </section>
@@ -248,11 +248,11 @@
     $("mScore").textContent = score.toFixed(2);
     $("mGate").textContent = gate.toFixed(2);
     const why = {
-      scout: sessions === 0 ? "Scouts are written but never injected." :
+      scout: sessions === 0 ? "Agents see scouts marked UNVERIFIED." :
         "One session is not independence: a scout needs a second, distinct session.",
-      quorum: `Two or more sessions agree, but score ${score.toFixed(2)} < gate ${gate.toFixed(2)}. Still hidden.`,
-      canonical: $("inc").value === "" ? "Canonical: hive_context now injects this bullet into every agent." :
-        "The challenger won: it is canonical and the old bullet drops back to quorum (kept, hidden).",
+      quorum: `Two or more sessions agree, but score ${score.toFixed(2)} < gate ${gate.toFixed(2)}. Still UNVERIFIED.`,
+      canonical: $("inc").value === "" ? "Canonical: hive_context shows this bullet first, without the label." :
+        "The challenger won: it is canonical and the old bullet drops back to quorum (kept, UNVERIFIED).",
     };
     $("verdict").textContent = why[state];
   }

@@ -32,6 +32,24 @@ fn test_writes_immutable_hashed_note_and_dead_end_traces() {
     let _ = std::fs::remove_dir_all(&tmp);
 }
 
+/// When the dead ends could not be stored (a busy database), the note stayed behind: every retry then failed with
+/// "already exists" and the warnings were lost.
+#[test]
+fn test_failed_write_can_be_retried() {
+    let tmp = std::env::temp_dir().join(format!("hive-codex-retry-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&tmp);
+    let conn = Connection::open_in_memory().unwrap();
+    crate::trace::ensure_table(&conn).unwrap();
+    let rec = parse(REC).unwrap();
+    let go = || write(&tmp, &conn, "demo", &rec, "claude", "s1", "2026-11-25", 0);
+    conn.execute_batch("PRAGMA query_only=ON").unwrap(); // every write fails, as on a locked database
+    assert!(go().is_err());
+    conn.execute_batch("PRAGMA query_only=OFF").unwrap();
+    assert!(go().unwrap().is_file());
+    assert_eq!(crate::trace::active(&conn, "demo", 0).unwrap().len(), 1);
+    let _ = std::fs::remove_dir_all(&tmp);
+}
+
 #[test]
 fn test_rejects_bad_records() {
     for bad in [
@@ -59,7 +77,7 @@ fn test_refuses_an_agent_that_lint_rejects() {
     let tmp = std::env::temp_dir().join(format!("hive-codex-agent-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&tmp);
     let rec = parse(REC).unwrap();
-    for bad in ["unknown", "cursor", ""] {
+    for bad in ["unknown", "Claude Code", ""] {
         let err = write(&tmp, &conn, "demo", &rec, bad, "s", "2026-11-25", 0).unwrap_err();
         assert!(err.contains("HIVE_AGENT"), "{err}");
     }
@@ -115,20 +133,20 @@ fn test_context_section_filters_by_file_overlap() {
     b.files = vec!["ui/app.ts".into()];
     b.dead_ends = vec!["css grid broke".into()];
     write(&tmp, &conn, "demo", &b, "codex", "s2", "2026-11-24", 0).unwrap();
-    let s = context_section(&tmp, "demo", "fix codex write in src/codex.rs");
+    let s = context_section(&tmp, "demo", "fix codex write in src/codex.rs").unwrap();
     assert!(s.starts_with("## codex notes"));
     assert!(s.contains("dead end: serde_yaml") && s.contains("open thread: wire CLI"));
     assert!(!s.contains("css grid") && !s.contains("Recall@5"));
-    assert_eq!(context_section(&tmp, "demo", ""), "");
-    assert_eq!(context_section(&tmp, "other", "codex"), "");
+    assert_eq!(context_section(&tmp, "demo", "").unwrap(), "");
+    assert_eq!(context_section(&tmp, "other", "codex").unwrap(), "");
     let mut c = a.clone();
     c.open_threads = vec!["wire CLI".into(), "second task".into()];
     write(&tmp, &conn, "demo", &c, "codex", "s3", "2026-11-26", 0).unwrap();
-    let both = context_section(&tmp, "demo", "codex");
+    let both = context_section(&tmp, "demo", "codex").unwrap();
     assert_eq!(both.matches("wire CLI").count(), 1);
     assert!(both.contains("second task") && both.contains("2026-11-26"));
     crate::governance::quarantine(&tmp, &conn, "s3", "", "", "review", 1).unwrap();
-    assert_eq!(context_section(&tmp, "demo", "codex"), s);
+    assert_eq!(context_section(&tmp, "demo", "codex").unwrap(), s);
     let _ = std::fs::remove_dir_all(&tmp);
 }
 
@@ -179,7 +197,7 @@ fn test_context_section_reads_only_sealed_active_codices() {
     std::fs::write(dir.join("2026-11-29-0000b0b0.md"), planted).unwrap();
 
     let task = "fix codex write in src/codex.rs";
-    let s = context_section(&tmp, "demo", task);
+    let s = context_section(&tmp, "demo", task).unwrap();
     assert!(s.contains("GOODMARK"), "{s}");
     for bad in ["FORGEDMARK", "EDITMARK", "LEGACYMARK", "FMMARK"] {
         assert!(!s.contains(bad), "{bad}: {s}");
@@ -190,7 +208,7 @@ fn test_context_section_reads_only_sealed_active_codices() {
             .replacen("status: active", "status: archived", 1);
     assert_eq!(verify(&archived), None, "archiving keeps the note intact");
     std::fs::write(&good, archived).unwrap();
-    assert_eq!(context_section(&tmp, "demo", task), "");
+    assert_eq!(context_section(&tmp, "demo", task).unwrap(), "");
     let _ = std::fs::remove_dir_all(&tmp);
 }
 
@@ -500,7 +518,7 @@ fn test_quarantined_writer_is_refused() {
     )
     .unwrap();
     assert!(
-        !crate::policy::load_rules(&tmp).is_empty(),
+        !crate::policy::load_rules(&tmp).unwrap().is_empty(),
         "fixture rule must load"
     );
     assert!(handoff_view(&tmp, "demo", &id, 1500)

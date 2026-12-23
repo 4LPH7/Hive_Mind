@@ -24,5 +24,4 @@ gate() {
 gate cargo fmt --check
 gate cargo clippy --all-targets -- -D warnings
 gate cargo test
-gate "$PY" -W error::SyntaxWarning -m unittest
 echo "pre-commit: all gates passed"

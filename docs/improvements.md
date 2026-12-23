@@ -13,19 +13,10 @@ Document it per repository instead of building one into hive.
 
 **When.** Stale-graph warnings regularly interrupt work.
 
-## 2. Add a public synthetic retrieval evaluation
+## 2. Detect stale code references in notes
 
-**Problem.** Private retrieval questions cannot be committed, so they cannot
-serve as a public regression suite, and the private held-out set is spent.
-
-**Smallest version.** Add a small synthetic vault and golden queries under
-`tests/fixtures/`; test ranking without exposing personal project content.
-
-**When.** Before the next retrieval ranking change.
-
-## 3. Detect stale code references in notes
-
-**Problem.** `adr-stale` checks only ADRs, and only symbols in backticks.
+**Problem.** Nothing tells you that a note names code that was changed or
+deleted.
 
 **Smallest version.** Add an optional `affects:` list of `file::symbol`
 references and lint when the graph shows that a referenced file changed after
@@ -33,13 +24,7 @@ the note's `updated` date.
 
 **When.** A stale code decision misleads an agent.
 
-## 4. Publish binaries for more platforms
-
-Each GitHub release includes a Windows x64 binary. Add Linux and macOS assets
-when users need downloads for those platforms; source builds remain available
-with Rust and Cargo.
-
-## 5. Launch the release binary directly
+## 3. Launch the release binary directly
 
 **Problem.** Clients start `python hive.py serve` and `python ace.py hook-*` from
 the development checkout, so a broken checkout breaks every client.
@@ -50,14 +35,31 @@ replacing `HIVE_BIN`.
 
 **When.** A development change takes clients down once.
 
-## 6. Scale further only with measurements
+## 4. Scale further only with measurements
 
-2.10.0 measured a 20k-note vault and a 300k-node graph (see the changelog).
-What remains:
+`tools/bench_scale.py` measures a vault with 20,000 notes and a graph with 300,000 symbols
+([results](performance.md)). What remains:
 
 | Signal | Possible next step |
 |---|---|
-| A real graph passes about 100k symbols (~550 MB per server at 300k) | Intern node ids to integers in `Graph` |
+| A real graph passes about 100k symbols (about 750 MB per server at 300k) | Intern node ids to integers in `Graph` |
 | New notes must appear in search faster than 10x the vault walk | A file watcher per MCP server |
 | The first search of a new server on a huge vault (one full walk) hurts | Share the refresh time across processes in the index |
-| A public evaluation shows consistent BM25 misses | Re-run the opt-in `semantic` rescue against FTS5 on the same fixture |
+| The [public questions](performance.md#search-quality) show more misses. Now BM25 finds 47 of 50, the opt-in `semantic` build 48, and both 49 with rewordings | Reconsider `semantic` as the default |
+
+## 5. Learn retrieval weights from scored sessions
+
+**Problem.** The weights for titles, decisions and memory notes are set by hand.
+
+**When.** There are enough sessions with a test outcome to compare weights on them.
+
+## 6. Session hooks for Antigravity
+
+**Problem.** Antigravity [sends its hooks](https://antigravity.google/docs/hooks) other fields than Claude Code and Codex
+(`conversationId`, `transcriptPath`) and expects other answers (`injectSteps`, `"decision": "continue"`). So
+`hooks/antigravity_sync.py`, which passes everything on unchanged, has no effect.
+
+**Smallest version.** Read those fields in `HookInput::parse`, answer in that form, and count tool calls with its
+`PostToolUse` hook, as for Codex.
+
+**When.** Someone works with Antigravity and wants the lessons there.

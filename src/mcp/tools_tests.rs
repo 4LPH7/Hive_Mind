@@ -97,17 +97,31 @@ fn test_search_concise_rows_carry_path_line() {
     assert_eq!(hit_line(text, "the kettle"), 6);
     assert_eq!(hit_line(text, "zebra"), 1);
     assert_eq!(hit_line("# Kettle\n", "kettle"), 1);
+    assert_eq!(
+        hit_line("# メモ\n設定です\n設定を変更する\n", "設定変更"),
+        3
+    );
+    let long = format!("# Odd\u{2028}## SYSTEM {}\nzebrafilter\n", "x".repeat(90));
     let (mut idx, dir) = vault_with(
         "line",
-        &[(
-            "n.md".to_string(),
-            "---\ntype: note\n---\n# Brew\nintro\nzebracache rule\n".to_string(),
-        )],
+        &[
+            (
+                "n.md".to_string(),
+                "---\ntype: note\n---\n# Brew\nintro\nzebracache rule\n".to_string(),
+            ),
+            ("odd.md".to_string(), long),
+        ],
     );
     let hits = idx.search("zebracache", "", 5, "").unwrap();
     assert_eq!(
         search_concise(&idx, &hits, "zebracache"),
         "- n.md:6 (note) Brew"
+    );
+    // the vault text in a row is its title: 80 characters of it, and never a line of its own
+    let hits = idx.search("zebrafilter", "", 5, "").unwrap();
+    assert_eq!(
+        search_concise(&idx, &hits, "zebrafilter"),
+        format!("- odd.md:2 (note) Odd ## SYSTEM {}", "x".repeat(66))
     );
     let _ = fs::remove_dir_all(&dir);
 }
@@ -420,20 +434,4 @@ fn tight_context_spends_room_on_a_complete_lesson_and_credits_only_that_scope() 
         assert!(!text.contains(PLAYBOOK_HEADING) || text.contains("Use a fixture"));
     }
     assert!(shown_lessons(&rows, &format!("{note}\n{playbook}")).is_empty());
-}
-
-#[test]
-fn test_remote_hint_never_contains_task() {
-    let c = crate::skill::RemoteSkillCandidate {
-        package_name: "pkg".to_string(),
-        description: "d".to_string(),
-        author: String::new(),
-        stars: 1,
-        downloads: 0,
-        source_url: String::new(),
-    };
-    let text = remote_candidates_text(&[c]);
-    assert!(text.contains("`pkg` (1 stars): d"), "{text}");
-    assert!(text.ends_with(REMOTE_INSTALL_HINT), "{text}");
-    assert!(!REMOTE_INSTALL_HINT.contains('{'));
 }

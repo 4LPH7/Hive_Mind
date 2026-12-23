@@ -141,7 +141,7 @@ fn test_snapshot_commits_only_given_paths() {
     let leaked = run(&paths);
     let err = String::from_utf8_lossy(&leaked.stderr).to_string();
     assert!(!leaked.status.success(), "{err}");
-    assert!(err.contains("suspected secret in a.md"), "{err}");
+    assert!(err.contains("a.md: suspected secret"), "{err}");
     assert_eq!(git(&vault, &["rev-parse", "HEAD"]), head);
     assert!(git(&vault, &["status", "--porcelain"]).contains(" M a.md"));
 

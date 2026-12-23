@@ -135,11 +135,11 @@ const TAIL_CHUNK: u64 = 1 << 20;
 /// The ledger's tail from the first whole line at or before the newest row older than `since`: the ledger is
 /// append-only, so it is read backwards in TAIL_CHUNK steps and reading stops once a step starts before
 /// `since`. A ledger that grows for months costs no more than its last WINDOW_DAYS. None when unreadable.
-pub fn tail_since(ledger: &Path, since: &str) -> Option<String> {
+pub fn tail_since(ledger: &Path, since: &str) -> Option<Vec<u8>> {
     tail_since_by(ledger, since, TAIL_CHUNK)
 }
 
-fn tail_since_by(ledger: &Path, since: &str, step: u64) -> Option<String> {
+fn tail_since_by(ledger: &Path, since: &str, step: u64) -> Option<Vec<u8>> {
     use std::io::{Read, Seek, SeekFrom};
     let mut f = std::fs::File::open(ledger).ok()?;
     let mut start = f.metadata().ok()?.len();
@@ -176,7 +176,7 @@ fn tail_since_by(ledger: &Path, since: &str, step: u64) -> Option<String> {
     for (i, s) in steps.iter().rev().enumerate() {
         buf.extend_from_slice(if i == 0 { &s[skip..] } else { s });
     }
-    String::from_utf8(buf).ok()
+    Some(buf)
 }
 
 /// Exposure (`inject`/`context`) rows of `text` whose ts is at or after `since` (`YYYY-MM-DDTHH:MM:SS`, UTC),
@@ -367,8 +367,8 @@ fn window_rows(ledger: &Path, since: &str) -> String {
         (Some(CACHE_TAG), Some(o), Some(hd)) if o <= len && hd == head => Some(o),
         _ => None,
     };
-    // (new text, its ledger offset, cache lines kept from before)
-    let (text, from, kept) = match offset {
+    // (new bytes, their ledger offset, cache lines kept from before)
+    let (bytes, from, kept) = match offset {
         Some(o) => {
             let mut buf = Vec::new();
             let read = std::fs::File::open(ledger).and_then(|mut f| {
@@ -378,18 +378,20 @@ fn window_rows(ledger: &Path, since: &str) -> String {
             if read.is_err() {
                 return String::new();
             }
-            (String::from_utf8_lossy(&buf).into_owned(), o, body)
+            (buf, o, body)
         }
         None => {
             let Some(t) = tail_since(ledger, since) else {
                 return String::new();
             };
-            let from = len - t.len() as u64;
+            let from = len.saturating_sub(t.len() as u64);
             (t, from, "")
         }
     };
-    // a row still being appended (no newline yet) is read next time
-    let whole = text.rfind('\n').map_or(0, |i| i + 1);
+    // a row still being appended (no newline yet) is read next time. Offsets count raw bytes: a damaged one is
+    // replaced in the text, where it spoils its own row at most
+    let whole = bytes.iter().rposition(|&b| b == b'\n').map_or(0, |i| i + 1);
+    let text = String::from_utf8_lossy(&bytes[..whole]);
     let mut out = String::new();
     for line in kept
         .lines()
@@ -398,7 +400,7 @@ fn window_rows(ledger: &Path, since: &str) -> String {
         out.push_str(line);
         out.push('\n');
     }
-    for r in rows_in(&text[..whole], since) {
+    for r in rows_in(&text, since) {
         if let Some(l) = cache_line(&r) {
             out.push_str(&l);
             out.push('\n');
@@ -505,13 +507,13 @@ mod tests {
         ];
         std::fs::write(&ledger, rows.join("\n") + "\n").unwrap();
         let since = "2026-11-10T00:00:00";
-        let text = tail_since(&ledger, since).unwrap();
+        let text = String::from_utf8(tail_since(&ledger, since).unwrap()).unwrap();
         assert!(
             text.starts_with("{\"ts\":\"2026-11-01"),
             "lines before the newest old row are dropped"
         );
         // 64-byte steps: reading stops at the step that reaches the old row; its partial line is dropped
-        let tail = tail_since_by(&ledger, since, 64).unwrap();
+        let tail = String::from_utf8(tail_since_by(&ledger, since, 64).unwrap()).unwrap();
         assert_eq!(tail, text);
         let got = rows_in(&tail, since);
         assert_eq!(

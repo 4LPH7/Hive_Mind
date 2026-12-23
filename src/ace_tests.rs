@@ -45,9 +45,11 @@ fn test_select_drops_unrelated_bullets_keeps_two_pins() {
          ## pitfalls\n- [pit-00004] seen=1 helpful=1 harmful=0 :: Caption timing drifts when the subtitle offset is wrong\n\
          ## commands\n- [cmd-00001] seen=9 helpful=9 harmful=0 :: Write scripts to files before running them\n\
          ## conventions\n- [con-00002] seen=8 helpful=8 harmful=0 :: Keep commits small and conventional\n\
-         - [con-00005] seen=8 helpful=8 harmful=0 :: Prefer early returns over nesting\n",
+         - [con-00005] seen=8 helpful=8 harmful=0 :: Prefer early returns over nesting\n\
+         - [con-00006] seen=1 helpful=1 harmful=0 :: 設定の変更は必ず記録する\n",
     )
     .unwrap();
+    super::approve_with_lock(&vault, "global", true).unwrap();
     let ids = |task: &str| {
         super::select(
             &vault,
@@ -64,7 +66,11 @@ fn test_select_drops_unrelated_bullets_keeps_two_pins() {
         ids("fix the caption timing"),
         vec!["cmd-00001", "con-00002", "pit-00004"]
     );
-    assert_eq!(ids("").len(), 5, "no task, no filter");
+    assert_eq!(
+        ids("設定を変更したい"),
+        vec!["cmd-00001", "con-00002", "con-00006"]
+    );
+    assert_eq!(ids("").len(), 6, "no task, no filter");
     let _ = std::fs::remove_dir_all(&vault);
 }
 
@@ -98,6 +104,7 @@ fn test_select_explores_scouts_and_quorum_by_ucb() {
             + "\n",
     )
     .unwrap();
+    super::approve_with_lock(&vault, "global", true).unwrap(); // the 12 without a record
     let today = chrono::NaiveDate::from_ymd_opt(2026, 12, 1).unwrap();
     let pick = |shown: &crate::exposure::Counts| {
         super::select_at(&vault, &["global".to_string()], "", 12, today, shown)
@@ -231,8 +238,8 @@ fn test_evidence_weights_and_same_session_repeat() {
     let t = &d.tag.unwrap()[0];
     assert_eq!(
         (t.helpful, t.session.as_deref(), t.evidence.as_deref()),
-        (Some(2), None, None),
-        "trusted-only fields are dropped from deltas"
+        (Some(1), None, None),
+        "one vote whatever the number; trusted-only fields are dropped from deltas"
     );
     let native = crate::ace::parse_delta(
         r#"{"tag":[{"id":"x","helpful":1,"session":"fake","evidence":"test_pass"}]}"#,
@@ -258,7 +265,8 @@ fn test_evidence_weights_and_same_session_repeat() {
     let legacy = tag(&MetaMap::new(), "sa", "");
     assert_eq!(
         (state_of(&legacy, "pit-00001"), score(&legacy["pit-00001"])),
-        ("canonical", 1.0)
+        ("scout", 1.0),
+        "no record means unproven, and one vote does not change that"
     );
 }
 
@@ -283,14 +291,21 @@ fn test_apply_with_lock_records_scout_then_retired_without_id_reuse() {
     )
     .unwrap();
     let mf = meta_path(&crate::ace::scope_path(&vault, "demo").unwrap());
-    let m = crate::quorum::load(&mf);
+    let m = crate::quorum::load(&mf).unwrap();
     let (id, rec) = m.iter().next().unwrap();
     assert_eq!(rec.state, "scout");
     let id = id.clone();
     let tag =
         crate::ace::parse_delta(&format!(r#"{{"tag":[{{"id":"{id}","harmful":9}}]}}"#)).unwrap();
-    crate::ace::apply_with_lock(&vault, &ledger, "demo", &tag).unwrap();
-    assert_eq!(state_of(&crate::quorum::load(&mf), &id), "retired");
+    for expect in ["scout", "scout", "retired"] {
+        crate::ace::apply_with_lock(&vault, &ledger, "demo", &tag).unwrap();
+        let state = crate::quorum::load(&mf).unwrap();
+        assert_eq!(
+            state_of(&state, &id),
+            expect,
+            "one vote per delta, whatever number it gives"
+        );
+    }
     crate::ace::apply_with_lock(
         &vault,
         &ledger,
@@ -298,7 +313,7 @@ fn test_apply_with_lock_records_scout_then_retired_without_id_reuse() {
         &add("another unrelated graph cache rule"),
     )
     .unwrap();
-    let m = crate::quorum::load(&mf);
+    let m = crate::quorum::load(&mf).unwrap();
     assert_eq!(m.len(), 2, "second ADD got a fresh id: {m:?}");
     let _ = std::fs::remove_dir_all(&vault);
 }
@@ -378,7 +393,7 @@ fn test_add_checks_see_the_delta_removes() {
     )
     .unwrap();
     let ledger = vault.join("ledger.jsonl");
-    let near_dup = r#"{"remove":["str-00001"],"add":[{"section":"strategies","content":"rebuild with `hive index` before `hive_search` after every pull"}]}"#;
+    let near_dup = r#"{"remove":["str-00001"],"reason":"reworded","add":[{"section":"strategies","content":"rebuild with `hive index` before `hive_search` after every pull"}]}"#;
     let err =
         apply_with_lock(&vault, &ledger, "global", &parse_delta(near_dup).unwrap()).unwrap_err();
     assert!(
@@ -387,7 +402,7 @@ fn test_add_checks_see_the_delta_removes() {
     );
     let sha = commit_ref_in(&vault);
     let rewrite = format!(
-        r#"{{"remove":["str-00001"],"add":[{{"section":"commands","content":"run `hive index` once, then `hive_search` stays fresh","failure_ref":"{sha}"}}]}}"#
+        r#"{{"remove":["str-00001"],"reason":"reworded","add":[{{"section":"commands","content":"run `hive index` once, then `hive_search` stays fresh","failure_ref":"{sha}"}}]}}"#
     );
     apply_with_lock(&vault, &ledger, "global", &parse_delta(&rewrite).unwrap()).unwrap();
     let s = super::load(&vault, "global").unwrap();
@@ -672,7 +687,7 @@ fn test_cap_eviction_is_value_ordered_and_order_independent() {
             (name.to_string(), bs)
         })
         .collect();
-    let meta: crate::quorum::MetaMap = serde_json::from_str::<Vec<crate::quorum::Meta>>(
+    let mut meta: crate::quorum::MetaMap = serde_json::from_str::<Vec<crate::quorum::Meta>>(
         r#"[{"id":"con-00001","state":"scout","origin_session":"s","origin_agent":"a","origin_ts":5,"failure_ref":"commit:448a90f","evidence":[]},
             {"id":"con-00002","state":"quorum","origin_session":"s","origin_agent":"a","origin_ts":5,"evidence":[]}]"#,
     )
@@ -680,6 +695,11 @@ fn test_cap_eviction_is_value_ordered_and_order_independent() {
     .into_iter()
     .map(|m| (m.id.clone(), m))
     .collect();
+    for b in book.iter().flat_map(|(_, bs)| bs) {
+        let mut canonical = crate::quorum::Meta::unrecorded(&b.id);
+        canonical.state = "canonical".into();
+        meta.entry(b.id.clone()).or_insert(canonical);
+    }
     let ops = parse_delta(
         r#"{"add":[{"section":"strategies","content":"fresh rule for widget caches"}]}"#,
     )
@@ -733,9 +753,14 @@ fn test_apply_and_deduplication() {
         }]),
         tag: None,
         remove: None,
+        reason: None,
     };
 
-    apply(&mut sections, &ops).unwrap();
+    let apply = |sections: &mut HashMap<String, Vec<Bullet>>, ops| {
+        let meta = crate::quorum::MetaMap::new();
+        apply_reserving(sections, ops, &meta, &mut vec![], &mut Default::default()).unwrap()
+    };
+    apply(&mut sections, &ops);
     assert_eq!(sections["strategies"].len(), 1);
     assert_eq!(sections["strategies"][0].id, "str-00001");
 
@@ -748,8 +773,9 @@ fn test_apply_and_deduplication() {
         }]),
         tag: None,
         remove: None,
+        reason: None,
     };
-    apply(&mut sections, &dup_ops).unwrap();
+    apply(&mut sections, &dup_ops);
     assert_eq!(sections["strategies"].len(), 1);
     assert_eq!(sections["strategies"][0].seen, 2);
     assert_eq!(sections["strategies"][0].helpful, 0);

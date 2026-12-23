@@ -65,7 +65,7 @@ fn old_range(header: &str) -> Option<(usize, usize)> {
 }
 
 /// Old-side hunks of a `git diff -U0 --src-prefix=a/ --dst-prefix=b/` text, and the files it adds.
-/// ponytail: paths git quotes with octal escapes (non-ASCII names) are kept as quoted and match nothing.
+/// ponytail: git still quotes a path with a quote, backslash or control character; such a file matches nothing.
 pub fn parse_diff(diff: &str) -> (Vec<Hunk>, Vec<String>) {
     let mut hunks = Vec::new();
     let mut new_files = Vec::new();
@@ -101,37 +101,14 @@ pub fn parse_diff(diff: &str) -> (Vec<Hunk>, Vec<String>) {
     (hunks, new_files)
 }
 
-/// `git cat-file --batch` output for `paths`, in order: `<oid> <type> <size>\n<bytes>\n` per object, or a
-/// `<request> missing|ambiguous` line. Blobs over MAX_SOURCE_BYTES are skipped.
+/// `git cat-file --batch` output for `paths`, in order, as text. Blobs over MAX_SOURCE_BYTES are skipped.
 fn parse_batch(out: &[u8], paths: &[&str]) -> HashMap<String, String> {
-    let mut map = HashMap::new();
-    let mut pos = 0;
-    for path in paths {
-        let Some(nl) = out[pos.min(out.len())..].iter().position(|&b| b == b'\n') else {
-            break;
-        };
-        let header = String::from_utf8_lossy(&out[pos..pos + nl]).into_owned();
-        pos += nl + 1;
-        if header.ends_with(" missing") || header.ends_with(" ambiguous") {
-            continue;
-        }
-        let mut parts = header.rsplitn(3, ' ');
-        let (Some(size), Some(kind)) = (parts.next(), parts.next()) else {
-            break;
-        };
-        let Ok(size) = size.parse::<usize>() else {
-            break;
-        };
-        let end = (pos + size).min(out.len());
-        if kind == "blob" && size <= MAX_SOURCE_BYTES {
-            map.insert(
-                (*path).to_string(),
-                String::from_utf8_lossy(&out[pos..end]).into_owned(),
-            );
-        }
-        pos = end + 1;
-    }
-    map
+    let blobs = paths.iter().zip(crate::git_read::batch(out));
+    blobs
+        .filter_map(|(path, blob)| Some((path.to_string(), blob?)))
+        .filter(|(_, blob)| blob.len() <= MAX_SOURCE_BYTES)
+        .map(|(path, blob)| (path, String::from_utf8_lossy(&blob).into_owned()))
+        .collect()
 }
 
 /// Reads the diff against `base`, the untracked files and the old text of every changed file (one

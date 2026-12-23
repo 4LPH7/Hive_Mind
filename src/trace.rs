@@ -1,9 +1,11 @@
 //! Stigmergic trace layer (v2.6.0, TRACE-01/02). Agents leave short, decaying signals in the disposable
 //! `hive.sqlite` instead of messaging each other: strength halves every `half_life_h` hours, faint traces
-//! are hidden, old ones purged. Canonical Markdown is never touched.
+//! are hidden, old ones purged. Canonical Markdown is never touched. A trace someone left by hand is in the ledger
+//! too (`keep`), so a new index gets it back.
 
 use rusqlite::{params, Connection, OptionalExtension, Transaction, TransactionBehavior};
 use std::io::Write;
+use std::path::Path;
 
 /// Kinds and half-lives in hours. `ACTIVE_LEASE` waits for evidence of concurrent edits (TRACE-06).
 pub const KINDS: [(&str, f64); 3] = [("DEAD_END", 24.0), ("RECENT_FIX", 48.0), ("HOT_FILE", 12.0)];
@@ -37,6 +39,13 @@ pub fn strength(w0: f64, created_at: i64, now: i64, half_life_h: f64) -> f64 {
 }
 
 pub fn ensure_table(conn: &Connection) -> Result<(), String> {
+    let known: bool = conn
+        .query_row(
+            "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE name = 'traces')",
+            [],
+            |r| r.get(0),
+        )
+        .map_err(|e| e.to_string())?;
     // Legacy trace_sessions lacked the finding, agent and time. It cannot prove agreement.
     conn.execute_batch(
         "CREATE TABLE IF NOT EXISTS traces(id INTEGER PRIMARY KEY AUTOINCREMENT, project TEXT NOT NULL,
@@ -47,7 +56,50 @@ pub fn ensure_table(conn: &Connection) -> Result<(), String> {
             agent TEXT NOT NULL, created_at INTEGER NOT NULL, summary TEXT NOT NULL,
             PRIMARY KEY(trace_id, session_id));",
     )
-    .map_err(|e| e.to_string())
+    .map_err(|e| e.to_string())?;
+    // only the index that the ledger belongs to: any other file (a test's, a copy) starts empty
+    let cfg = crate::common::active_config();
+    let real = |p: &Path| p.canonicalize().ok();
+    let own = conn.path().and_then(|p| real(Path::new(p)));
+    if !known && own.is_some() && own == real(&cfg.db) {
+        restore(conn, &cfg.ledger, chrono::Utc::now().timestamp());
+    }
+    Ok(())
+}
+
+/// The ledger event of a kept trace.
+const KEPT: &str = "trace";
+
+/// Writes a trace to the ledger, from where `restore` brings it back when the index is gone.
+pub fn keep(ledger: &Path, project: &str, kind: &str, target: &str, summary: &str) -> bool {
+    let what = [kind.to_string(), target.to_string()];
+    crate::ledger::record(ledger, KEPT, project, summary, &what, &[], 0.0, None, None)
+}
+
+/// Adds the traces the ledger kept that are not too old, each at its own time and for its own session.
+fn restore(conn: &Connection, ledger: &Path, now: i64) {
+    let since = chrono::DateTime::from_timestamp(now - PURGE_AFTER_SECS, 0).unwrap_or_default();
+    let recent =
+        crate::exposure::tail_since(ledger, &since.format("%Y-%m-%dT%H:%M:%S").to_string());
+    for line in String::from_utf8_lossy(&recent.unwrap_or_default()).lines() {
+        let Ok(e) = serde_json::from_str::<crate::ledger::LedgerEntry>(line) else {
+            continue;
+        };
+        let (KEPT, [kind, target], Some(at)) = (
+            e.event.as_str(),
+            e.hits.as_slice(),
+            crate::ledger::row_unix_ts(&e),
+        ) else {
+            continue;
+        };
+        if at < now - PURGE_AFTER_SECS {
+            continue;
+        }
+        let (by, of) = (&e.agent, &e.session_id);
+        if let Err(e) = add(conn, &e.project, kind, target, &e.query, by, of, at) {
+            eprintln!("hive: a trace could not be brought back from the ledger: {e}");
+        }
+    }
 }
 
 /// A session can reinforce a finding once. HOT_FILE tracks activity on the target itself.
@@ -145,7 +197,7 @@ pub fn propose(
     project: &str,
     now: i64,
 ) -> Result<Vec<std::path::PathBuf>, String> {
-    let rules = crate::policy::load_rules(vault);
+    let rules = crate::policy::load_rules(vault)?;
     let mut written = Vec::new();
     let items = visible_traces(&rules, active(conn, project, now)?);
     let mut stmt = conn
@@ -176,8 +228,7 @@ pub fn propose(
         for witness in witnesses {
             let (session, agent, at) = witness.map_err(|e| e.to_string())?;
             if !crate::policy::is_quarantined(&rules, &session, &agent, at) {
-                if crate::lint::ALLOWED_AGENT.contains(&agent.as_str())
-                    && (author.is_none() || session == t.session_id)
+                if crate::clients::is_agent(&agent) && (author.is_none() || session == t.session_id)
                 {
                     author = Some(agent);
                 }

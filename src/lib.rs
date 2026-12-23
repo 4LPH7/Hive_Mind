@@ -6,6 +6,7 @@ pub mod ace;
 pub mod artifact;
 pub mod bench;
 pub mod chunk;
+pub mod clients;
 pub mod codex;
 pub mod common;
 pub mod eval;
@@ -35,7 +36,7 @@ pub mod scoring;
 pub mod secrets;
 #[cfg(feature = "semantic")]
 pub mod semantic;
-pub mod skill;
 pub mod snapshot;
 pub mod tokens;
 pub mod trace;
+pub mod vault_files;

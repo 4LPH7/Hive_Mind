@@ -59,43 +59,129 @@ fn never_drop(heading: &str) -> bool {
     MEMORY_NEVER_DROP.iter().any(|p| h.starts_with(p))
 }
 
-/// The H2 blocks of `body`, MEMORY_PRIORITY ones first and the rest in source order, minus as many
-/// lowest-priority whole blocks as it takes for `render(kept)` to fit `allow` tokens. MEMORY_NEVER_DROP
-/// blocks always stay, so the result can exceed `allow` when they alone do. Dropped headings are listed in
-/// a last `[dropped: ...]` line of the kept text; `render` adds the parts that are never cut.
+/// Fewer lines of a cut block than this say nothing: the heading and one line.
+const MIN_CUT_LINES: usize = 3;
+
+/// The H2 blocks of `body`, MEMORY_PRIORITY ones first and the rest in source order, minus as much from the end as it
+/// takes for `render(kept)` to fit `allow` tokens: whole blocks, lowest priority first, and the last one to go is cut
+/// at a line when part of it still fits. MEMORY_NEVER_DROP blocks always stay whole, so the result can exceed `allow`
+/// when they alone do. A `[cut: ...]` line ends a cut block and a last `[dropped: ...]` line names the missing ones;
+/// `render` adds the parts that are never cut.
 pub fn fit_blocks(body: &str, allow: usize, render: impl Fn(&str) -> String) -> String {
     let mut blocks = split_h2(body);
     blocks.sort_by_key(|(h, _)| memory_rank(h)); // stable: source order within a rank
-    let mut kept = vec![true; blocks.len()];
-    // Drop candidates, lowest priority first.
-    let mut drop_order = (0..blocks.len())
-        .rev()
-        .filter(|&i| !never_drop(&blocks[i].0));
-    loop {
-        let mut text: String = blocks
-            .iter()
-            .zip(&kept)
-            .filter(|(_, k)| **k)
-            .map(|((_, t), _)| t.as_str())
-            .collect();
-        let dropped: Vec<&str> = blocks
-            .iter()
-            .zip(&kept)
-            .filter(|(_, k)| !**k)
-            .map(|((h, _), _)| if h.is_empty() { "(intro)" } else { h.as_str() })
-            .collect();
+    let blocks: Vec<(&str, Vec<&str>)> = blocks
+        .iter()
+        .map(|(h, text)| {
+            let name = if h.is_empty() { "(intro)" } else { h.as_str() };
+            (name, text.lines().collect())
+        })
+        .collect();
+    let show = |keep: &[usize]| {
+        let (mut text, mut dropped) = (String::new(), Vec::new());
+        for ((name, lines), &n) in blocks.iter().zip(keep) {
+            if n == 0 {
+                dropped.push(*name);
+                continue;
+            }
+            for line in &lines[..n] {
+                text.push_str(line);
+                text.push('\n');
+            }
+            if n < lines.len() {
+                text.push_str(&format!(
+                    "[cut: {} more lines of {name}]\n",
+                    lines.len() - n
+                ));
+            }
+        }
         if !dropped.is_empty() {
             text.push_str(&format!("[dropped: {}]\n", dropped.join(", ")));
         }
-        let out = render(&text);
-        if est_tokens(&out) <= allow {
-            return out;
+        render(&text)
+    };
+    // lines kept of each block; block i is only touched once everything after it is gone
+    let mut keep: Vec<usize> = blocks.iter().map(|(_, lines)| lines.len()).collect();
+    for i in (0..blocks.len()).rev() {
+        if never_drop(blocks[i].0) {
+            continue;
         }
-        match drop_order.next() {
-            Some(i) => kept[i] = false,
-            None => return out,
+        let whole = show(&keep);
+        if est_tokens(&whole) <= allow {
+            return whole;
+        }
+        let (mut fits, mut over) = (0, keep[i]);
+        while over - fits > 1 {
+            keep[i] = (fits + over) / 2;
+            if est_tokens(&show(&keep)) <= allow {
+                fits = keep[i];
+            } else {
+                over = keep[i];
+            }
+        }
+        keep[i] = if fits >= MIN_CUT_LINES { fits } else { 0 };
+    }
+    show(&keep)
+}
+
+/// `- 0007 Title` for an ADR; a title that already starts with its id is not prefixed twice.
+pub(crate) fn adr_line(path: &str, title: &str) -> String {
+    let id = adr_id(path);
+    let rest = title
+        .strip_prefix(id)
+        .map(|r| r.trim_start_matches([' ', '-', ':', '.']))
+        .unwrap_or(title);
+    format!("- {id} {rest}")
+}
+
+const MAX_ADR_LINES: usize = 20;
+
+/// The ADRs still in force, at most the newest MAX_ADR_LINES: a replaced decision must not read as current, and a
+/// long list pushed the project memory out of the budget. `rows` are (path, title, status, updated) by path.
+pub(crate) fn adr_list(rows: &[(String, String, String, String)]) -> String {
+    let live: Vec<_> = rows
+        .iter()
+        .filter(|r| !matches!(r.2.as_str(), "superseded" | "archived"))
+        .collect();
+    let older = live.len().saturating_sub(MAX_ADR_LINES);
+    let mut lines: Vec<String> = live[older..].iter().map(|r| adr_line(&r.0, &r.1)).collect();
+    if older > 0 {
+        lines.push(format!(
+            "({older} older ADRs not listed; hive_search finds them)"
+        ));
+    }
+    lines.join("\n")
+}
+
+/// `0007` for `projects/x/adrs/0007-some-title.md`; the file stem when it has no leading number.
+fn adr_id(path: &str) -> &str {
+    let stem = std::path::Path::new(path)
+        .file_stem()
+        .and_then(|s| s.to_str())
+        .unwrap_or(path);
+    stem.split('-').next().unwrap_or(stem)
+}
+
+/// The block that opens a context pack with parts missing: `(part, why)`, parts with the same reason together. Never
+/// cut, because an agent takes a part that is silently absent for "nothing is known".
+pub fn missing_note(missing: &[(&str, String)]) -> String {
+    let mut reasons: Vec<(&str, Vec<&str>)> = Vec::new();
+    for (part, why) in missing {
+        match reasons.iter_mut().find(|(w, _)| w == why) {
+            Some((_, parts)) => parts.push(part),
+            None => reasons.push((why, vec![part])),
         }
     }
+    if reasons.is_empty() {
+        return String::new();
+    }
+    let lines = reasons
+        .iter()
+        .map(|(why, parts)| format!("\n> - {}: {why}", parts.join(", ")));
+    format!(
+        "> [!WARNING] Missing from this context:{}",
+        lines.collect::<String>()
+    )
 }
 
 /// Tokens for the memory section: at least its weight share of `budget`, and everything the non-empty
@@ -108,7 +194,8 @@ pub fn memory_allowance(budget: usize, others: &[Section]) -> usize {
     let w_mem = default_section_weight("memory");
     let w_sum = w_mem + active.iter().map(|s| s.weight).sum::<f64>();
     let share = (budget as f64 * w_mem / w_sum).floor() as usize;
-    let rest: usize = active.iter().map(|s| est_tokens(s.text)).sum();
+    // each with the blank line before it
+    let rest: usize = active.iter().map(|s| est_tokens(s.text) + 1).sum();
     share.max(budget.saturating_sub(rest))
 }
 

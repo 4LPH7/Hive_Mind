@@ -2,7 +2,13 @@ name: tests
 
 on:
   push:
+    branches: ["**"] # a tag runs these through release.yml
   pull_request:
+  workflow_call:
+
+# Nothing here writes to the repository. Actions are pinned to a commit, because a tag can be moved to other code.
+permissions:
+  contents: read
 
 # Test commands run through scripts/testcache.py. Its results (.git/hive-testcache.json) are cached per job
 # and commit, so a re-run or a second push of an already-tested commit reuses the passing result instead of
@@ -11,9 +17,32 @@ env:
   TESTCACHE_FORCE: ""
 
 jobs:
+  checks:
+    name: format and audit
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install stable --profile minimal --no-self-update --component rustfmt
+      - run: cargo fmt --check
+      - name: Cache cargo-audit
+        id: cargo-audit-cache
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cargo/bin/cargo-audit
+          key: cargo-audit-0.23.0-${{ runner.os }}
+      - name: Install cargo-audit (pinned, locked)
+        if: steps.cargo-audit-cache.outputs.cache-hit != 'true'
+        run: cargo install cargo-audit --version 0.23.0 --locked
+      - name: Audit dependencies (RustSec)
+        run: cargo audit
+
   rust-arch:
     name: rust (archlinux)
     runs-on: ubuntu-latest
+    timeout-minutes: 45
     container:
       image: archlinux:base-devel
     steps:
@@ -21,81 +50,87 @@ jobs:
         run: |
           pacman -Sy --noconfirm archlinux-keyring
           pacman -Syu --noconfirm --needed git rust python
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - name: Configure safe directory
         run: git config --global --add safe.directory "$GITHUB_WORKSPACE"
-      - uses: actions/cache@v4
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: .git/hive-testcache.json
           key: testcache-${{ github.job }}-${{ github.sha }}
       - name: Run cargo clippy (unix cfg paths are linted only here)
-        run: python scripts/testcache.py run $TESTCACHE_FORCE -- cargo clippy --all-targets -- -D warnings
+        run: python scripts/testcache.py run $TESTCACHE_FORCE -- cargo clippy --locked --all-targets -- -D warnings
       - name: Run Rust unit and integration tests
-        run: python scripts/testcache.py run $TESTCACHE_FORCE -- cargo test --verbose
+        run: python scripts/testcache.py run $TESTCACHE_FORCE -- cargo test --locked --verbose
       - name: Build release binary
-        run: cargo build --release
+        run: cargo build --release --locked
+      - name: Session start stays under 5 ms (a claim about the release build, so no other run compiles this test)
+        run: cargo test --release --locked --lib select_on_10k_row_ledger_is_fast -- --nocapture
       - name: Launcher smoke test (Python entry points run the binary)
         run: |
           python -I hive.py --version | grep -F "+$(git rev-parse --short=8 HEAD)"
           python -I ace.py hook-stop < /dev/null
-      - name: Polish skill tests (slop gate)
-        run: |
-          python -I skills/polish/tests/test_slopcheck.py
-          python -I skills/polish/tests/test_uiux.py
 
   # Cargo.toml's rust-version is a promise: check it on exactly that toolchain, with the locked dependencies.
   msrv:
     name: rust (msrv 1.89)
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     steps:
-      - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@1.89
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install 1.89 --profile minimal --no-self-update
       - name: Check default build on the declared rust-version
-        run: cargo check --locked --all-targets
+        run: cargo +1.89 check --locked --all-targets
 
   # --features semantic (ADR 0010) is otherwise never built; build.rs downloads the pinned model once.
   semantic:
     name: rust (semantic feature)
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     steps:
-      - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@1.89
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install 1.89 --profile minimal --no-self-update
       - name: Test with the semantic feature
-        run: cargo test --locked --features semantic
+        run: cargo +1.89 test --locked --features semantic
 
   rust-windows:
     name: rust (windows)
     runs-on: windows-latest
+    timeout-minutes: 45
     steps:
-      - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          components: clippy, rustfmt
-      - uses: actions/cache@v4
+          persist-credentials: false
+      - run: rustup toolchain install stable --profile minimal --no-self-update --component clippy
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: .git/hive-testcache.json
           key: testcache-${{ github.job }}-${{ github.sha }}
-      - name: Run cargo fmt check
-        run: cargo fmt --check
       - name: Run cargo clippy
         run: python scripts/testcache.py run $env:TESTCACHE_FORCE -- cargo clippy --locked --all-targets --all-features -- -D warnings
       - name: Run Rust unit and integration tests
-        run: python scripts/testcache.py run $env:TESTCACHE_FORCE -- cargo test --verbose
-      # taiki-e/install-action needs `unzip`, which the windows-latest bash no longer has (2026-12-15:
-      # "unzip: command not found"); build the pinned release from crates.io with its lockfile instead.
-      - name: Cache cargo-audit
-        id: cargo-audit-cache
-        uses: actions/cache@v4
-        with:
-          path: ~\.cargo\bin\cargo-audit.exe
-          key: cargo-audit-0.23.0-${{ runner.os }}
-      - name: Install cargo-audit (pinned, locked)
-        if: steps.cargo-audit-cache.outputs.cache-hit != 'true'
-        run: cargo install cargo-audit --version 0.23.0 --locked
-      - name: Audit dependencies (RustSec)
-        run: cargo audit
+        run: python scripts/testcache.py run $env:TESTCACHE_FORCE -- cargo test --locked --verbose
       - name: Build release binary
-        run: cargo build --release
+        run: cargo build --release --locked
+      - name: Installer test (wizard, command line, uninstall; in a temp folder)
+        run: node scripts/test-setup.cjs target/release/hive.exe
       - name: Launcher smoke test
         shell: bash
         run: python -I hive.py --version | grep -F "+$(git rev-parse --short=8 HEAD)"
+
+  rust-macos:
+    name: rust (macos)
+    runs-on: macos-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install stable --profile minimal --no-self-update
+      - name: Run Rust unit and integration tests
+        run: cargo test --locked --verbose

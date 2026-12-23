@@ -4,7 +4,9 @@ use crate::common::{
 };
 use crate::graph::{fmt_node, repo_dir, Graph};
 use crate::index::{parse_note, Index};
-use crate::packer::{default_section_weight, pack, Section};
+#[cfg(test)]
+use crate::packer::adr_line;
+use crate::packer::{adr_list, default_section_weight, missing_note, pack, Section};
 use serde_json::Value;
 use std::collections::{HashMap, HashSet};
 use std::fs;
@@ -69,11 +71,7 @@ pub fn graph_freshness(dir: &Path, g: &Graph) -> String {
         if let Ok(val) = serde_json::from_str::<HashMap<String, Value>>(&manifest_text) {
             let changed = changed_files(dir, &val);
             if changed.is_empty() {
-                let commit_short = if g.commit.len() >= 8 {
-                    &g.commit[..8]
-                } else {
-                    &g.commit
-                };
+                let commit_short = g.commit.get(..8).unwrap_or(&g.commit);
                 return format!(
                     "graph current (no tracked file changed since build at {})",
                     if commit_short.is_empty() {
@@ -105,11 +103,7 @@ pub fn graph_freshness(dir: &Path, g: &Graph) -> String {
             }
         }
     }
-    let commit_short = if g.commit.len() >= 8 {
-        &g.commit[..8]
-    } else {
-        &g.commit
-    };
+    let commit_short = g.commit.get(..8).unwrap_or(&g.commit);
     format!("graph built at {}", commit_short)
 }
 
@@ -332,10 +326,18 @@ pub fn tool_context(
         return Ok(view);
     }
 
+    // nobody can tell what is quarantined when its rules cannot be read: an error, not a pack
+    let rules = crate::policy::load_rules(&idx.vault)?;
+    // parts an agent would otherwise take for "nothing is known", with the reason
+    let mut missing: Vec<(&str, String)> = Vec::new();
+
     // 1. Memory parts that are never cut: active-work row and the compact ADR list
-    let active_work_text = idx.note("_meta/active-work.md");
+    let active_work_text = idx.note("_meta/active-work.md").unwrap_or_else(|e| {
+        missing.push(("active work", e));
+        None
+    });
     let mut active_row = String::new();
-    for line in active_work_text.lines() {
+    for line in active_work_text.unwrap_or_default().lines() {
         if line.starts_with('|') {
             let cells: Vec<&str> = line.split('|').map(|c| c.trim()).collect();
             if cells.len() > 1 && active_work_cell_matches(cells[1], &slug) {
@@ -353,24 +355,29 @@ pub fn tool_context(
             frame_vault_text("_meta/active-work.md", &active_row)
         )
     };
-    let adr_part = match idx.by_project(&slug, "adr") {
-        Ok(adrs) if !adrs.is_empty() => {
-            let adr_lines: Vec<String> = adrs
-                .into_iter()
-                .map(|(p, t, _, _)| adr_line(&p, &t))
-                .collect();
+    let adrs = idx.by_project(&slug, "adr").map(|rows| adr_list(&rows));
+    let adr_part = match adrs {
+        Ok(list) if list.is_empty() => String::new(),
+        Ok(list) => {
             let origin = format!("projects/{slug}/adrs");
-            format!(
-                "## ADRs\n{}",
-                frame_vault_text(&origin, &adr_lines.join("\n"))
-            )
+            format!("## ADRs\n{}", frame_vault_text(&origin, &list))
         }
-        _ => String::new(),
+        Err(e) => {
+            missing.push(("ADRs", e));
+            String::new()
+        }
     };
 
     // If even the most generous allowance overflows, only protected memory can be returned.
     let mem_rel = format!("projects/{slug}/_memory.md");
-    let memory_text = idx.note(&mem_rel);
+    let (memory_text, none) = match idx.note(&mem_rel) {
+        Ok(Some(text)) if !text.is_empty() => (text, String::new()),
+        Ok(_) => {
+            let how = crate::note::missing_memory(&idx.vault, &slug);
+            (String::new(), how)
+        }
+        Err(e) => (String::new(), format!("(not shown: {e})")),
+    };
     let (meta, _, body) = parse_note(&memory_text);
     let age = note_age(meta.get("updated").map(|s| s.as_str()).unwrap_or(""));
     let join = |parts: &[&str]| {
@@ -383,9 +390,7 @@ pub fn tool_context(
     };
     let memory = |allow| {
         if memory_text.is_empty() {
-            let none =
-                format!("## {mem_rel}\n(none yet: create it from templates/project-memory.md)");
-            return join(&[&active_part, &none, &adr_part]);
+            return join(&[&active_part, &format!("## {mem_rel}\n{none}"), &adr_part]);
         }
         crate::packer::fit_blocks(&body, allow, |kept| {
             let framed = crate::common::frame_untrusted(&mem_rel, &meta, kept);
@@ -396,7 +401,14 @@ pub fn tool_context(
     let mut memory_section = memory(budget);
     let mut used = est_tokens(&memory_section);
     if used > budget {
-        return Ok(memory_section);
+        missing.push((
+            "lessons, live traces, notes for this task, code graph",
+            format!(
+                "the memory below takes {used} of {budget} tokens by itself; ask again with budget {}",
+                (used / 500 + 3) * 500
+            ),
+        ));
+        return Ok(join(&[&missing_note(&missing), &memory_section]));
     }
 
     // The same task vocabulary reaches lessons, live signals and sealed session notes.
@@ -413,19 +425,27 @@ pub fn tool_context(
         crate::ace::INJECT_LIMIT,
     );
     let playbook_section = playbook_part(&rows);
+    let unread = crate::ace::left_out(&idx.vault, &scopes);
+    missing.extend(unread.into_iter().map(|e| ("lessons", e)));
 
     // 3. Task notes & code graph
     let mut task_notes_section = String::new();
     let mut code_graph_section = String::new();
 
     if !task.is_empty() {
-        if let Ok(hits) = crate::fusion::search_multi(idx, task, rewrites, &slug, 6, "project") {
+        let found = crate::fusion::search_multi(idx, task, rewrites, &slug, 6, "project");
+        if let Err(e) = &found {
+            missing.push(("notes for this task", e.clone()));
+        }
+        if let Ok(hits) = found {
             let filtered: Vec<_> = hits
                 .into_iter()
                 .filter(|h| {
-                    // Session notes enter only via the integrity and status checks below.
+                    // Session notes enter only via the integrity and status checks below, lessons only via
+                    // the playbook section, which labels unverified ones.
                     !h.path.starts_with("codices/")
                         && !h.path.ends_with("/_memory.md")
+                        && !crate::policy::is_playbook(&h.path)
                         && (h.project == slug || h.project.is_empty() || h.project == "global")
                 })
                 .collect();
@@ -434,10 +454,11 @@ pub fn tool_context(
                     .into_iter()
                     .map(|h| {
                         format!(
-                            "- {} ({}, age {}): {}",
+                            "- {} ({}, age {}{}): {}",
                             h.path,
                             h.agent,
                             note_age(&h.updated),
+                            unreviewed(&h.path),
                             h.snippet
                         )
                     })
@@ -458,17 +479,17 @@ pub fn tool_context(
         .unwrap_or(0);
     let traces_section = match crate::trace::active(&idx.conn, &slug, now) {
         // GOV-02: quarantined traces never reach agents
-        Ok(items) => crate::trace::context_section(
-            &crate::trace::visible_traces(&crate::governance::load_rules(&idx.vault), items),
-            &focus,
-        ),
+        Ok(items) => {
+            let visible = crate::trace::visible_traces(&rules, items);
+            crate::trace::context_section(&visible, &focus)
+        }
         Err(e) => {
-            eprintln!("hive: traces skipped: {e}");
+            missing.push(("live traces", e));
             String::new()
         }
     };
     // CODEX-03: codex dead ends / open threads share the traces slice
-    let codex_notes = crate::codex::context_section(&idx.vault, &slug, &focus);
+    let codex_notes = crate::codex::context_section(&idx.vault, &slug, &focus)?;
     let traces_section = [
         frame_section(&traces_section, "trace log"),
         frame_section(&codex_notes, &format!("codices/{slug}")),
@@ -501,6 +522,8 @@ pub fn tool_context(
         },
     ];
 
+    let missing = missing_note(&missing);
+    let budget = budget.saturating_sub(est_tokens(&missing));
     let allow = crate::packer::memory_allowance(budget, &others);
     if used > allow {
         memory_section = memory(allow);
@@ -521,7 +544,7 @@ pub fn tool_context(
             None,
         );
     }
-    Ok(join(&[&memory_section, &rest]))
+    Ok(join(&[&missing, &memory_section, &rest]))
 }
 
 /// Only complete lessons in the leading playbook count. Other vault sections can mention the same ids.
@@ -602,6 +625,12 @@ pub fn resolve_repo_graph(slug: &str) -> Option<RepoGraph> {
 /// 1-based line of the first body line (after any frontmatter) holding a word that starts with a query
 /// content word; 1 when none does. A display locator only: it never affects ranking.
 pub fn hit_line(text: &str, query: &str) -> usize {
+    let pieces: HashSet<String> = crate::tokens::grams(query).into_iter().collect();
+    if !pieces.is_empty() {
+        if let Some((i, _)) = crate::tokens::best_part(text, &pieces) {
+            return i + 1;
+        }
+    }
     let all = crate::tokens::alnum_words(query, 2);
     let content: Vec<&String> = all
         .iter()
@@ -634,129 +663,26 @@ pub fn hit_line(text: &str, query: &str) -> usize {
         .map_or(1, |(i, _)| i + 1)
 }
 
+/// What a row adds about a note in `inbox/`: agents and tools put notes there, and the user has not filed it yet.
+pub fn unreviewed(path: &str) -> &'static str {
+    match path.starts_with("inbox/") {
+        true => ", unreviewed",
+        false => "",
+    }
+}
+
 /// hive_search concise rows: `- path:line (type) title`.
 pub fn search_concise(idx: &Index, hits: &[crate::index::Hit], query: &str) -> String {
     hits.iter()
         .map(|h| {
             let title: String = h.title.chars().take(80).collect();
-            let line = hit_line(&idx.note(&h.path), query);
-            format!("- {}:{} ({}) {}", h.path, line, h.r#type, title)
+            let text = idx.note(&h.path).ok().flatten().unwrap_or_default();
+            let line = hit_line(&text, query);
+            let mark = unreviewed(&h.path);
+            format!("- {}:{} ({}{mark}) {}", h.path, line, h.r#type, title)
         })
         .collect::<Vec<_>>()
         .join("\n")
-}
-
-/// `- 0007 Title` for an ADR; a title that already starts with its id is not prefixed twice.
-fn adr_line(path: &str, title: &str) -> String {
-    let id = adr_id(path);
-    let rest = title
-        .strip_prefix(id)
-        .map(|r| r.trim_start_matches([' ', '-', ':', '.']))
-        .unwrap_or(title);
-    format!("- {id} {rest}")
-}
-
-/// `0007` for `projects/x/adrs/0007-some-title.md`; the file stem when it has no leading number.
-fn adr_id(path: &str) -> &str {
-    let stem = Path::new(path)
-        .file_stem()
-        .and_then(|s| s.to_str())
-        .unwrap_or(path);
-    stem.split('-').next().unwrap_or(stem)
-}
-
-/// Fixed install hint: the untrusted task is never interpolated into a command line.
-const REMOTE_INSTALL_HINT: &str =
-    "hive does not install remote skills: review a candidate's source, then install it yourself";
-/// Why `--auto-install true` installs nothing (security review of 2.11.2): the pinned skills CLI ignores
-/// `--dest`, so `skills add` would write into the agents' skill folders before hive could audit anything.
-const INSTALL_REFUSED: &str =
-    "--auto-install true is refused: the pinned skills CLI ignores --dest, \
-    so hive cannot audit a skill before it is written";
-
-/// Top remote candidates and the install hint. The task is not echoed back.
-fn remote_candidates_text(candidates: &[crate::skill::RemoteSkillCandidate]) -> String {
-    let mut lines = vec!["No matching local skill. Top remote candidates:".to_string()];
-    for c in candidates.iter().take(3) {
-        lines.push(format!(
-            "- `{}` ({} stars): {}",
-            c.package_name, c.stars, c.description
-        ));
-    }
-    lines.push(format!("\n{REMOTE_INSTALL_HINT}"));
-    lines.join("\n")
-}
-
-pub fn tool_skill(task: &str, auto_install: bool, scope: &str) -> Result<String, String> {
-    let t0 = std::time::Instant::now();
-    let task_str = task.trim();
-    if task_str.is_empty() {
-        return Ok("task description cannot be empty".to_string());
-    }
-
-    let skills = crate::skill::scan_skills(None);
-    let match_res = crate::skill::match_skill(task_str, &skills, 0.65);
-    let dur_ms = t0.elapsed().as_secs_f64() * 1000.0;
-
-    if match_res.is_match {
-        if let Some(s) = match_res.skill {
-            let p = Path::new(&s.path);
-            let ctx = crate::skill::load_skill_context(p);
-            let _ = crate::ledger::record(
-                &crate::ledger::default_ledger_path(),
-                "skill",
-                &s.name,
-                task_str,
-                std::slice::from_ref(&s.path),
-                &[],
-                dur_ms,
-                None,
-                None,
-            );
-            return Ok(ctx);
-        }
-    }
-
-    if scope == "all" {
-        let candidates = crate::skill::find_remote_skills(task_str);
-        if !candidates.is_empty() {
-            let dur_ms = t0.elapsed().as_secs_f64() * 1000.0;
-            let _ = crate::ledger::record(
-                &crate::ledger::default_ledger_path(),
-                "skill",
-                "",
-                task_str,
-                &[],
-                &[],
-                dur_ms,
-                None,
-                None,
-            );
-            let text = remote_candidates_text(&candidates);
-            return Ok(if auto_install {
-                format!("{text}\n{INSTALL_REFUSED}")
-            } else {
-                text
-            });
-        }
-    }
-
-    let dur_ms = t0.elapsed().as_secs_f64() * 1000.0;
-    let _ = crate::ledger::record(
-        &crate::ledger::default_ledger_path(),
-        "skill",
-        "",
-        task_str,
-        &[],
-        &[],
-        dur_ms,
-        None,
-        None,
-    );
-    Ok(format!(
-        "no local or remote skills found matching task: {:?}",
-        task_str
-    ))
 }
 
 #[cfg(test)]

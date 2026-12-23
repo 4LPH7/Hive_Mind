@@ -1,5 +1,12 @@
 use super::*;
 
+/// The record of a lesson that was approved by hand: canonical without evidence.
+fn approved(id: &str) -> (String, Meta) {
+    let mut rec = Meta::unrecorded(id);
+    rec.state = "canonical".into();
+    (id.to_string(), rec)
+}
+
 /// ADR 0011 decision 6: counts start at the latest of deploy marker, origin and timestamped evidence;
 /// only canonical bullets with >= 10 exposures since then drop, to quorum; new evidence promotes again.
 #[test]
@@ -21,13 +28,9 @@ fn test_demote_stale_counts_from_deploy_or_last_evidence() {
             .and_utc()
             .timestamp()
     };
-    let mut meta = MetaMap::new();
-    let mut fresh = Meta::legacy("str-00002");
-    fresh.evidence = vec![ev("s1", None), ev("s2", Some(day(5)))];
-    meta.insert("str-00002".into(), fresh);
-    let mut scout = Meta::legacy("str-00003");
-    scout.state = "scout".into();
-    meta.insert("str-00003".into(), scout);
+    let mut meta = MetaMap::from(["str-00001", "str-00002", "str-00004"].map(approved));
+    meta.get_mut("str-00002").unwrap().evidence = vec![ev("s1", None), ev("s2", Some(day(5)))];
+    meta.insert("str-00003".into(), Meta::unrecorded("str-00003"));
     assert_eq!(
         stale_since(None, epoch),
         epoch,
@@ -199,7 +202,7 @@ fn test_challenger_needs_incumbent_plus_one_then_displaces() {
         vec!["a".to_string(), "b".to_string()],
     )];
     let meta = reconcile(
-        &MetaMap::new(),
+        &MetaMap::from([approved("pit-00001")]),
         &["cmd-00002".into()],
         &[],
         "sa",
@@ -239,6 +242,8 @@ fn test_challenger_needs_incumbent_plus_one_then_displaces() {
         text.contains("- `pit-00001` (quorum, 0) vs `cmd-00002` (canonical, 3): a, b"),
         "{text}"
     );
+    let mut m2 = m2;
+    m2.extend(["pit-00003", "cmd-00004"].map(approved));
     let mut mixed = pairs.clone();
     mixed.push(("pit-00003".into(), "cmd-00004".into(), vec!["x".into()]));
     write_report(&p, "demo", &mixed, &m2, "2026-11-25").unwrap();
@@ -263,14 +268,31 @@ fn test_challenger_needs_incumbent_plus_one_then_displaces() {
 }
 
 #[test]
-fn test_load_skips_bad_lines_and_defaults_canonical() {
+fn test_load_refuses_damage_and_no_record_is_a_scout() {
     let dir = std::env::temp_dir().join(format!("hive-quorum-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
     let p = dir.join("playbook.meta.jsonl");
-    std::fs::write(&p, "not json\n{\"id\":\"pit-00002\",\"state\":\"bogus\"}\n{\"id\":\"pit-00003\",\"state\":\"quorum\"}\n").unwrap();
-    let m = load(&p);
+    assert!(load(&p).unwrap().is_empty(), "no file: no records yet");
+    let good = r#"{"id":"pit-00003","state":"quorum"}"#;
+    for (bad, line) in [
+        (format!("{good}\nnot json\n"), "line 2"),
+        (
+            format!("{{\"id\":\"pit-00002\",\"state\":\"bogus\"}}\n{good}\n"),
+            "line 1",
+        ),
+        (format!("{good}\n{good}\n"), "has two records for pit-00003"),
+    ] {
+        std::fs::write(&p, &bad).unwrap();
+        let err = load(&p).unwrap_err();
+        assert!(
+            err.contains(line) && err.contains("playbook.meta.jsonl"),
+            "{err}"
+        );
+    }
+    std::fs::write(&p, format!("{good}\n\n")).unwrap();
+    let m = load(&p).unwrap();
     assert_eq!(m.keys().collect::<Vec<_>>(), vec!["pit-00003"]);
-    assert_eq!(state_of(&m, "pit-00009"), "canonical");
+    assert_eq!(state_of(&m, "pit-00009"), "scout");
     let r = reconcile(
         &m,
         &["pit-00004".into()],

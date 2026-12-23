@@ -14,6 +14,13 @@ fn books() -> Books {
     ])
 }
 
+/// `score-run` recorded a failing command for `session`.
+fn failed(ledger: &Path, session: &str) -> bool {
+    let rows = read_ledger(ledger, None, None).unwrap();
+    let mut mine = rows.iter().filter(|e| e.session_id == session);
+    mine.any(|e| trusted_outcome(e) && !is_pass(&e.query))
+}
+
 /// A command that cannot start records no outcome and says so.
 #[test]
 fn test_score_run_cannot_start_says_nothing_is_recorded() {
@@ -56,20 +63,16 @@ fn test_score_run_refuses_hive_commands_and_records_other_failures() {
         panic!("a hive command must not be recorded as an outcome");
     };
     assert_eq!(err, "hive commands cannot be recorded as outcomes");
-    let rows = read_ledger(&ledger, None, None);
+    let rows = read_ledger(&ledger, None, None).unwrap();
     assert!(
         !rows.iter().any(|e| e.event == "session_scored"),
         "no outcome row"
-    );
-    assert!(
-        !failing_sessions(&rows).contains("s-run"),
-        "nothing to cite"
     );
     let git_cmd: Vec<String> = ["git", "no-such-cmd"].map(String::from).to_vec();
     let (code, res) = score_run(&ledger, &dir, Some("s-run"), &git_cmd, None, Some(&dir)).unwrap();
     assert_ne!(code, 0);
     assert!(res.scored, "{}", res.reason);
-    assert!(failing_sessions(&read_ledger(&ledger, None, None)).contains("s-run"));
+    assert!(failed(&ledger, "s-run"));
     let _ = std::fs::remove_dir_all(&dir);
 }
 
@@ -113,7 +116,7 @@ fn test_score_run_refuses_hive_in_any_argument() {
     let (code, res) = score_run(&ledger, &dir, Some("s-argv"), &cmd, None, Some(&dir)).unwrap();
     assert_ne!(code, 0);
     assert!(res.scored, "{}", res.reason);
-    assert!(failing_sessions(&read_ledger(&ledger, None, None)).contains("s-argv"));
+    assert!(failed(&ledger, "s-argv"));
     let _ = std::fs::remove_dir_all(&dir);
 }
 
@@ -387,7 +390,7 @@ fn test_stop_between_red_and_green_replaces_the_red_credit() {
     );
     record_cites(&ledger, &vault, "sess-tdd2", &cited);
     assert_eq!(counters(), (1, 0), "a third Stop changes nothing");
-    let rows = read_ledger(&ledger, None, None);
+    let rows = read_ledger(&ledger, None, None).unwrap();
     let pending = pending_credit(&rows, "sess-tdd2", &repo_head_of(&rows), true, &refs);
     assert!(pending.is_empty(), "one effective credit, green");
     let _ = std::fs::remove_dir_all(&tmp);
@@ -436,7 +439,7 @@ fn test_replaced_green_credit_takes_its_evidence_with_it() {
     };
     let state = || {
         let b = &crate::ace::load(&vault, "demo").unwrap()["strategies"][0];
-        let meta = crate::quorum::load(&vault.join("projects/demo/playbook.meta.jsonl"));
+        let meta = crate::quorum::load(&vault.join("projects/demo/playbook.meta.jsonl")).unwrap();
         let passes = meta.get("str-00001").map_or(0, |m| {
             m.evidence.iter().filter(|e| e.kind == "test_pass").count()
         });
@@ -495,7 +498,7 @@ fn test_manual_outcome_never_overrides_a_trusted_one() {
         "{}",
         red.reason
     );
-    let head = repo_head_of(&read_ledger(&ledger, None, None));
+    let head = repo_head_of(&read_ledger(&ledger, None, None).unwrap());
     let q = "exit_code=1;reward=-1";
     crate::ledger::record_outcome(&ledger, "demo", q, "s-man", &head, "manual", "");
     record_cites(&ledger, &vault, "s-man", &cited);
@@ -633,7 +636,7 @@ fn test_score_is_idempotent_per_session_and_head() {
     }
     let helpful = crate::ace::load(&vault, "demo").unwrap()["strategies"][0].helpful;
     assert_eq!(helpful, 1);
-    let rows = read_ledger(&ledger, None, None);
+    let rows = read_ledger(&ledger, None, None).unwrap();
     let scored: Vec<_> = rows
         .iter()
         .filter(|e| e.event == "session_scored")
@@ -643,4 +646,32 @@ fn test_score_is_idempotent_per_session_and_head() {
     assert_eq!(credits.len(), 1);
     assert_eq!(credits[0].injected_bullets, refs.to_vec());
     let _ = std::fs::remove_dir_all(&tmp);
+}
+
+/// Ledgers written up to 2.15 hold `skill` rows, whose project is a skill's name, and credit for `skill:<name>`. They
+/// must not change which project or lessons a session is credited for.
+#[test]
+fn test_old_skill_rows_do_not_change_credit() {
+    let row = |event: &str, project: &str, query: &str, refs: &[&str]| -> LedgerEntry {
+        serde_json::from_value(serde_json::json!({
+            "ts": "2026-12-01T10:00:00Z", "session_id": "s", "agent": "claude", "project": project, "event": event,
+            "query": query, "hits": [], "injected_bullets": refs, "duration_ms": 0.0
+        }))
+        .unwrap()
+    };
+    let rows = [
+        row("skill", "deploy-helper", "deploy", &[]),
+        row("context", "demo", "", &["demo:pit-00001"]),
+        row("cite", "demo", "", &["demo:pit-00001"]),
+        row(
+            "credit",
+            "demo",
+            "exit_code=0;reward=1",
+            &["skill:deploy-helper"],
+        ),
+    ];
+    let plan = session_plan(&rows, "s", None, &books());
+    assert_eq!(plan.scope, "demo");
+    let todo = pending_credit(&rows, "s", "", true, &eligible(&plan));
+    assert_eq!(todo, [("demo:pit-00001".to_string(), None)]);
 }

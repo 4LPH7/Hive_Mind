@@ -30,27 +30,6 @@ const MIN_FETCH: usize = 50;
 /// Score multiplier per unit of query coverage: a note matching every query word gets 1 + this.
 /// Tuned on the dev set and fixture only (0.25..1.0 neutral there, 2.0 hurt the fixture).
 pub const COVERAGE_WEIGHT: f64 = 1.0;
-/// Folders never indexed, at any depth: tool state, runtimes, attachments and note templates.
-pub const SKIP_DIRS: &[&str] = &[
-    ".git",
-    ".obsidian",
-    ".claude",
-    ".agents",
-    ".trash",
-    "Python",
-    "_attachments",
-    "node_modules",
-    "_template",
-    ".claude-flow",
-];
-/// Vault-layout folders skipped only at the vault root: a project's own `graph/` or `templates/` notes are
-/// content (they were silently dropped before 2.10).
-pub const ROOT_SKIP_DIRS: &[&str] = &["graph", "templates"];
-
-/// True for a folder the vault walk must not enter.
-pub fn skip_dir(name: &str, at_vault_root: bool) -> bool {
-    SKIP_DIRS.contains(&name) || (at_vault_root && ROOT_SKIP_DIRS.contains(&name))
-}
 
 pub fn type_prior(t: &str) -> f64 {
     TYPE_PRIOR
@@ -207,6 +186,7 @@ impl Index {
         db::ensure_chunker(conn, crate::chunk::CHUNKER_VERSION)
     }
 
+    #[cfg(test)]
     pub fn in_memory() -> Result<Self, String> {
         let conn = Connection::open_in_memory().map_err(|e| e.to_string())?;
         conn.execute_batch(&format!(
@@ -225,36 +205,11 @@ impl Index {
         })
     }
 
-    /// Every `.md` note under the vault with its metadata. Type and metadata come from the directory entry, which
-    /// Windows returns with the listing: a separate stat per file cost ~6 s per refresh on a 20k-note vault.
-    /// Symlinks are resolved with a real stat, as before.
+    /// Every `.md` note under the vault with its metadata.
     pub fn walk(&self) -> Vec<(PathBuf, fs::Metadata)> {
-        let mut out = Vec::new();
-        let mut stack = vec![self.vault.clone()];
-
-        while let Some(dir) = stack.pop() {
-            let at_root = dir == self.vault;
-            let Ok(entries) = fs::read_dir(dir) else {
-                continue;
-            };
-            for entry in entries.flatten() {
-                let path = entry.path();
-                let meta = match entry.file_type() {
-                    Ok(t) if t.is_symlink() => fs::metadata(&path),
-                    _ => entry.metadata(),
-                };
-                let Ok(meta) = meta else { continue };
-                let file_name = path.file_name().and_then(|f| f.to_str()).unwrap_or("");
-                if meta.is_dir() {
-                    if !skip_dir(file_name, at_root) {
-                        stack.push(path);
-                    }
-                } else if path.extension().and_then(|ext| ext.to_str()) == Some("md") {
-                    out.push((path, meta));
-                }
-            }
-        }
-        out
+        let mut files = crate::vault_files::walk(&self.vault).files;
+        files.retain(|(p, _)| p.extension().is_some_and(|ext| ext == "md"));
+        files
     }
 
     pub fn refresh(&mut self, force: bool) -> Result<usize, String> {
@@ -267,7 +222,6 @@ impl Index {
                 }
             }
         }
-        self.last_refresh = Some(now);
 
         let known = db::known_notes(&self.conn)?;
         // F5: a long note counts as indexed only with this chunker's mark for its sha (2.10 rewrites it whole)
@@ -372,13 +326,7 @@ impl Index {
                     .to_string()
             };
 
-            let project = if let Some(p) = meta.get("project") {
-                p.clone()
-            } else if rel.starts_with("projects/") {
-                rel.split('/').nth(1).unwrap_or("").to_string()
-            } else {
-                String::new()
-            };
+            let project = crate::note::project_of(&rel, meta.get("project"));
 
             let ntype = meta
                 .get("type")
@@ -408,7 +356,11 @@ impl Index {
             let meta_text = format!("{} {} {}", project, ntype, rel_words.join(" "));
 
             for c in crate::chunk::chunks(&body) {
-                let chunk_meta = format!("{meta_text} {}", c.heading);
+                let mut grams = crate::tokens::grams(&format!("{title} {} {}", c.heading, c.text));
+                // once each: the ranking counts all of a row's words as its length
+                grams.sort_unstable();
+                grams.dedup();
+                let chunk_meta = format!("{meta_text} {} {}", c.heading, grams.join(" "));
                 tx.execute(
                     "INSERT INTO notes_fts VALUES(?,?,?,?)",
                     params![&rel, &title, chunk_meta.trim_end(), &c.text],
@@ -423,7 +375,13 @@ impl Index {
         tx.commit().map_err(|e| e.to_string())?;
         #[cfg(feature = "semantic")]
         self.embed_missing()?;
+        self.last_refresh = Some(now);
         Ok(changed)
+    }
+
+    /// The next `refresh` walks the vault, however short ago the last one did.
+    pub fn look_again(&mut self) {
+        self.last_refresh = None;
     }
 
     /// Embed every note without a vector for its current sha and model (new, changed, or indexed by a build
@@ -553,9 +511,10 @@ impl Index {
         scope: &str,
     ) -> Result<Vec<Hit>, String> {
         let limit = limit.min(MAX_SEARCH_LIMIT);
-        match self.search_inner(query, project, limit, scope) {
+        let project = crate::common::slugify(project); // as the index stores it
+        match self.search_inner(query, &project, limit, scope) {
             Err(e) if is_corruption(&e) && self.recover().is_ok() => {
-                self.search_inner(query, project, limit, scope)
+                self.search_inner(query, &project, limit, scope)
             }
             other => other,
         }
@@ -568,11 +527,15 @@ impl Index {
         limit: usize,
         scope: &str,
     ) -> Result<Vec<Hit>, String> {
-        let _ = self.refresh(false);
+        let rules = crate::policy::load_rules(&self.vault)?;
+        let refreshed = self.refresh(false);
 
         static TERMS: std::sync::LazyLock<Regex> =
             std::sync::LazyLock::new(|| Regex::new(r"\w+").unwrap());
-        let terms: Vec<&str> = TERMS.find_iter(query).map(|m| m.as_str()).collect();
+        let mut terms: Vec<&str> = TERMS.find_iter(query).map(|m| m.as_str()).collect();
+        let grams: HashSet<String> = crate::tokens::grams(query).into_iter().collect();
+        let looked_up = db::rarest(&self.conn, &grams)?;
+        terms.extend(looked_up.iter().map(String::as_str));
         if terms.is_empty() {
             return Ok(Vec::new());
         }
@@ -651,11 +614,11 @@ impl Index {
             hits.push(c.into_hit(score));
         }
 
-        // GOV-02: quarantined inbox proposals / codices never surface (before autocut, like hive.py)
-        let rules = crate::policy::load_rules(&self.vault);
+        // GOV-02: quarantined notes and playbooks never surface (before autocut, like hive.py)
         let visible = |h: &Hit| {
             rules.is_empty()
-                || !crate::policy::note_hidden(&rules, &h.path, &h.source, &h.agent, &h.updated)
+                || !(crate::policy::note_hidden(&rules, &h.path, &h.source, &h.agent, &h.updated)
+                    || crate::policy::playbook_hidden(&self.vault, &rules, &h.path))
         };
         hits.retain(&visible);
 
@@ -669,9 +632,9 @@ impl Index {
         hits.truncate(keep);
 
         // ADR 0012: the model is consulted only when BM25 is weak (no hit, or the best hit covers too little of
-        // the query); confident keyword queries never load it.
+        // the query); confident keyword queries never load it. It knows English: for another script it returns noise.
         #[cfg(feature = "semantic")]
-        {
+        if grams.is_empty() {
             let covers = |p: &str| coverage.get(p).copied().unwrap_or(0.0) >= COVERAGE_RESCUE;
             if hits.first().is_none_or(|h| !covers(&h.path)) {
                 let have: HashSet<String> = hits.iter().map(|h| h.path.clone()).collect();
@@ -697,15 +660,24 @@ impl Index {
                  WHERE notes_fts MATCH ?1 AND rowid = ?2",
             )
             .map_err(|e| e.to_string())?;
+        // SQLite's snippet looks for words, and a piece is none
+        let mut body = self
+            .conn
+            .prepare("SELECT body FROM notes_fts WHERE rowid = ?1")
+            .map_err(|e| e.to_string())?;
         for h in hits.iter_mut().filter(|h| h.snippet.is_empty()) {
             if let Some(rowid) = rowids.get(&h.path) {
-                let s: String = stmt
-                    .query_row(params![match_expr, rowid], |r| r.get(0))
-                    .unwrap_or_default();
+                let part = (!grams.is_empty())
+                    .then(|| body.query_row(params![rowid], |r| r.get::<_, String>(0)))
+                    .and_then(|text| crate::tokens::best_part(&text.ok()?, &grams));
+                let s = part.map(|(_, text)| text).unwrap_or_else(|| {
+                    stmt.query_row(params![match_expr, rowid], |r| r.get(0))
+                        .unwrap_or_default()
+                });
                 h.snippet = s.split_whitespace().collect::<Vec<_>>().join(" ");
             }
         }
-        Ok(hits)
+        db::up_to_date(hits, refreshed)
     }
 
     /// Fraction of the distinct query words (stopwords dropped unless that leaves none) each note matches, by
@@ -741,16 +713,26 @@ impl Index {
         Ok(counts.into_iter().map(|(p, c)| (p, c as f64 / n)).collect())
     }
 
-    pub fn note(&self, rel: &str) -> String {
+    /// The text of a note, None when the vault has no such note (a path that leads out of it included). An error when
+    /// it cannot be read or a quarantine rule hides it.
+    pub fn note(&self, rel: &str) -> Result<Option<String>, String> {
         let full = self.vault.join(rel);
-        if let Ok(resolved) = full.canonicalize() {
-            if let Ok(v_resolved) = self.vault.canonicalize() {
-                if !is_relative_to(&resolved, &v_resolved) {
-                    return String::new();
-                }
+        if let (Ok(note), Ok(vault)) = (full.canonicalize(), self.vault.canonicalize()) {
+            if !is_relative_to(&note, &vault) {
+                return Ok(None);
             }
         }
-        fs::read_to_string(&full).unwrap_or_default()
+        let Some(text) = crate::vault_files::read_optional(&full)? else {
+            return Ok(None);
+        };
+        let rules = crate::policy::load_rules(&self.vault)?;
+        let (meta, _, _) = parse_note(&text);
+        let of = |key: &str| meta.get(key).map_or("", String::as_str);
+        let (source, agent, updated) = (of("source"), of("agent"), of("updated"));
+        match crate::policy::hiding_rule(&rules, rel, source, agent, updated) {
+            Some(r) => Err(format!("{rel} is hidden by quarantine rule {}", r.id)),
+            None => Ok(Some(text)),
+        }
     }
 
     pub fn by_project(
@@ -758,22 +740,26 @@ impl Index {
         project: &str,
         ntype: &str,
     ) -> Result<Vec<(String, String, String, String)>, String> {
-        let _ = self.refresh(false);
-        let mut stmt = self.conn.prepare(
-            "SELECT path, title, status, updated FROM notes WHERE project=? AND type=? ORDER BY path"
-        ).map_err(|e| e.to_string())?;
-
+        let rules = crate::policy::load_rules(&self.vault)?;
+        let refreshed = self.refresh(false);
+        let mut stmt = self
+            .conn
+            .prepare(
+                "SELECT path, title, status, updated, source, agent FROM notes
+                 WHERE project=? AND type=? ORDER BY path",
+            )
+            .map_err(|e| e.to_string())?;
         let rows = stmt
             .query_map(params![project, ntype], |row| {
-                Ok((
-                    row.get::<_, String>(0)?,
-                    row.get::<_, String>(1)?,
-                    row.get::<_, String>(2)?,
-                    row.get::<_, String>(3)?,
-                ))
+                let note = (row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?);
+                Ok((note, row.get::<_, String>(4)?, row.get::<_, String>(5)?))
             })
             .map_err(|e| e.to_string())?;
-        Ok(rows.flatten().collect())
+        let mut notes: Vec<((String, String, String, String), _, _)> = rows.flatten().collect();
+        notes.retain(|((path, _, _, updated), source, agent)| {
+            !crate::policy::note_hidden(&rules, path, source, agent, updated)
+        });
+        db::up_to_date(notes.into_iter().map(|n| n.0).collect(), refreshed)
     }
 }
 

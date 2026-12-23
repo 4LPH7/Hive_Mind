@@ -14,7 +14,7 @@ async function options() {
       const value = (await input.question(label + ' (absolute path): ')).trim().replace(/^"(.*)"$/, '$1');
       if (value) selected.push('--' + flag, value);
     }
-    const profiles = (await input.question('Export guides for codex, cursor, trae, claude, antigravity, vscode, stdio (comma-separated, Enter skips): ')).toLowerCase().split(',').map(x => x.trim()).filter(Boolean);
+    const profiles = (await input.question('Export guides for claude, codex, antigravity, cursor, vscode, copilot, devin, zed, opencode, kiro, junie, trae, stdio (comma-separated, Enter skips): ')).toLowerCase().split(',').map(x => x.trim()).filter(Boolean);
     if (profiles.length) selected.push('--agents', profiles.join(','));
     if (/^y(es)?$/i.test(await input.question('Add a demo note? [y/N] '))) selected.push('--demo');
     if (!/^y(es)?$/i.test(await input.question('Install Hive with these choices? [y/N] '))) return;

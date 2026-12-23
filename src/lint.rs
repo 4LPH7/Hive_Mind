@@ -1,22 +1,17 @@
 use crate::hygiene::{self, finding};
-use crate::index::{parse_note, skip_dir};
-use crate::secrets::is_secret;
+use crate::index::parse_note;
 use chrono::NaiveDate;
 use regex::Regex;
 use std::collections::{HashMap, HashSet};
 use std::fs;
-use std::path::Path;
-use std::process::Command;
+use std::path::{Path, PathBuf};
 use std::sync::LazyLock;
 
 static INLINE_CODE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"`[^`\n]*`").unwrap());
 static WIKILINK: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"!?\[\[([^\]]+)\]\]").unwrap());
-static SYMBOL: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"`([A-Za-z_][A-Za-z0-9_:]*)`").unwrap());
 
 pub const ALLOWED_TYPE: &[&str] = &["project-memory", "adr", "journal", "note", "codex"];
 pub const ALLOWED_STATUS: &[&str] = &["active", "superseded", "archived"];
-pub const ALLOWED_AGENT: &[&str] = &["claude", "codex", "antigravity", "user"];
 pub const REQUIRED_FIELDS: &[&str] = &["type", "project", "agent", "status", "updated"];
 pub const EXEMPT_FRONTMATTER: &[&str] = &["AGENTS.md", "CLAUDE.md", "GEMINI.md"];
 pub const MEMORY_CAP: usize = 150;
@@ -31,48 +26,19 @@ pub struct Finding {
     pub message: String,
 }
 
-pub fn git_staged_files(vault: &Path) -> Vec<String> {
-    let output = Command::new("git")
-        .args(["diff", "--name-only", "--cached"])
-        .current_dir(vault)
-        .output();
+/// What `lint --staged` checks: vault-relative path -> the bytes git would commit.
+pub type Staged = HashMap<String, Vec<u8>>;
 
-    if let Ok(out) = output {
-        if out.status.success() {
-            let text = String::from_utf8_lossy(&out.stdout);
-            return text
-                .lines()
-                .map(|line| line.trim().replace('\\', "/"))
-                .filter(|line| !line.is_empty())
-                .collect();
-        }
-    }
-    Vec::new()
+/// The staged notes and trust files of a vault, wherever it sits in its repo. An error when git cannot say.
+pub fn staged_notes(vault: &Path) -> Result<Staged, String> {
+    let checked = |path: &str| path.ends_with(".md") || path.ends_with(".jsonl");
+    let files = crate::git_read::staged_files(vault, checked)?;
+    Ok(files.into_iter().collect())
 }
 
-pub fn walk_vault(vault: &Path) -> Vec<String> {
-    let mut out = Vec::new();
-    let mut stack = vec![vault.to_path_buf()];
-
-    while let Some(dir) = stack.pop() {
-        let at_root = dir == vault;
-        if let Ok(entries) = fs::read_dir(dir) {
-            for entry in entries.flatten() {
-                let p = entry.path();
-                let name = p.file_name().and_then(|f| f.to_str()).unwrap_or("");
-                if p.is_dir() {
-                    if !skip_dir(name, at_root) {
-                        stack.push(p);
-                    }
-                } else if p.is_file() {
-                    if let Ok(rel) = p.strip_prefix(vault) {
-                        out.push(rel.to_string_lossy().replace('\\', "/"));
-                    }
-                }
-            }
-        }
-    }
-    out
+fn relative(vault: &Path, path: &Path) -> String {
+    let rel = path.strip_prefix(vault).unwrap_or(path);
+    rel.to_string_lossy().replace('\\', "/")
 }
 
 pub struct Resolver {
@@ -148,109 +114,6 @@ pub fn links_in(body: &str) -> Vec<String> {
     targets
 }
 
-pub fn check_adr_staleness(rel: &str, text: &str, projects_root: &Path) -> Vec<Finding> {
-    if !rel.starts_with("projects/") || !rel.contains("/adrs/") {
-        return Vec::new();
-    }
-    let parts: Vec<&str> = rel.split('/').collect();
-    if parts.len() < 3 {
-        return Vec::new();
-    }
-    let slug = parts[1];
-    let proj_dir = projects_root.join(slug);
-    let graphify_out = proj_dir.join("graphify-out");
-    let manifest_p = graphify_out.join("manifest.json");
-    let graph_p = graphify_out.join("graph.json");
-
-    let mut known_symbols = HashSet::new();
-    let mut deleted_symbols = HashSet::new();
-
-    if manifest_p.is_file() {
-        if let Ok(content) = fs::read_to_string(&manifest_p) {
-            if let Ok(v) = serde_json::from_str::<serde_json::Value>(&content) {
-                if let Some(arr) = v.get("symbols").and_then(|s| s.as_array()) {
-                    for sym in arr {
-                        if let Some(s) = sym.as_str() {
-                            known_symbols.insert(s.to_string());
-                        }
-                    }
-                }
-                if let Some(arr) = v.get("deleted_symbols").and_then(|s| s.as_array()) {
-                    for sym in arr {
-                        if let Some(s) = sym.as_str() {
-                            deleted_symbols.insert(s.to_string());
-                        }
-                    }
-                }
-            }
-        }
-    } else if graph_p.is_file() {
-        if let Ok(content) = fs::read_to_string(&graph_p) {
-            if let Ok(v) = serde_json::from_str::<serde_json::Value>(&content) {
-                if let Some(nodes) = v.get("nodes").and_then(|n| n.as_array()) {
-                    for node in nodes {
-                        if let Some(name) = node.get("name").and_then(|n| n.as_str()) {
-                            known_symbols.insert(name.to_string());
-                        }
-                        if let Some(label) = node.get("label").and_then(|n| n.as_str()) {
-                            known_symbols.insert(label.to_string());
-                        }
-                    }
-                }
-            }
-        }
-    }
-
-    if known_symbols.is_empty() && deleted_symbols.is_empty() {
-        return Vec::new();
-    }
-
-    let mut findings = Vec::new();
-    let stopwords: HashSet<&str> = [
-        "true", "false", "null", "none", "str", "int", "dict", "bool", "json", "path", "self",
-        "file",
-    ]
-    .into_iter()
-    .collect();
-    let mut checked = HashSet::new();
-
-    for cap in SYMBOL.captures_iter(text) {
-        if let Some(m) = cap.get(1) {
-            let sym = m.as_str();
-            if stopwords.contains(&sym.to_lowercase().as_str())
-                || sym.len() < 3
-                || checked.contains(sym)
-            {
-                continue;
-            }
-            checked.insert(sym.to_string());
-            if deleted_symbols.contains(sym) {
-                findings.push(Finding {
-                    severity: "WARN".to_string(),
-                    code: "adr-stale".to_string(),
-                    path: rel.to_string(),
-                    message: format!("ADR references deleted symbol `{}`", sym),
-                });
-            } else if !known_symbols.is_empty()
-                && !known_symbols.contains(sym)
-                && (sym.contains("::") || sym.chars().skip(1).any(|c| c.is_uppercase()))
-            {
-                findings.push(Finding {
-                    severity: "WARN".to_string(),
-                    code: "adr-stale".to_string(),
-                    path: rel.to_string(),
-                    message: format!(
-                        "ADR references symbol `{}` not found in graphify manifest",
-                        sym
-                    ),
-                });
-            }
-        }
-    }
-
-    findings
-}
-
 static JOURNAL_HEADER: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"^## \d{2}:\d{2} [a-z]+ - \S.*?( \| [a-z-]+)?$").unwrap());
 static WHAT_IT_IS: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?m)^## What it is\b").unwrap());
@@ -265,12 +128,15 @@ fn check_text(rel: &str, content: &str, rules: &[crate::ratchet::Rule]) -> Vec<F
             finding("ERROR", "ratchet-violation", rel, msg)
         })
         .collect();
-    for (idx, line) in content.lines().enumerate() {
-        if is_secret(line) {
-            let msg = format!("line {}: suspected secret or credential", idx + 1);
-            out.push(finding("ERROR", "secret-detected", rel, msg));
-        }
-    }
+    let mut lines: Vec<usize> = crate::secrets::find(content)
+        .iter()
+        .map(|secret| content[..secret.start].matches('\n').count() + 1)
+        .collect();
+    lines.dedup();
+    out.extend(lines.iter().map(|line| {
+        let msg = format!("line {line}: suspected secret or credential");
+        finding("ERROR", "secret-detected", rel, msg)
+    }));
     out
 }
 
@@ -316,20 +182,23 @@ fn check_frontmatter(
     }
     if let Some(a) = meta
         .get("agent")
-        .filter(|a| !ALLOWED_AGENT.contains(&a.as_str()))
+        .filter(|a| !a.is_empty() && !crate::clients::is_known_agent(a))
     {
-        out.push(if intact_codex {
+        out.push(if crate::clients::is_agent(a) {
+            let msg = format!(
+                "agent: hive knows no client {a:?}; if it is not misspelled, there is nothing to fix"
+            );
+            finding("WARN", "agent-unlisted", rel, msg)
+        } else if intact_codex {
             let msg = format!(
                 "agent: {a:?} in an immutable codex written before the agent check; nothing to fix"
             );
             finding("INFO", "codex-agent-unknown", rel, msg)
         } else {
-            finding(
-                "ERROR",
-                "bad-value",
-                rel,
-                format!("agent: {a:?} not in {ALLOWED_AGENT:?}"),
-            )
+            let msg = format!(
+                "agent: {a:?} is neither `user` nor the name of a client in small letters, digits and hyphens"
+            );
+            finding("ERROR", "bad-value", rel, msg)
         });
     }
     out
@@ -355,6 +224,39 @@ fn check_caps(rel: &str, content: &str, body: &str) -> Vec<Finding> {
         out.push(finding("ERROR", "memory-missing-what-it-is", rel, msg));
     }
     out
+}
+
+/// What is wrong with one note by itself, whatever else the vault holds. `rules` are the shipped bans for the vault.
+pub(crate) fn check_note(
+    rel: &str,
+    content: &str,
+    meta: &HashMap<String, String>,
+    body: &str,
+    rules: &[crate::ratchet::Rule],
+) -> Vec<Finding> {
+    let mut out = check_text(rel, content, rules);
+    // CODEX-04: codices are immutable; a body hash mismatch means someone edited one
+    let mut intact_codex = false;
+    if meta.get("type").map(String::as_str) == Some("codex") {
+        match crate::codex::verify(content) {
+            Some(problem) => out.push(finding("ERROR", "codex-tampered", rel, problem)),
+            None => intact_codex = true,
+        }
+    }
+    let has_frontmatter = content.starts_with("---") || content.starts_with("\u{feff}---");
+    out.extend(check_frontmatter(rel, has_frontmatter, meta, intact_codex));
+    // Sourced claim checks: every agent note; legacy ones WARN, recent ones ERROR
+    out.extend(hygiene::check_source(rel, meta));
+    out.extend(hygiene::check_note_length(rel, content));
+    out.extend(check_caps(rel, content, body));
+    out
+}
+
+/// The shipped bans that lint applies to notes.
+pub(crate) fn vault_bans(vault: &Path) -> Result<Vec<crate::ratchet::Rule>, String> {
+    let mut rules = crate::ratchet::load_rules(vault)?;
+    rules.retain(|r| r.target == "vault");
+    Ok(rules)
 }
 
 fn check_journal(rel: &str, body: &str) -> Vec<Finding> {
@@ -397,33 +299,152 @@ fn check_links(
     out
 }
 
-pub fn lint(vault: &Path, files_filter: Option<&HashSet<String>>) -> Vec<Finding> {
+/// Places the walk could not or would not read: links out of the vault, and folders it cannot list.
+fn check_walk(vault: &Path, walk: &crate::vault_files::Walk) -> Vec<Finding> {
+    let outside = walk.outside.iter().map(|p| {
+        let msg = "links to a place outside the vault; hive does not read it".to_string();
+        finding("WARN", "link-outside-vault", &relative(vault, p), msg)
+    });
+    let closed = walk.unreadable.iter().map(|p| {
+        let msg = "this folder cannot be listed, so hive sees none of its notes".to_string();
+        finding("ERROR", "unreadable", &relative(vault, p), msg)
+    });
+    outside.chain(closed).collect()
+}
+
+/// The files hive keeps its trust decisions in: damaged ones, lessons without a state record or with the id of another
+/// lesson, and lines of a playbook that no agent sees.
+fn check_trust_files(vault: &Path, all_files: &[String], staged: Option<&Staged>) -> Vec<Finding> {
+    let damaged = |rel: &str, why: String| {
+        let path = format!("{} ", vault.join(rel).display());
+        let why = why.replacen(&path, "", 1); // the finding names the file already
+        finding("ERROR", "trust-file-damaged", rel, why)
+    };
+    let read = |rel: &str| -> Result<(PathBuf, String), String> {
+        let path = vault.join(rel);
+        let text = match staged.and_then(|s| s.get(rel)) {
+            None => crate::vault_files::read_optional(&path)?.unwrap_or_default(),
+            Some(bytes) => crate::vault_files::note_text(bytes.clone()).ok_or("not UTF-8")?,
+        };
+        Ok((path, text))
+    };
+    let mut out = Vec::new();
+    let quarantine = "_meta/quarantine.jsonl";
+    if let Err(e) = read(quarantine).and_then(|(p, t)| crate::policy::parse_rules(&p, &t)) {
+        out.push(damaged(quarantine, e));
+    }
+    let bans = "_meta/ratchet_rules.jsonl";
+    if let Err(e) = read(bans).and_then(|(p, t)| crate::ratchet::parse_rules(&p, &t)) {
+        out.push(damaged(bans, e));
+    }
+    for rel in all_files {
+        let Some(folder) = rel.strip_suffix("/playbook.md") else {
+            continue;
+        };
+        let scope = match folder.strip_prefix("projects/") {
+            Some(slug) if !slug.contains('/') => slug,
+            None if folder == "_meta" => "global",
+            _ => continue,
+        };
+        let sidecar = format!("{folder}/playbook.meta.jsonl");
+        let records = match read(&sidecar).and_then(|(p, t)| crate::quorum::parse(&p, &t)) {
+            Ok(records) => records,
+            Err(e) => {
+                out.push(damaged(&sidecar, e));
+                continue;
+            }
+        };
+        let Ok((_, text)) = read(rel) else {
+            continue; // reported as a note
+        };
+        let (mut seen, mut unknown) = (HashSet::new(), 0);
+        for (i, (_, row)) in crate::ace::rows(&text).into_iter().enumerate() {
+            match row {
+                crate::ace::Row::Lesson(_, b) => {
+                    unknown += records.get(&b.id).is_none_or(|m| m.unknown()) as usize;
+                    if seen.contains(&b.id) {
+                        let msg = format!(
+                            "line {}: a second lesson with the id {}, so neither counts as verified; give this one an \
+                             id that was never used",
+                            i + 1,
+                            b.id
+                        );
+                        out.push(finding("ERROR", "lesson-id-twice", rel, msg));
+                    }
+                    seen.insert(b.id);
+                }
+                crate::ace::Row::Unread => {
+                    let msg = format!(
+                        "line {}: not in the lesson format, so no agent sees it; add it with `hive ace apply {scope}`",
+                        i + 1
+                    );
+                    out.push(finding("WARN", "lesson-unread", rel, msg));
+                }
+                crate::ace::Row::Other => {}
+            }
+        }
+        if unknown > 0 {
+            let msg = format!(
+                "{unknown} lessons have no state record, so they count as unverified, and nobody sees them while a \
+                 quarantine rule is active: restore playbook.meta.jsonl if it was lost, else see \
+                 `hive ace approve {scope}`"
+            );
+            out.push(finding("WARN", "lesson-unrecorded", rel, msg));
+        }
+    }
+    out
+}
+
+/// Every finding in the vault, or with `staged` those of the staged files, checked as they would be committed.
+pub fn lint(vault: &Path, staged: Option<&Staged>) -> Vec<Finding> {
     let cfg = crate::common::load_config(Some(vault.to_path_buf()), None, None, None);
     let projects_root = cfg.projects;
-    let all_files = walk_vault(vault);
+    let walk = crate::vault_files::walk(vault);
+    let mut all_files: Vec<String> = walk.files.iter().map(|f| relative(vault, &f.0)).collect();
+    // a staged file can be gone from the folder again
+    let on_disk: HashSet<String> = all_files.iter().cloned().collect();
+    all_files.extend(
+        staged
+            .iter()
+            .flat_map(|s| s.keys())
+            .filter(|rel| !on_disk.contains(*rel))
+            .cloned(),
+    );
     let resolver = Resolver::new(&all_files);
 
-    let mut findings = Vec::new();
+    let mut findings = check_walk(vault, &walk);
+    findings.extend(check_trust_files(vault, &all_files, staged));
     let today = chrono::Local::now().date_naive();
-    let quarantined =
-        crate::governance::quarantined_paths(vault, &crate::governance::load_rules(vault));
+    // damaged rules are reported above
+    let quarantined = crate::governance::load_rules(vault)
+        .map(|rules| crate::governance::quarantined_paths(vault, &rules))
+        .unwrap_or_default();
 
     let mut active_project_notes: HashMap<String, String> = HashMap::new();
     // superseded ADR -> its links
     let mut superseded: Vec<(String, Vec<String>)> = Vec::new();
     let mut stem_counts: HashMap<String, Vec<String>> = HashMap::new();
     let mut memories: HashMap<String, (String, String)> = HashMap::new();
-    let ratchet_rules: Vec<crate::ratchet::Rule> = crate::ratchet::load_rules(vault)
-        .into_iter()
-        .filter(|r| r.target == "vault")
-        .collect();
+    let bans = vault_bans(vault).unwrap_or_default();
 
     for rel in all_files.iter().filter(|r| r.ends_with(".md")) {
         let full_path = vault.join(rel);
-        let Ok(content) = fs::read_to_string(&full_path) else {
-            continue;
+        let bytes = match staged.and_then(|s| s.get(rel)) {
+            Some(bytes) => Ok(bytes.clone()),
+            None => fs::read(&full_path),
         };
-        let has_frontmatter = content.starts_with("---") || content.starts_with("\u{feff}---");
+        let content = match bytes.map(crate::vault_files::note_text) {
+            Ok(Some(text)) => text,
+            Ok(None) => {
+                let msg = "not UTF-8, so hive cannot search or check it; save it as UTF-8";
+                findings.push(finding("ERROR", "unreadable", rel, msg.into()));
+                continue;
+            }
+            Err(e) => {
+                findings.push(finding("ERROR", "unreadable", rel, e.to_string()));
+                continue;
+            }
+        };
         let (meta, _title, body) = parse_note(&content);
 
         let stem = Path::new(rel)
@@ -437,26 +458,11 @@ pub fn lint(vault: &Path, files_filter: Option<&HashSet<String>>) -> Vec<Finding
                 .push(rel.clone());
         }
 
-        findings.extend(check_text(rel, &content, &ratchet_rules));
-
-        // CODEX-04: codices are immutable; a body hash mismatch means someone edited one
-        let mut intact_codex = false;
-        if meta.get("type").map(String::as_str) == Some("codex") {
-            match crate::codex::verify(&content) {
-                Some(problem) => findings.push(finding("ERROR", "codex-tampered", rel, problem)),
-                None => intact_codex = true,
-            }
-        }
-        findings.extend(check_frontmatter(rel, has_frontmatter, &meta, intact_codex));
-
-        // Sourced claim checks: every agent note; legacy ones WARN, recent ones ERROR
-        findings.extend(hygiene::check_source(rel, &meta));
+        findings.extend(check_note(rel, &content, &meta, &body, &bans));
         if rel.starts_with("inbox/") {
             let mtime = hygiene::file_date(&full_path);
             findings.extend(hygiene::check_inbox_stale(rel, &meta, mtime, today));
         }
-        findings.extend(hygiene::check_note_length(rel, &content));
-        findings.extend(check_caps(rel, &content, &body));
 
         if rel.ends_with("/_memory.md") && meta.get("status").map(String::as_str) == Some("active")
         {
@@ -478,11 +484,9 @@ pub fn lint(vault: &Path, files_filter: Option<&HashSet<String>>) -> Vec<Finding
         }
 
         let links = links_in(&body);
-        if meta.get("type").map(String::as_str) == Some("adr") {
-            findings.extend(check_adr_staleness(rel, &content, &projects_root));
-            if meta.get("status").map(String::as_str) == Some("superseded") {
-                superseded.push((rel.clone(), links.clone()));
-            }
+        let is = |key: &str, value: &str| meta.get(key).is_some_and(|v| v == value);
+        if is("type", "adr") && is("status", "superseded") {
+            superseded.push((rel.clone(), links.clone()));
         }
         findings.extend(check_links(rel, &links, &resolver, &quarantined));
     }
@@ -522,8 +526,8 @@ pub fn lint(vault: &Path, files_filter: Option<&HashSet<String>>) -> Vec<Finding
         }
     }
 
-    if let Some(filter) = files_filter {
-        findings.retain(|f| filter.contains(&f.path));
+    if let Some(staged) = staged {
+        findings.retain(|f| staged.contains_key(&f.path));
     }
 
     // ERROR, WARN, INFO; then path, code

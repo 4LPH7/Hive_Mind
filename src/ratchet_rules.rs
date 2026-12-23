@@ -27,16 +27,19 @@ pub fn rules_path(vault: &Path) -> PathBuf {
     vault.join("_meta").join("ratchet_rules.jsonl")
 }
 
-pub fn load_rules(vault: &Path) -> Vec<Rule> {
-    let Ok(text) = std::fs::read_to_string(rules_path(vault)) else {
-        return Vec::new();
-    };
-    text.lines()
-        .filter_map(|l| serde_json::from_str::<Rule>(l).ok())
-        .filter(|r| {
-            !r.pattern.is_empty() && !r.id.is_empty() && TARGETS.contains(&r.target.as_str())
-        })
-        .collect()
+/// The accepted rules; an error when the file is damaged, so a ban is never lifted without a word.
+pub fn load_rules(vault: &Path) -> Result<Vec<Rule>, String> {
+    let path = rules_path(vault);
+    let text = crate::vault_files::read_optional(&path)?;
+    parse_rules(&path, &text.unwrap_or_default())
+}
+
+pub fn parse_rules(path: &Path, text: &str) -> Result<Vec<Rule>, String> {
+    crate::vault_files::rows(path, text, |r: &Rule| {
+        let whole = !r.pattern.is_empty() && !r.id.is_empty();
+        let known = TARGETS.contains(&r.target.as_str());
+        (!whole || !known).then_some("a rule needs an id, a pattern and the target vault or repo")
+    })
 }
 
 fn glob_re(glob: &str) -> Regex {

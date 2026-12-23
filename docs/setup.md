@@ -4,13 +4,13 @@
 
 [Download the Windows x64 executable](https://github.com/4LPH7/Hive_Mind/releases/latest) and double-click it.
 Choose folders, optionally add the sample note and Start menu shortcut, then select **Install and check**.
-Use **Copy settings** to [connect one client](../README.md#2-connect-one-agent). The installer leaves client files and PATH alone.
+Use **Copy settings** to [connect one client](#agent-profiles). The installer leaves client files and PATH alone.
 A console can remain open behind the wizard. Close the wizard when finished.
 
 Or use Node.js with npm on Windows x64:
 
 ```powershell
-npx --yes https://github.com/4LPH7/Hive_Mind/releases/download/v2.15.1/hive-setup.tgz
+npx --yes https://github.com/4LPH7/Hive_Mind/releases/download/v3.0.0/hive-setup.tgz
 ```
 
 This versioned package contains the executable. No npm login or global package installation is required.
@@ -19,7 +19,7 @@ Use `install` for unattended setup, or `--help` to see native installation flags
 Without Node, pass the same arguments directly to the downloaded executable.
 
 ```powershell
-npx --yes https://github.com/4LPH7/Hive_Mind/releases/download/v2.15.1/hive-setup.tgz install --install-dir "D:\Apps\Hive" --vault "D:\Notes" --projects "D:\Code" --agents cursor,trae,vscode
+npx --yes https://github.com/4LPH7/Hive_Mind/releases/download/v3.0.0/hive-setup.tgz install --install-dir "D:\Apps\Hive" --vault "D:\Notes" --projects "D:\Code" --agents cursor,trae,vscode
 ```
 
 All flags are optional. Choose absolute paths. `--install-dir` sets the executable folder
@@ -38,28 +38,35 @@ $hive = "$HOME\.local\share\hive\bin\hive.exe"
 ```
 
 Use the installed path in place of `hive` in the examples below. The agent runs `serve` over stdio.
-For macOS and Linux, [build from source](#build-and-verify).
+There are also downloads for [Linux and macOS](#linux-and-macos).
 
 ### Agent profiles
 
-One installation serves multiple clients. Pick any combination using `--agents` with comma-separated IDs
-or select names in the wizard. Hive writes the selected examples to `hive-connections.txt` in the install folder.
-A new export replaces that generated guide. With no selection, the CLI prints all examples without exporting.
-You can copy one entry at a time from the wizard. Keep existing entries when merging.
+One installation serves all your clients. Pick any of them with `--agents` and comma-separated IDs, or by name in the
+wizard. Hive writes the settings to `hive-connections.txt` in the install folder. A new export replaces that file. Without
+a selection, the command prints all of them and writes no file. The wizard can also copy one at a time.
 
-| ID | Where to use the settings |
-|---|---|
-| codex | `~/.codex/config.toml` |
-| cursor | [Cursor](https://cursor.com/docs/context/mcp) user file `~/.cursor/mcp.json` |
-| trae | [TRAE](https://www.trae.ai/ide) MCP settings. If your version uses form fields, enter name `hive`, transport `stdio`, installed executable and one argument `serve`. |
-| claude | Claude Code project `.mcp.json` |
-| antigravity | `~/.gemini/antigravity/mcp_config.json` |
-| vscode | [VS Code](https://code.visualstudio.com/docs/agents/reference/mcp-configuration) workspace `.vscode/mcp.json` uses `servers` |
-| stdio | Other clients supporting local MCP processes. Copy command and arguments into the client's own format. |
+Add the entry to the settings your client already has. Keep the others.
 
-Avoid committing personal paths to shared projects. Restart each agent and ask it to call `hive_status`.
-Compare the vault paths before sharing notes. Remote-only clients need a different transport.
-These are configuration examples. Availability and approval prompts depend on your installed client.
+| ID | Client | Where the settings go |
+|---|---|---|
+| `claude` | [Claude Code](https://code.claude.com/docs/en/mcp) | `.mcp.json` in your project. Claude Desktop takes the same entry in [`claude_desktop_config.json`](https://modelcontextprotocol.io/docs/develop/connect-local-servers) |
+| `codex` | [Codex](https://learn.chatgpt.com/docs/extend/mcp) | `~/.codex/config.toml` |
+| `antigravity` | [Antigravity](https://antigravity.google/docs/mcp), app, IDE and CLI | `~/.gemini/config/mcp_config.json` |
+| `cursor` | [Cursor](https://cursor.com/docs/mcp), now called Grok Build | `~/.cursor/mcp.json` |
+| `vscode` | [VS Code](https://code.visualstudio.com/docs/agents/reference/mcp-configuration) with Copilot | `~/.copilot/mcp-config.json` |
+| `copilot` | [GitHub Copilot CLI](https://docs.github.com/en/copilot/how-tos/copilot-cli/customize-copilot/add-mcp-servers) | The same file as VS Code |
+| `devin` | [Devin Desktop and CLI](https://docs.devin.ai/cli/extensibility/mcp/configuration), once Windsurf | `~/.config/devin/mcp_config.json`, on Windows `%APPDATA%\devin\mcp_config.json` |
+| `zed` | [Zed](https://zed.dev/docs/ai/mcp) | `~/.config/zed/settings.json`, on Windows `%APPDATA%\Zed\settings.json` |
+| `opencode` | [OpenCode 2](https://opencode.ai/docs/mcp-servers/) | `~/.config/opencode/opencode.json` |
+| `kiro` | [Kiro](https://kiro.dev/docs/mcp/configuration/) | `~/.kiro/settings/mcp.json` |
+| `junie` | [JetBrains Junie](https://junie.jetbrains.com/docs/junie-cli-mcp-configuration.html) | `~/.junie/mcp/mcp.json` |
+| `trae` | [TRAE](https://docs.trae.ai/ide/add-mcp-servers) | **Raw Config (JSON)** in its MCP settings, or `.trae/mcp.json` in a project |
+| `stdio` | Any other client that can start a local MCP server | Copy the command and its argument into the client's own format |
+
+When a client's settings look different after an update, go by its own page, linked above. Avoid committing personal paths
+to shared projects. Restart each agent and ask it to call `hive_status`. Compare the vault paths before sharing notes.
+Clients that only connect to servers on the web need a different transport.
 
 ### Uninstall
 
@@ -68,7 +75,7 @@ Close your agents. Choose **Uninstall Hive** in the wizard or run one of these i
 ```powershell
 & "$HOME\.local\share\hive\bin\hive.exe" uninstall
 # Or, including for older 2.14.0 installs
-npx --yes https://github.com/4LPH7/Hive_Mind/releases/download/v2.15.1/hive-setup.tgz remove
+npx --yes https://github.com/4LPH7/Hive_Mind/releases/download/v3.0.0/hive-setup.tgz remove
 ```
 
 `remove` and `uninstall` are aliases. The CLI runs without a prompt. It removes only the per-user
@@ -76,24 +83,55 @@ Hive executable and its matching Start menu shortcut. Windows may take a moment 
 Your downloaded installer, exported guide, notes, settings, index and ledger remain. Remove the Hive entry from each
 agent's settings so it stops launching Hive.
 
-### Verify a Windows download
+### Upgrade
 
-Download the matching checksum from the [same release](https://github.com/4LPH7/Hive_Mind/releases/latest).
-Before renaming the executable, open PowerShell in the download folder and substitute the exact filename.
+Close clients that use Hive before replacing the executable. Keep your vault and config.
+Run `hive --version`, restart each client, then ask it to call `hive_status`. Compare the
+version and executable path. A client configured with an absolute path ignores changes to PATH.
+
+## Linux and macOS
+
+Since 3.0.0 there is a download for Linux x64 (a static binary, so any distribution works) and for macOS on Apple silicon.
+[Check the file](#verify-a-download), then run this in the download folder:
+
+```sh
+tar -xzf hive-*.tar.gz
+./hive-*/hive install --vault "$HOME/Notes" --projects "$HOME/Code" --agents claude,codex
+```
+
+`install` copies Hive to `~/.local/share/hive/bin` and prints the settings for your agents. It takes the same flags as
+[on Windows](#windows-installation). To upgrade, run `install` from the new download. To remove Hive, run
+`~/.local/share/hive/bin/hive uninstall`. Notes and settings stay.
+
+If macOS refuses a file you got with a browser, remove the browser's mark with
+`xattr -d com.apple.quarantine hive-*.tar.gz` and unpack it again. On Intel Macs and ARM Linux,
+[build from source](#build-and-verify).
+
+## Verify a download
+
+Since 3.0.0 GitHub builds every release from the tagged commit and signs which commit and workflow each file came from.
+Check that with the [GitHub CLI](https://cli.github.com), signed in to any account:
+
+```sh
+gh attestation verify <file> --repo 4LPH7/Hive_Mind
+```
+
+It fails for a file that this repository's workflow did not build. It says where a file comes from, not that the code has
+no bugs. The programs are not signed with a Microsoft or Apple certificate, so your system may still warn you.
+
+Each file also has a `.sha256` next to it in the release. That finds a damaged download, but not a swapped one: whoever
+can replace the file can replace the checksum too. On Linux run `sha256sum -c <file>.sha256`, on macOS
+`shasum -a 256 -c <file>.sha256`, and on Windows, before you rename the file, this in PowerShell:
 
 ```powershell
-$file = "hive-2.15.1-x86_64-pc-windows-msvc.exe"
+$file = "hive-3.0.0-x86_64-pc-windows-msvc.exe"
 $expected = ((Get-Content -LiteralPath "$file.sha256" -Raw) -split '\s+')[0]
 if ((Get-FileHash -LiteralPath $file -Algorithm SHA256).Hash -ne $expected) {
     throw "Checksum mismatch. Do not run this download."
 }
 ```
 
-### Upgrade
-
-Close clients that use Hive before replacing the executable. Keep your vault and config.
-Run `hive --version`, restart each client, then ask it to call `hive_status`. Compare the
-version and executable path. A client configured with an absolute path ignores changes to PATH.
+Files up to 2.15.1 have only the checksum.
 
 ## Requirements
 
@@ -104,7 +142,7 @@ version and executable path. A client configured with an absolute path ignores c
 
 ## Build and verify
 
-Run in a POSIX shell. On Windows, use the Cargo commands followed by the [PowerShell example](../README.md#quick-start) with `$hive = "$PWD\target\release\hive.exe"`.
+Run in a POSIX shell. On Windows, use the Cargo commands followed by the [PowerShell example](#windows-installation) with `$hive = "$PWD\target\release\hive.exe"`.
 
 ```sh
 git clone https://github.com/4LPH7/Hive_Mind.git
@@ -114,7 +152,8 @@ cargo build --release --locked
 mkdir -p "$HOME/Documents/Vault/projects/demo"
 note="$HOME/Documents/Vault/projects/demo/_memory.md"
 if [ ! -e "$note" ]; then
-  echo "Demo uses SQLite for local storage." > "$note"
+  printf '%s\n' --- 'type: project-memory' 'project: demo' 'agent: user' 'status: active' \
+    "updated: $(date +%F)" --- '# Demo' '' '## What it is' 'Demo uses SQLite for local storage.' > "$note"
 fi
 ./target/release/hive status
 ./target/release/hive context demo
@@ -162,16 +201,16 @@ with an error instead of falling back to defaults.
 ### Large and messy projects
 
 hive is built for vaults of tens of thousands of notes and monorepo graphs of hundreds of thousands of symbols
-(measured on a synthetic 20k-note vault and a 300k-node, 1M-edge graph):
+([measurements](performance.md)):
 
 - The index refreshes incrementally (mtime and size), and waits ten times the last vault walk before walking
   again, so a vault whose listing takes seconds does not slow every search. New notes can take up to that long
-  to appear (about 30 s on a 20k-note vault; 2 s on small vaults). The first index build is a one-time cost
-  (~20 s for 20k notes).
+  to appear: 2 s in most vaults, and about 30 s on Windows with 20,000 notes, where a walk takes 3 s. The first index
+  build is a one-time cost.
 - An MCP server keeps the last parsed `graph.json` and reuses it until the file changes; graph freshness reads
   only the file's tail. A hub symbol (a logger or config wired to half the repo) expands through at most its
   500 strongest edges.
-- Memory: one cached 300k-node graph holds ~550 MB per MCP server, and each client runs its own server.
+- Memory: a cached graph with 300,000 symbols takes about 750 MB per MCP server, and each client runs its own server.
   `hive_context(project)` uses the graph in the project's top-level folder (`<projects>/<folder>/graphify-out`).
   Per-package graphs in a monorepo work with `hive_graph(repo="<full path to the package>")` only, so keep one
   graph at the repo root if you want the code-graph section in `hive_context`.
@@ -184,6 +223,7 @@ Set these environment variables when you prefer not to edit the config file:
 |---|---|
 | `HIVE_VAULT` | Markdown vault root |
 | `HIVE_PROJECTS` | Parent directory containing code repositories |
+| `HIVE_ALLOWED_REPOS` | More folders that contain repositories for `hive_graph`, separated by `:` (`;` on Windows). Same as `roots = ["..."]` in `roots.toml` |
 | `HIVE_DB` | Disposable SQLite index path |
 | `HIVE_LEDGER` | Session telemetry path |
 | `HIVE_ARTIFACTS` | Large-result cache directory |
@@ -192,7 +232,7 @@ Set these environment variables when you prefer not to edit the config file:
 | `HIVE_SNAPSHOT=1` | Stop hook commits only the vault files the session wrote (secret check first) |
 | `HIVE_BIN` | Binary the Python launchers run |
 
-Without explicit paths, the vault defaults to `~/Documents/Vault`, projects to `~/Projects`, and the index, ledger, hook state and artifact cache to `~\.local\state\hive` on Windows (`~/.cache/hive` elsewhere). `db = "..."` and `ledger = "..."` in `config.toml` override them. Keep them out of `%APPDATA%`/`%LOCALAPPDATA%`: the Claude desktop app redirects files it creates there to its private package store, which other clients cannot see.
+Without explicit paths, the vault defaults to `~/Documents/Vault`, projects to `~/Projects`, the index, hook state and artifact cache to `~/.cache/hive`, and the ledger to `~/.local/state/hive`. On Windows all of them are in `~\.local\state\hive`. `db = "..."` and `ledger = "..."` in `config.toml` override them. Keep them out of `%APPDATA%`/`%LOCALAPPDATA%`: the Claude desktop app redirects files it creates there to its private package store, which other clients cannot see.
 
 If the vault folder does not exist, every command stops with an error naming the path; the hooks exit 0 instead, and `ace hook-start` tells the agent that hive memory is off for the session.
 
@@ -214,7 +254,7 @@ vault/
 └── templates/
 ```
 
-Use the vault's `AGENTS.md` as the shared session protocol. `hive_context` reads project memory and matching notes; MCP does not write vault notes.
+Use the vault's `AGENTS.md` as the shared session protocol. `hive_context` reads project memory and matching notes. Over MCP hive changes no note. What agents propose lands in `inbox/` as `proposal-<date>-<title>.md`: move it into a project folder, or delete it. `hive status` says how many wait.
 
 Check the vault with `hive status` and `hive lint`. The Python launcher equivalents are `python -I hive.py status` and `python -I lint.py`.
 
@@ -239,9 +279,14 @@ Register the absolute path to the built `hive` binary as an MCP server with the 
 - [Codex MCP](../examples/codex-config.toml)
 - [Antigravity MCP](../examples/antigravity-mcp_config.json)
 
-See the [client settings](../README.md#2-connect-one-agent) for where to put each entry.
+See the [agent profiles](#agent-profiles) for where to put each entry. For Claude Code, `claude mcp add hive -- <path> serve`
+does the same.
 On Unix replace the Windows example path with the full path from `realpath target/release/hive`
 or your installed binary. Restart the client and confirm it can call `hive_status`.
+
+If you added the demo note, ask the agent to call `hive_context` for project `demo` and tell you which database it uses. The
+answer should be SQLite. If it finds other notes, compare the executable and vault that `hive_status` shows. For your own
+project, use its folder name in lowercase, with hyphens for spaces. A second client on the same vault shares its notes.
 
 ### Troubleshooting
 
@@ -256,35 +301,23 @@ or your installed binary. Restart the client and confirm it can call `hive_statu
 
 ## Optional session hooks
 
-The hook examples use the native `hive ace hook-start` and `hive ace hook-stop` commands. Replace `<absolute-path-to-hive>` with the built binary path:
+Copy the example for your client and replace `<absolute-path-to-hive>` with the path of the program:
 
-- [Claude Code hooks](../examples/claude-settings-hooks.json)
-- [Codex hooks](../examples/codex-hooks.json)
+- [Claude Code](../examples/claude-settings-hooks.json), into `~/.claude/settings.json`
+- [Codex](../examples/codex-hooks.json), into `~/.codex/hooks.json`. Codex runs new or changed hooks only after you trust
+  them on its `/hooks` screen
 
-Review and trust changed Codex hooks in Codex's `/hooks` screen before relying on them.
+| Hook | What it does |
+|---|---|
+| SessionStart | Adds the lessons that fit the project |
+| Stop | Notes which lessons the agent cited, and asks for an ACE checkpoint after 25 tool calls with an edit. `HIVE_ACE_DISABLE=1` turns off the question |
+| PostToolUse, Codex only | Tells Stop which tools ran and which files a patch touched, since Codex advises against reading its transcript. It runs in the background and stores no commands and no contents |
 
-SessionStart adds relevant playbook lessons. Stop asks for an ACE checkpoint after enough tool calls and edits; `HIVE_ACE_DISABLE=1` turns off that prompt.
+Codex does not tell hooks about patches that fail, so it leaves no `HOT_FILE` traces.
 
-## Untangle with Hive (optional)
-
-Follow the [dependency setup](../skills/untangle/references/setup.md). Put the complete
-`skills/untangle` directory in `~/.codex/skills/untangle` or `~/.claude/skills/untangle`.
-For shared installs link those paths to one maintained copy. Antigravity uses
-`~/.gemini/antigravity/skills/untangle` and Hive also scans `~/.gemini/config/skills`.
-
-Verify with `hive skill "untangle" --scope local --auto-install false`. This returns
-instructions. Ask the agent to run `$untangle` to refactor, explain and map the worktree,
-or `$untangle --audit` to leave source untouched. Hive supplies project decisions and
-checks the result against Graphify. CodeGraph and Understand Anything keep separate local indexes.
-
-## Frontend skill (optional)
-
-Copy `skills/polish/` to `~/.claude/skills/`, `~/.codex/skills/` and `~/.gemini/antigravity/skills/`.
-Agents load it for any UI work. Its gate needs no install:
-
-```bash
-python -I ~/.claude/skills/polish/scripts/slopcheck.py src/
-```
+The checkpoint runs the `hive-ace` skill, which proposes the [lessons](ace.md). Copy the folder
+[`skills/hive-ace`](../skills/hive-ace) to `~/.claude/skills/` for Claude Code, and to `~/.agents/skills/` for Codex and
+Antigravity.
 
 ## Maintenance
 
@@ -294,8 +327,11 @@ python -I ~/.claude/skills/polish/scripts/slopcheck.py src/
 | Run tests and record the outcome for the learning loop | `hive ledger score-run -- cargo test` (or `python scripts/testcache.py run -- cargo test`) |
 | Check which binary, config and ledger a client uses | `hive --version`, then `hive status` |
 | Check the vault | `hive lint` |
+| Go through what agents proposed | `hive status` counts it. File or delete the notes in `inbox/` |
 | Measure the learning loop on a ledger copy | `hive replay` with `HIVE_LEDGER` and `HIVE_VAULT` pointed at copies |
 | Evaluate retrieval with your private question set | `hive eval [path/to/eval_golden.json]` |
+| Rehearse a release | Start the `release` workflow by hand in GitHub Actions: it tests, builds and packs, and drafts nothing |
+| Release | Set the version in `Cargo.toml` (then run `cargo check`, which updates `Cargo.lock`), `pyproject.toml` and the download links in the docs. A test names any you miss. Add new clients to the list in `docs/index.html` and give the changelog section its number. Once that is on `main`, push the tag `v<version>`. The `release` workflow makes a draft with all files. Read it, then publish it. Until then the new download links lead nowhere |
 | Refresh a repository graph | `graphify update .` |
 
 `hive bench` force-refreshes the configured index before measuring. It updates the local disposable index, so expect a refresh when you run it.

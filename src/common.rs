@@ -23,22 +23,6 @@ pub fn is_safe_slug(s: &str) -> bool {
     SAFE_SLUG.is_match(s) && s != "." && s != ".."
 }
 
-/// True for a Windows reserved device name (`con`, `prn`, `aux`, `nul`, `com1`-`com9`, `lpt1`-`lpt9`),
-/// in any case and with or without an extension (`NUL.txt`). Such a path segment opens a device.
-pub fn is_windows_reserved_name(segment: &str) -> bool {
-    let stem = segment
-        .split('.')
-        .next()
-        .unwrap_or("")
-        .trim_end()
-        .to_ascii_lowercase();
-    match stem.as_bytes() {
-        b"con" | b"prn" | b"aux" | b"nul" => true,
-        [b'c', b'o', b'm', d] | [b'l', b'p', b't', d] => (b'1'..=b'9').contains(d),
-        _ => false,
-    }
-}
-
 pub fn validate_slug(name: &str) -> Result<String, String> {
     let s = slugify(name);
     if !is_safe_slug(&s) {
@@ -165,7 +149,7 @@ pub fn frame_section(section: &str, origin: &str) -> String {
 
 /// Characters a reader may render as a line break (Unicode mandatory breaks, plus the FS/GS/RS separators
 /// Python's `splitlines` honours). `str::lines` breaks only at LF.
-const LINE_BREAKS: [char; 10] = [
+pub(crate) const LINE_BREAKS: [char; 10] = [
     '\n', '\r', '\u{0B}', '\u{0C}', '\u{1C}', '\u{1D}', '\u{1E}', '\u{85}', '\u{2028}', '\u{2029}',
 ];
 
@@ -375,7 +359,7 @@ pub fn load_config(
         .ok()
         .map(PathBuf::from)
         .or_else(|| toml_data.get("ledger").map(PathBuf::from))
-        .unwrap_or_else(|| state_dir().join("ledger.jsonl"));
+        .unwrap_or_else(default_ledger);
 
     HiveConfig {
         vault,
@@ -387,11 +371,11 @@ pub fn load_config(
     }
 }
 
-/// Where the index, ledger, hook state and artifact cache live unless config.toml or env say otherwise.
-/// Windows: `%USERPROFILE%\.local\state\hive`, not `%LOCALAPPDATA%`: the Claude desktop app (MSIX) redirects
-/// files it creates under AppData to its private package store, so a SQLite WAL or hook state written there
-/// is invisible to every other client. Elsewhere: `$XDG_CACHE_HOME/hive` (`~/.cache/hive`).
-pub fn state_dir() -> PathBuf {
+/// hive's folder for one kind of file: `$<var>/hive`, else `~/<under_home>/hive`. On Windows always
+/// `%USERPROFILE%\.local\state\hive`, not `%LOCALAPPDATA%`: the Claude desktop app (MSIX) redirects files it creates
+/// under AppData to its private package store, so a SQLite WAL or hook state written there is invisible to every
+/// other client.
+fn user_dir(var: &str, under_home: &str) -> PathBuf {
     let env = |k: &str| {
         std::env::var(k)
             .ok()
@@ -402,9 +386,28 @@ pub fn state_dir() -> PathBuf {
     let base = if cfg!(windows) {
         home.map(|h| h.join(".local").join("state"))
     } else {
-        env("XDG_CACHE_HOME").or_else(|| home.map(|h| h.join(".cache")))
+        env(var).or_else(|| home.map(|h| h.join(under_home)))
     };
     base.unwrap_or_else(std::env::temp_dir).join("hive")
+}
+
+/// Where the index, hook state and artifact cache live unless config.toml or env say otherwise: files hive can make
+/// again, so a cache folder (`~/.cache/hive`) outside Windows.
+pub fn state_dir() -> PathBuf {
+    user_dir("XDG_CACHE_HOME", ".cache")
+}
+
+/// Where the ledger lives unless config.toml or env say otherwise. Nobody can make it again, so it is not with the
+/// cache but in `~/.local/state/hive`. One that is still in the cache folder (the place until 2.15) stays in use
+/// until its owner moves it; `hive status` says how.
+fn default_ledger() -> PathBuf {
+    let cached = state_dir().join("ledger.jsonl");
+    let place = user_dir("XDG_STATE_HOME", ".local/state").join("ledger.jsonl");
+    if !place.exists() && cached.is_file() {
+        cached
+    } else {
+        place
+    }
 }
 
 /// Fail closed: the vault must be an existing folder. Before 2.9.1 a missing `vault` line silently gave every
@@ -420,11 +423,11 @@ pub fn require_vault(vault: &Path) -> Result<(), String> {
     ))
 }
 
-/// One-time upgrade hint: the ledger now defaults to `state_dir()`, but a pre-2.9.1 ledger still sits in
+/// One-time upgrade hint: the ledger now defaults to `default_ledger()`, but a pre-2.9.1 ledger still sits in
 /// `<legacy_base>/hive/ledger.jsonl`. Some(text) only when `ledger` is that default, absent, and the old one exists.
 pub fn legacy_ledger_notice(ledger: &Path, legacy_base: Option<&Path>) -> Option<String> {
     let old = legacy_base?.join("hive").join("ledger.jsonl");
-    let moved = ledger == state_dir().join("ledger.jsonl") && !ledger.exists() && old.is_file();
+    let moved = ledger == default_ledger() && !ledger.exists() && old.is_file();
     moved.then(|| {
         format!(
             "hive: the ledger moved out of AppData in 2.9.1. Move {} to {} (or set ledger = \"<path>\" in \
@@ -442,7 +445,17 @@ pub fn config_summary(cfg: &HiveConfig) -> String {
         || "none (flags, HIVE_* env or defaults)".to_string(),
         |p| p.display().to_string(),
     );
-    format!("config {source}\nledger {}", cfg.ledger.display())
+    let place = user_dir("XDG_STATE_HOME", ".local/state").join("ledger.jsonl");
+    let hint = if cfg.ledger == state_dir().join("ledger.jsonl") && cfg.ledger != place {
+        format!(
+            "\n  this is a cache folder, which cleaners may empty, and a ledger cannot be made again. While no agent is \
+             running, move the file to {}",
+            place.display()
+        )
+    } else {
+        String::new()
+    };
+    format!("config {source}\nledger {}{hint}", cfg.ledger.display())
 }
 
 /// Run by `main` before any command: refuse a missing vault (`vault_override` = a command's own `--vault`
@@ -590,22 +603,16 @@ mod tests {
         );
 
         let old_base = tmp.join("old");
-        assert_eq!(
-            legacy_ledger_notice(&state.join("ledger.jsonl"), None),
-            None
-        );
+        let default = default_ledger();
+        assert_eq!(legacy_ledger_notice(&default, None), None);
         // no old ledger: nothing to say
-        assert_eq!(
-            legacy_ledger_notice(&state.join("ledger.jsonl"), Some(&old_base)),
-            None
-        );
+        assert_eq!(legacy_ledger_notice(&default, Some(&old_base)), None);
         fs::write(old_base.join("hive").join("ledger.jsonl"), "{}\n").unwrap();
         // an explicit (non-default) ledger path never gets the hint
         assert_eq!(
             legacy_ledger_notice(&tmp.join("mine.jsonl"), Some(&old_base)),
             None
         );
-        let default = state.join("ledger.jsonl");
         let notice = legacy_ledger_notice(&default, Some(&old_base));
         assert_eq!(notice.is_some(), !default.exists(), "{notice:?}");
         let _ = fs::remove_dir_all(&tmp);
@@ -619,34 +626,6 @@ mod tests {
         assert!(validate_slug(".").is_err());
         assert!(validate_slug("..").is_err());
         assert!(validate_slug("a/b").is_err());
-    }
-
-    #[test]
-    fn test_windows_reserved_names() {
-        for (name, reserved) in [
-            ("con", true),
-            ("CON", true),
-            ("Prn", true),
-            ("aux", true),
-            ("nul", true),
-            ("Nul.txt", true),
-            ("con.tar.gz", true),
-            ("com1", true),
-            ("COM9", true),
-            ("lpt1", true),
-            ("LPT9.log", true),
-            ("con ", true),
-            ("com0", false),
-            ("lpt10", false),
-            ("com", false),
-            ("console", false),
-            ("nul-pkg", false),
-            ("auxiliary", false),
-            ("my.con", false),
-            ("", false),
-        ] {
-            assert_eq!(is_windows_reserved_name(name), reserved, "{name:?}");
-        }
     }
 
     #[test]
