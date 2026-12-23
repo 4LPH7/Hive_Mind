@@ -5,12 +5,14 @@ All notable changes to `ai-hive` will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [Unreleased]
+## [3.0.0] - 2026-12-23
 
-Fixes from a full review of 2.15.1. Each fix has a regression test. The search index is rebuilt
-once on first use. Until every client is updated, a note indexed by an older hive keeps its old project name, and search in
-other scripts can miss it. Copy `skills/hive-ace` to your agents again: it now explains the `UNVERIFIED` label. If you use
-`hive skill`, `polish` or `untangle`, read "Removed" before you update.
+Fixes from a full review of 2.15.1, each with a regression test, and two new tools for agents. A command and a tool are
+gone, hence 3.0.0: if you use `hive skill`, `polish` or `untangle`, read "Removed" before you update.
+
+The search index is rebuilt once on first use. Until every client is updated, a note indexed by an older hive keeps its
+old project name, and search in other scripts can miss it. Copy `skills/hive-ace` to your agents again: it now explains
+the `UNVERIFIED` label.
 
 After updating, run `hive lint` once:
 - `lesson-unrecorded`: lessons from before 2.7 have no state record and now count as unproven. Read them with
@@ -20,9 +22,9 @@ After updating, run `hive lint` once:
 
 Outside Windows, `hive status` tells you when your ledger is still in the cache folder and where to move it.
 
-If you use Codex, copy its [hooks](examples/codex-hooks.json) again and trust them on its `/hooks` screen. Without the new
-`PostToolUse` entry it gets no ACE checkpoints. Antigravity and VS Code read their settings from
-[new places](docs/setup.md#agent-profiles).
+If you use Codex, copy its hooks from `examples/codex-hooks.json` again and trust them on its `/hooks` screen. Without the
+new `PostToolUse` entry it gets no ACE checkpoints. Antigravity and VS Code read their settings from new places, listed in
+`docs/setup.md`.
 
 ### Changed
 - Lessons that are not canonical are marked `UNVERIFIED` in `hive_context`, `ace show` and the SessionStart hook.
@@ -75,10 +77,9 @@ If you use Codex, copy its [hooks](examples/codex-hooks.json) again and trust th
 ### Security
 - Lesson states, quarantine rules and ratchet rules that cannot be read are an error. One bad byte used to make every
   lesson trusted or lift every quarantine, and the next save made it permanent.
-- A note named `playbook.md`, or with a name that ends so, escaped `hive quarantine`. Only the real playbooks are exempt now,
-  whose lessons are judged one by one.
 - Votes of a quarantined session no longer prove lessons, and all of its notes are hidden, not only the ones in `inbox/`
-  and `codices/`. A quarantined lesson stays hidden when its state record is lost.
+  and `codices/`. In a playbook that goes lesson by lesson. A quarantined lesson stays hidden when its state record is
+  lost.
 - `hive lint --staged` checks the staged bytes. It read the copy on disk, and checked nothing when the vault is a
   subfolder of its repository, for names that are not ASCII, and when git failed.
 - `hive snapshot` refuses notes that are not UTF-8 and finds secrets in UTF-16 attachments. A UTF-16 note with a key in

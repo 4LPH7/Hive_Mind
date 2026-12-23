@@ -10,7 +10,7 @@ A console can remain open behind the wizard. Close the wizard when finished.
 Or use Node.js with npm on Windows x64:
 
 ```powershell
-npx --yes https://github.com/4LPH7/Hive_Mind/releases/download/v2.15.1/hive-setup.tgz
+npx --yes https://github.com/4LPH7/Hive_Mind/releases/download/v3.0.0/hive-setup.tgz
 ```
 
 This versioned package contains the executable. No npm login or global package installation is required.
@@ -19,7 +19,7 @@ Use `install` for unattended setup, or `--help` to see native installation flags
 Without Node, pass the same arguments directly to the downloaded executable.
 
 ```powershell
-npx --yes https://github.com/4LPH7/Hive_Mind/releases/download/v2.15.1/hive-setup.tgz install --install-dir "D:\Apps\Hive" --vault "D:\Notes" --projects "D:\Code" --agents cursor,trae,vscode
+npx --yes https://github.com/4LPH7/Hive_Mind/releases/download/v3.0.0/hive-setup.tgz install --install-dir "D:\Apps\Hive" --vault "D:\Notes" --projects "D:\Code" --agents cursor,trae,vscode
 ```
 
 All flags are optional. Choose absolute paths. `--install-dir` sets the executable folder
@@ -64,9 +64,6 @@ Add the entry to the settings your client already has. Keep the others.
 | `trae` | [TRAE](https://docs.trae.ai/ide/add-mcp-servers) | **Raw Config (JSON)** in its MCP settings, or `.trae/mcp.json` in a project |
 | `stdio` | Any other client that can start a local MCP server | Copy the command and its argument into the client's own format |
 
-Hive 2.15.1 knows only `codex`, `cursor`, `trae`, `claude`, `antigravity`, `vscode` and `stdio`, and prints outdated
-settings for Antigravity and VS Code.
-
 When a client's settings look different after an update, go by its own page, linked above. Avoid committing personal paths
 to shared projects. Restart each agent and ask it to call `hive_status`. Compare the vault paths before sharing notes.
 Clients that only connect to servers on the web need a different transport.
@@ -78,7 +75,7 @@ Close your agents. Choose **Uninstall Hive** in the wizard or run one of these i
 ```powershell
 & "$HOME\.local\share\hive\bin\hive.exe" uninstall
 # Or, including for older 2.14.0 installs
-npx --yes https://github.com/4LPH7/Hive_Mind/releases/download/v2.15.1/hive-setup.tgz remove
+npx --yes https://github.com/4LPH7/Hive_Mind/releases/download/v3.0.0/hive-setup.tgz remove
 ```
 
 `remove` and `uninstall` are aliases. The CLI runs without a prompt. It removes only the per-user
@@ -94,8 +91,8 @@ version and executable path. A client configured with an absolute path ignores c
 
 ## Linux and macOS
 
-Releases after 2.15.1 have a download for Linux x64 (a static binary, so any distribution works) and for macOS on Apple
-silicon. [Check the file](#verify-a-download), then run this in the download folder:
+Since 3.0.0 there is a download for Linux x64 (a static binary, so any distribution works) and for macOS on Apple silicon.
+[Check the file](#verify-a-download), then run this in the download folder:
 
 ```sh
 tar -xzf hive-*.tar.gz
@@ -112,7 +109,7 @@ If macOS refuses a file you got with a browser, remove the browser's mark with
 
 ## Verify a download
 
-GitHub builds every release after 2.15.1 from the tagged commit and signs which commit and workflow each file came from.
+Since 3.0.0 GitHub builds every release from the tagged commit and signs which commit and workflow each file came from.
 Check that with the [GitHub CLI](https://cli.github.com), signed in to any account:
 
 ```sh
@@ -127,7 +124,7 @@ can replace the file can replace the checksum too. On Linux run `sha256sum -c <f
 `shasum -a 256 -c <file>.sha256`, and on Windows, before you rename the file, this in PowerShell:
 
 ```powershell
-$file = "hive-2.15.1-x86_64-pc-windows-msvc.exe"
+$file = "hive-3.0.0-x86_64-pc-windows-msvc.exe"
 $expected = ((Get-Content -LiteralPath "$file.sha256" -Raw) -split '\s+')[0]
 if ((Get-FileHash -LiteralPath $file -Algorithm SHA256).Hash -ne $expected) {
     throw "Checksum mismatch. Do not run this download."
@@ -334,7 +331,7 @@ Antigravity.
 | Measure the learning loop on a ledger copy | `hive replay` with `HIVE_LEDGER` and `HIVE_VAULT` pointed at copies |
 | Evaluate retrieval with your private question set | `hive eval [path/to/eval_golden.json]` |
 | Rehearse a release | Start the `release` workflow by hand in GitHub Actions: it tests, builds and packs, and drafts nothing |
-| Release | Set the version in `Cargo.toml` (then run `cargo check`, which updates `Cargo.lock`), `pyproject.toml` and the download links in the docs, and add new clients to the list in `docs/index.html`. Give the changelog section its number and push the tag `v<version>`. The `release` workflow makes a draft with all files. Read it, then publish it |
+| Release | Set the version in `Cargo.toml` (then run `cargo check`, which updates `Cargo.lock`), `pyproject.toml` and the download links in the docs. A test names any you miss. Add new clients to the list in `docs/index.html` and give the changelog section its number. Once that is on `main`, push the tag `v<version>`. The `release` workflow makes a draft with all files. Read it, then publish it. Until then the new download links lead nowhere |
 | Refresh a repository graph | `graphify update .` |
 
 `hive bench` force-refreshes the configured index before measuring. It updates the local disposable index, so expect a refresh when you run it.
