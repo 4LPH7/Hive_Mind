@@ -5,17 +5,6 @@ All notable changes to `ai-hive` will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [Unreleased]
-
-### Fixed
-- Lessons without a state record keep their place in a full playbook until you run `hive ace approve`. The first new lesson
-  after the update to 3.0.0 would have deleted one of them.
-- While another process holds the index, a request waits for it once instead of once per search.
-- An index that SQLite reports as damaged is rebuilt even when its last check had passed.
-- "Pass: `name`" in a note is no longer taken for a password.
-- A key in another section of `config.toml` no longer sets `vault`, `projects`, `db` or `ledger`. They belong at the top or
-  under `[hive]`.
-
 ## [3.0.0] - 2026-12-23
 
 Fixes from a full review of 2.15.1, each with a regression test, and two new tools for agents. A command and a tool are
@@ -52,7 +41,7 @@ new `PostToolUse` entry it gets no ACE checkpoints. Antigravity and VS Code read
 - The installer prints the current settings for Antigravity (`~/.gemini/config/mcp_config.json`) and VS Code
   (`~/.copilot/mcp-config.json`). VS Code removes the mode that reads `.vscode/mcp.json` in February 2027.
 - A lesson without a state record is unproven instead of canonical. `hive ace approve <scope> --yes` accepts the lessons
-  of an old playbook.
+  of an old playbook. Until then they keep their place when a playbook is full.
 - One delta is one vote `helpful` and one `harmful` per lesson, whatever number it gives, and `"remove"` needs a
   `"reason"`, which `hive audit <id>` shows.
 - The ledger's default place is `~/.local/state/hive` instead of `~/.cache/hive`, outside Windows. A ledger in the old
@@ -137,6 +126,10 @@ new `PostToolUse` entry it gets no ACE checkpoints. Antigravity and VS Code read
 - Loops of links no longer list notes many times over or hang `hive status` and `hive lint`.
 - The ratchet gate and `hive graph --mode impact` see renamed files and names that are not ASCII.
 - A damaged `_conflicts.md` no longer makes `hive ace apply` report a failure after it has saved.
+- While another process holds the index, a request waits for it once instead of once per search.
+- An index that SQLite reports as damaged is rebuilt even when its last check had passed.
+- A key in another section of `config.toml` no longer sets `vault`, `projects`, `db` or `ledger`. They belong at the top or
+  under `[hive]`.
 
 ### Removed
 - The `hive_skill` tool and the `hive skill` command. Hive is a memory, and Claude Code and Codex load skills themselves.
