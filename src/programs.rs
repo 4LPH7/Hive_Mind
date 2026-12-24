@@ -22,7 +22,8 @@ pub fn command(name: &str) -> Command {
         let root = std::env::var_os("SystemRoot").map(PathBuf::from);
         root.map_or_else(|| file.clone().into(), |r| r.join("System32").join(&file))
     };
-    Command::new(find(&[&file], &[], &[]).unwrap_or_else(nowhere))
+    let program = find(&[&file], &[], &[]).unwrap_or_else(nowhere);
+    Command::new(program)
 }
 
 /// Without a window. Opened from Explorer, or by an agent, hive has no console, and then Windows would give a new one to

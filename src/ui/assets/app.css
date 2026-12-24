@@ -134,6 +134,8 @@ td a{display:inline-block;padding:10px 0}
 .tick input:disabled{opacity:.45;cursor:default}
 #s-folders .act{margin-top:16px}
 
+/* until the glass is there, the main button already has its shape */
+:root:not(.alive) [data-glass=main]:not(i){background:var(--violet)}
 /* without WebGL2 */
 .plain [data-glass]{border:1px solid var(--violet);background:var(--field)}
 .plain [data-glass=main]{background:var(--violet)}

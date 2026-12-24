@@ -13,7 +13,7 @@
     const make = (name, attributes, ...inside) => { const n = document.createElementNS("http://www.w3.org/2000/svg", name); for (const [k, v] of Object.entries(attributes)) n.setAttribute(k, v); n.append(...inside); return n; };
     document.getElementById("bend")?.closest("svg").remove();
     document.body.append(make("svg", { width: 0, height: 0, "aria-hidden": "true", style: "position:absolute" }, make("filter", { id: "bend", x: 0, y: 0, width: "100%", height: "100%", "color-interpolation-filters": "sRGB" },
-      make("feImage", { href: c.toDataURL(), x: 0, y: 0, width: c.width, height: c.height, result: "map", preserveAspectRatio: "none" }), make("feGaussianBlur", { in: "SourceGraphic", stdDeviation: 1.6, result: "soft" }), make("feDisplacementMap", { in: "soft", in2: "map", scale: 46, xChannelSelector: "R", yChannelSelector: "G" }))));
+      make("feImage", { href: c.toDataURL(), x: 0, y: 0, width: c.width, height: c.height, result: "map", preserveAspectRatio: "none" }), make("feGaussianBlur", { in: "SourceGraphic", stdDeviation: 7, result: "soft" }), make("feDisplacementMap", { in: "soft", in2: "map", scale: 46, xChannelSelector: "R", yChannelSelector: "G" }))));
   };
   if (navigator.userAgentData && CSS.supports("backdrop-filter", "url(#bend)")) {
     document.fonts.ready.then(() => { draw(); bar.classList.add("bends"); });

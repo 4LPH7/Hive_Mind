@@ -74,7 +74,8 @@ fn default_browser(_url: &str) -> bool {
 #[cfg(windows)]
 pub fn show(path: &Path) -> Result<(), String> {
     let root = std::env::var_os("SystemRoot").ok_or("Missing SystemRoot")?;
-    let mut command = Command::new(Path::new(&root).join("explorer.exe"));
+    let program = Path::new(&root).join("explorer.exe");
+    let mut command = Command::new(program);
     std::os::windows::process::CommandExt::raw_arg(&mut command, argument(path));
     let started = command.spawn();
     started

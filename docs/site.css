@@ -46,7 +46,7 @@ canvas{position:absolute;inset:0;width:100%;height:100%;z-index:-1;pointer-event
 /* ---------------------------------------------------------------- the bar: glass over the page itself */
 .bar{position:fixed;z-index:5;top:14px;left:50%;translate:-50%;display:flex;align-items:center;gap:0 4px;width:max-content;max-width:calc(100vw - 20px);padding:5px 8px;border-radius:29px;background:#0000008c;backdrop-filter:blur(14px) saturate(1.5)}
 .bar::before{content:"";position:absolute;inset:0;border-radius:inherit;padding:1px;background:linear-gradient(135deg,#f5f1ffd9,#6d28ff8c 28%,#6d28ff59 62%,#c4b0ffcc);mask:linear-gradient(#000 0 0) content-box exclude,linear-gradient(#000 0 0);pointer-events:none}
-.bar.bends{background:#0000006b;backdrop-filter:url(#bend) saturate(1.5)}
+.bar.bends{background:#00000099;backdrop-filter:url(#bend) saturate(1.5)}
 .bar a{padding:10px 15px;border-radius:22px;font-weight:700;text-decoration:none;color:var(--white);white-space:nowrap}
 .bar .name{font-size:20px;letter-spacing:-.01em;margin-right:14px}
 .bar a[aria-current]{background:#6d28ff80}
@@ -183,6 +183,8 @@ footer nav{grid-column:1/-1;display:flex;flex-wrap:wrap;gap:4px 30px}
 footer nav a{padding:10px 0;font-weight:700}
 footer>p{grid-column:1/-1;font-size:16px;color:var(--dim);max-width:96ch}
 
+/* until the glass is there, the main button already has its shape */
+:root:not(.alive) [data-glass=main]:not(i){background:var(--violet)}
 /* without WebGL2 */
 .plain [data-glass]{border:1px solid var(--violet);background:var(--field)}
 .plain [data-glass=main]{background:var(--violet)}

@@ -233,9 +233,10 @@ fn test_access_rights_stay() {
     let home = Home::new();
     home.put(CURSOR, "{}");
     let file = home.0.join(CURSOR);
-    let root = PathBuf::from(std::env::var_os("SystemRoot").unwrap());
+    let program =
+        PathBuf::from(std::env::var_os("SystemRoot").unwrap()).join("System32/icacls.exe");
     let icacls = |args: &[&str]| {
-        let mut command = Command::new(root.join("System32/icacls.exe"));
+        let mut command = Command::new(&program);
         let out = command.arg(&file).args(args).output().unwrap();
         String::from_utf8_lossy(&out.stdout).into_owned()
     };
