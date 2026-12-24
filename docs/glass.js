@@ -344,8 +344,8 @@ class Pane {
   get lit() { return Math.max(0, this.lit_.x); }
   get shine() { return Math.max(0, this.shine_.x) * (1 + this.glow.x * .8); }
   get there() { return between(0, this.there_.x, 1); }
-  /** The main button gets lighter under the pointer. */
-  get hue() { const { tint } = this, more = this.kind === "main" ? this.glow.x * .4 : 0; return tint && [...tint.slice(0, 3).map(c => c + (1 - c) * more), tint[3]]; }
+  /** The main button gets lighter under the pointer. `data-strong`: how strong the colour is, from 0 to 1. */
+  get hue() { const { tint } = this, more = this.kind === "main" ? this.glow.x * .4 : 0; return tint && [...tint.slice(0, 3).map(c => c + (1 - c) * more), tint[3] * +(this.el.dataset.strong ?? 1)]; }
   #listen() {
     const { el } = this, aim = e => { const r = el.getBoundingClientRect(); this.hand = [e.clientX - r.left - r.width / 2, e.clientY - r.top - r.height / 2]; };
     const wake = () => Loop.wake(.4);
@@ -450,20 +450,20 @@ const Loop = (() => {
 class Lens extends Pane {
   constructor(el, options) {
     super(el, { ...options, press: false });
-    this.edges = Object.fromEntries(["l", "r", "t", "b"].map(k => [k, new Spring(430, 37)]));
+    this.edges = Object.fromEntries(["l", "r", "t", "b"].map(k => [k, new Spring(520, 41)]));
   }
   measure(frame, glide = false) {
     const pane = this.target() ?? this.el, r = pane.getBoundingClientRect(), to = { l: r.left - frame.left, r: r.right - frame.left, t: r.top - frame.top, b: r.bottom - frame.top };
     this.radius = Math.min(parseFloat(getComputedStyle(pane).borderTopLeftRadius) || 0, r.height / 2);
     for (const [low, high] of [["l", "r"], ["t", "b"]]) {
       const ahead = to[low] + to[high] > this.edges[low].x + this.edges[high].x;
-      for (const k of [low, high]) Object.assign(this.edges[k], (k === high) === ahead ? { stiff: 560, damp: 38 } : { stiff: 430, damp: 37 }, { goal: to[k] });
+      for (const k of [low, high]) Object.assign(this.edges[k], (k === high) === ahead ? { stiff: 580, damp: 40 } : { stiff: 520, damp: 41 }, { goal: to[k] });
     }
     if (!glide || !this.ready) { for (const e of Object.values(this.edges)) e.still(); this.ready = true; }
     this.#lie();
   }
   /** On its way the rim is faint: no bright line runs through a word. */
-  get shine() { return super.shine * (1 - .4 * Math.min(1, Math.max(...Object.values(this.edges).map(e => Math.abs(e.goal - e.x))) / 40)); }
+  get shine() { return super.shine * (1 - .85 * Math.min(1, Math.max(...Object.values(this.edges).map(e => Math.abs(e.goal - e.x))) / 40)); }
   target() { return this.el.querySelector(':scope > [aria-current], :scope > [aria-pressed=true], :scope > :has(> :checked)'); }
   #lie() {
     const { l, r, t, b } = this.edges;
@@ -525,7 +525,7 @@ class Sheet {
       for (const kind of [el.dataset.glass && (el.matches(":disabled,[aria-disabled=true]:not(.busy)") ? "off" : el.dataset.glass), el.dataset.lens != null && "lens"].filter(Boolean)) {
         const key = kind === "lens" ? el.dataset : el, old = this.#panes.get(key), pane = old ?? this.#make(el, kind);
         if (old && old.kind !== kind) { old.kind = kind; old.tint = Sheet.KINDS[kind].tint; }
-        pane.shine_.goal = kind === "row" && el.querySelector(":checked") ? 1.9 : Sheet.KINDS[kind].shine; // the chosen one has the bright edge
+        pane.shine_.goal = kind === "row" && el.querySelector(":checked") ? (el.closest(":disabled") ? .9 : 1.9) : Sheet.KINDS[kind].shine; // the chosen one has the bright edge
         pane.lit_.goal = +(el.dataset.lit ?? 0) * (el.closest(":disabled") ? .4 : 1);
         pane.measure(frame, glide && el !== at_once);
         found.set(key, pane);
@@ -572,9 +572,9 @@ class Sheet {
    * or up instead of across. */
   #flight({ a, b, t }) {
     const beside = Math.abs(b.x - a.x) > (a.w + b.w) / 2 - 8, [along, across, length, breadth] = beside ? ["x", "y", "w", "h"] : ["y", "x", "h", "w"];
-    const side = b[along] < a[along] ? -1 : 1, start = a[along] + side * (a[length] / 2 - 15), end = b[along] - side * (b[length] / 2 - 15);
-    const line = beside ? b.y : b.x + b.w * .3, inA = between(a[across] - a[breadth] / 2 + 34, line, a[across] + a[breadth] / 2 - 34);
-    const go = between(0, (t - .16) / .5, 1), e = go * go * (3 - 2 * go), out = Math.sin(Math.PI * between(0, t, 1)), size = 30 + 14 * out, long = size * (1 + .3 * Math.sin(Math.PI * go));
+    const side = b[along] < a[along] ? -1 : 1, start = a[along] + side * (a[length] / 2 + 3), end = b[along] - side * (b[length] / 2 - 6);
+    const line = beside ? b.y : b.x + b.w * .3, corner = Math.min(a[breadth] / 2, a.radius + 14), inA = between(a[across] - a[breadth] / 2 + corner, line, a[across] + a[breadth] / 2 - corner);
+    const go = between(0, (t - .16) / .5, 1), e = go * go * (3 - 2 * go), out = Math.sin(Math.PI * between(0, t, 1)), size = 12 + 32 * out, long = size * (1 + .3 * Math.sin(Math.PI * go));
     const drop = { [along]: mix(start, end, e), [across]: mix(inA, line, e), [length]: long, [breadth]: size, radius: size / 2, there: 1, tint: [.62, .4, 1, .97 * between(0, (out - .3) * 2.2, 1)], shine: 2, deep: 11 };
     return { panes: [a, b, drop], merge: 6 + 16 * out, frost: .8, shadow: .4 };
   }

@@ -59,7 +59,7 @@ function gate(title, ...text) {
   Scene.pose(null);
 }
 const again = () => ["Open Hive Mind again from the Start menu, or run ", el("code", {}, "hive ui"), "."];
-const ended = () => gate("Hive is not running", ...again());
+const ended = () => gate("This window lost its connection to Hive", "Your agents keep their memory. ", ...again());
 function failed(e) {
   if (e.status === 401) gate("This window is not signed in any more", ...again());
   else if (e.status) gate("Something went wrong", e.message);
@@ -89,13 +89,13 @@ const HOLDS = ["connected", "launcher"], WRONG = ["broken", "other", "unreadable
 const LINKS = {
   connected: ["Connected", a => [`${a.name} is connected`, "It starts Hive by itself and reads your notes."]],
   launcher: ["Connected through Python", a => [`${a.name} starts Hive through Python`, "That works. It can also start hive.exe directly, without Python.", "Use hive.exe"]],
-  broken: ["Its entry points to a missing program", a => [`${a.name} cannot find Hive`, "Its settings name a program that is not there any more.", "Repair"]],
+  broken: ["Its entry points to a missing program", a => [`${a.name} cannot find Hive`, "The hive entry in its settings names a program that is not there any more.", "Repair"]],
   other: ["Its hive entry starts another program", a => [`${a.name} starts another program as hive`, `Look at the entry named hive in ~/${a.file} before you replace it.`, "Replace it"]],
   off: ["Not connected", a => [`${a.name} does not have this memory yet`, null, `Connect ${a.name}`]],
   unreadable: ["Its settings cannot be read", a => [`Hive cannot read the settings of ${a.name}`, `So it leaves ~/${a.file} alone. ${a.fault ? `The mistake is at ${a.fault}, or just before it.` : ""} Correct the file, then check again.`]],
 };
 const HOW = {
-  file: a => `Hive ${a.link === "off" ? "adds this entry to" : "replaces its entry in"} ~/${a.file}. Everything else in the file stays, and Hive keeps a copy of it.`,
+  file: a => `Hive ${a.link === "off" ? "adds only this entry to" : "replaces only the hive entry in"} ~/${a.file}, and keeps a copy of the old file in ~/.local/state/hive/backups.`,
   command: a => `Hive ${a.link === "off" ? "" : "takes the old entry out and "}runs this ${a.name} command for you. Your other settings do not change.`,
   copy: a => `Hive cannot do this by itself here. Copy the entry into ~/${a.file}, next to what is there.`,
 };
@@ -110,6 +110,10 @@ let running = false, batch = null; // several agents at once: at work, and after
 const agent = id => data.agents.find(a => a.id === id);
 /** Agents that one click can connect. */
 const free = () => data.agents.filter(a => a.link === "off" && a.how !== "copy");
+/** It is connected, but nobody has seen it use hive yet. */
+const untried = a => a.link === "connected" && (newly.has(a.id) || !a.seen);
+/** The panel holds the next step, so its button is the filled one: only one is, on every screen. */
+const steps = () => Boolean(batch) || (agent(chosen) && (WRONG.includes(agent(chosen).link) || untried(agent(chosen))));
 /** The button above the list has something to do that the open panel does not already offer. */
 const offered = () => data.folders.ready && (free().length > 1 || (free().length === 1 && (batch || chosen !== free()[0].id)));
 const row = id => document.querySelector(`#hosts label[data-id="${id}"]`);
@@ -147,6 +151,7 @@ function agentList() {
   byId("none").hidden = data.agents.length > 0;
   if (running) return;
   byId("everyone").hidden = !offered();
+  byId("everyone").dataset.glass = steps() ? "quiet" : "main";
   if (offered()) byId("everyone").textContent = everyoneSays();
 }
 
@@ -207,6 +212,8 @@ function lines(text) {
     return span;
   });
 }
+/** The code that a panel is about, with a line above it that says what it is. */
+const named = (text, label) => [el("p", { class: "what" }, label), entry(text, label)];
 const entry = (text, label = "What Hive adds") => el("pre", { tabindex: "0", role: "group", "aria-label": label }, lines(text));
 /** What to ask an agent that has just been connected: its answer shows that it works. */
 const QUESTION = "Call hive_status. What does Hive Mind remember?";
@@ -235,18 +242,18 @@ function another() {
   return [title("Any agent that speaks MCP can join"), pick, where, copy, text];
 }
 function one(a) {
-  const [head, text, action] = LINKS[a.link][1](a), quiet = offered(); // then the button above the list is the main one
+  const [head, text, action] = LINKS[a.link][1](a), quiet = offered() && !steps(); // then the button above the list is the main one
   const adds = a.how === "command" ? a.command : pretty(a.settings), back = a.undo && !["off", "connected"].includes(a.undo) && act("undo", "Put back the old entry", true);
-  const fresh = !action && a.link !== "unreadable" && !running && (newly.has(a.id) || !a.seen);
+  const fresh = !running && untried(a), code = () => named(adds, a.how === "command" ? "The command" : "The new entry");
   const parts = [title(head), text && !fresh && el("p", {}, text)];
   if (action) parts.push(el("p", {}, HOW[a.how](a)));
   if (note) parts.push(el("p", wrong ? { class: "wrong", role: "alert" } : {}, note));
-  if (running) return action ? [...parts, entry(adds)] : parts;
+  if (running) return action ? [...parts, ...code()] : parts;
   // an agent must not start a file in the download folder
-  if (action && !data.folders.ready && a.how !== "copy") return [...parts, el("p", {}, "Install Hive first, so that the agent starts the installed program."), entry(adds)];
-  if (a.link === "unreadable") parts.push(copyRow(() => adds, { before: [act("again", "Check again"), el("button", { class: "act", "data-glass": "quiet", type: "button", "data-show": "agent", "data-agent": a.id }, "Open file")] }), el("p", {}, "The entry that Hive needs in there:"), entry(adds));
-  else if (action && a.how === "copy") parts.push(copyRow(() => adds, { main: !quiet }), entry(adds));
-  else if (action) parts.push(el("div", { class: "row" }, act("connect", wrong ? "Try again" : action, quiet), back, a.link === "launcher" && link("disconnect", "Disconnect")), entry(adds));
+  if (action && !data.folders.ready && a.how !== "copy") return [...parts, el("p", {}, "Install Hive first, so that the agent starts the installed program."), ...code()];
+  if (a.link === "unreadable") parts.push(copyRow(() => adds, { before: [act("again", "Check again"), el("button", { class: "act", "data-glass": "quiet", type: "button", "data-show": "agent", "data-agent": a.id }, "Open file")] }), ...named(adds, "The entry that Hive needs in there"));
+  else if (action && a.how === "copy") parts.push(copyRow(() => adds, { main: !quiet }), ...code());
+  else if (action) parts.push(el("div", { class: "row" }, act("connect", wrong ? "Try again" : action, quiet), back, a.link === "launcher" && link("disconnect", "Disconnect")), ...code());
   else {
     const off = a.how !== "copy" && link(a.undo === "off" ? "undo" : "disconnect", "Disconnect");
     if (fresh) parts.push(question(`Restart ${a.name}. From then on it starts Hive by itself and reads your notes. To test it, ask:`, { main: true, after: [back, off] }));
@@ -259,7 +266,7 @@ function together({ done, missed }) {
   const head = !done.length ? "No agent was connected" : all ? "Now restart your agents" : `${names(done.map(id => agent(id).name))} ${done.length > 1 ? "are" : "is"} connected`;
   return [title(head), missed.map(text => el("p", { class: "wrong", role: "alert" }, text)),
     done.length && question(all ? "From then on they start Hive by themselves. To test it, ask one of them:" : done.length > 1 ? "Restart them, then ask one of them this:" : "Restart it, then ask it this:",
-      { main: true, after: [link("part", done.length > 2 ? `Disconnect all ${done.length}` : done.length > 1 ? "Disconnect both" : "Disconnect")] })];
+      { main: true })];
 }
 /** Every arm is an agent that has this memory. */
 const hold = (strike = null) => Scene.pose(byId("detail"), data.agents.filter(a => HOLDS.includes(a.link)).map(a => row(a.id)), { strike: strike && row(strike), wait: running ? .05 : undefined }); // while several are connected, the list stays where it is
@@ -272,7 +279,7 @@ function show(strike = null) {
 const ask = (kind, id) => call("POST", "/api/" + kind, { agent: id }).then(take);
 const refresh = () => call("GET", "/api/home").then(take);
 const look = () => byId("detail").querySelector("h2").focus({ focusVisible: false });
-const SAYS = { connect: "Connecting…", undo: "Putting it back…", disconnect: "Disconnecting…", part: "Disconnecting…", again: "Checking…" };
+const SAYS = { connect: "Connecting…", undo: "Putting it back…", disconnect: "Disconnecting…", again: "Checking…" };
 
 /** The row of an agent that is being connected says so. */
 function works(id) {
@@ -297,7 +304,6 @@ async function click(button) {
   wrong = false;
   try {
     if (kind === "again") await refresh();
-    else if (kind === "part") for (const id of batch.done) await ask(agent(id).undo === "off" ? "undo" : "disconnect", id);
     else await ask(kind, a.id);
     batch = null;
     if (kind === "connect") joined(a.id);
@@ -321,6 +327,8 @@ async function everyone() {
   if (working) return;
   const button = byId("everyone"), open = free(), done = [], missed = [];
   working = running = true;
+  button.dataset.glass = "quiet"; // now it tells, and does nothing
+  byId("detail").style.minHeight = `${byId("detail").offsetHeight}px`; // only the light moves while they are connected
   note = "";
   wrong = false;
   batch = null;
@@ -345,6 +353,7 @@ async function everyone() {
     if (!batch && missed.length) [note, wrong] = [missed[0], true];
   } catch (e) { failed(e); return; } finally {
     working = running = false;
+    byId("detail").style.minHeight = "";
     rested(button);
   }
   show();
@@ -383,7 +392,7 @@ function projects() {
   const cut = !all && list.length > FEW + REST;
   byId("rows").replaceChildren(...(cut ? list.slice(0, FEW) : list).map(p => {
     const d = days(p.updated), age = d == null ? "No date" : `Updated ${ago(d)}`;
-    return el("tr", {}, el("td", {}, p.slug), el("td", {}, age + (p.newer ? `, ${plural(p.newer, "note")} added since` : "")), el("td", {}, words[p.graph] ?? "No repository"), el("td", {}, open(p)));
+    return el("tr", {}, el("td", {}, p.slug), el("td", {}, el("span", {}, age + (p.newer ? "," : "")), p.newer > 0 && [" ", el("span", {}, `${plural(p.newer, "note")} added since`)]), el("td", {}, words[p.graph] ?? "No repository"), el("td", {}, open(p)));
   }));
   if (!list.length) byId("rows").replaceChildren(el("tr", {}, el("td", { colspan: 4 }, "No project has a memory yet. An agent writes one at the end of its first session.")));
   byId("more").hidden = !cut;
@@ -438,6 +447,7 @@ byId("hosts").addEventListener("change", e => {
   if (working) { row(chosen).querySelector("input").checked = true; return; }
   [chosen, note, wrong, batch] = [e.target.value, "", false, null];
   show();
+  if (innerWidth <= 860) byId("detail").scrollIntoView({ block: "nearest", behavior: calm.matches ? "auto" : "smooth" }); // there it lies under the list
 });
 byId("everyone").addEventListener("click", everyone);
 byId("install").addEventListener("click", e => install(e.target));

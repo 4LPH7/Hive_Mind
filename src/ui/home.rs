@@ -86,6 +86,12 @@ pub fn before_setup() -> Home {
     Home {
         setup: Some(crate::scan::scan(&agents::home())),
         agents: agents::detect_all(&BTreeMap::new()),
+        folders: Folders {
+            program: crate::install::destination()
+                .map(|p| p.display().to_string())
+                .unwrap_or_default(),
+            ..Folders::default()
+        },
         ..without_vault("No folder was chosen for your notes yet.")
     }
 }

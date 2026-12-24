@@ -68,8 +68,10 @@ main>section{animation:come .22s var(--out)}
 .hosts,.choose{display:grid;gap:10px;justify-items:stretch}
 .hosts label{position:relative;display:grid;padding:13px 48px 14px 24px;border-radius:24px;cursor:pointer}
 .hosts input[type=radio]{position:absolute;inset:0;opacity:0;margin:0;width:100%;height:100%}
-.hosts label::after{content:"";position:absolute;right:23px;top:50%;width:9px;height:9px;margin-top:-5px;border:solid #fff;border-width:2.5px 2.5px 0 0;border-radius:1px;rotate:45deg;opacity:0;translate:-6px 0;transition:opacity .15s var(--out),translate .22s var(--out)}
-.hosts label:has(:checked)::after{opacity:1;translate:0 0}
+.hosts label::before{content:"";position:absolute;right:16px;top:50%;width:26px;height:26px;margin-top:-13px;border:1px solid #3a2768;border-radius:50%;background:#000;transition:border-color .15s var(--out)}
+.hosts label::after{content:"";position:absolute;right:26px;top:50%;width:8px;height:8px;margin-top:-4px;border:solid var(--dim);border-width:2px 2px 0 0;border-radius:1px;rotate:45deg;transition:border-color .15s var(--out)}
+.hosts label:has(:checked)::before{border-color:var(--lilac)}
+.hosts label:has(:checked)::after{border-color:#fff}
 .choose label{display:grid;grid-template-columns:18px minmax(0,1fr);column-gap:15px;align-items:start;padding:13px 24px 14px 22px;border-radius:24px;cursor:pointer}
 input[type=radio]{appearance:none;width:18px;height:18px;margin:4px 0 0;border:2px solid var(--violet);border-radius:50%;background:var(--black);cursor:pointer;display:grid;place-content:center;transition:border-color .15s var(--out)}
 input[type=radio]::before{content:"";width:8px;height:8px;border-radius:50%;background:#fff;scale:0;transition:scale .22s cubic-bezier(.3,1.7,.5,1)}
@@ -86,13 +88,17 @@ label:has([type=radio]:focus-visible){outline:3px solid var(--lilac);outline-off
 #s-agents,#s-setup{display:grid;grid-template-columns:minmax(260px,5fr) minmax(0,6fr);column-gap:clamp(48px,4.6vw,72px);align-items:start}
 #s-agents h1,#s-setup h1,#fresh,#none,#newer,.intro{grid-column:1/-1}
 #s-agents h1,.intro{margin-bottom:clamp(20px,3.4vh,34px)}
+.what{margin-bottom:-8px;font-size:16px;color:var(--dim)}
+#s-agents:has(#none:not([hidden]))>div:not(.row,.panel){display:none}
+#s-agents:has(#none:not([hidden])) .panel{grid-column:1/-1;width:min(100%,640px)}
+#newer{margin-top:8px}
 #s-agents h1:has(~ :is(#fresh,#none,#newer):not([hidden])){margin-bottom:10px}
 #fresh,#none,#newer{margin-bottom:clamp(20px,3.4vh,34px);max-width:none}
 #fresh:has(~ #newer:not([hidden])),#none:has(~ #newer:not([hidden])){margin-bottom:12px}
 #everyone{margin-bottom:16px}
-.panel{display:grid;grid-template-columns:minmax(0,1fr);gap:15px;justify-items:start;padding:28px 32px 32px;border-radius:34px}
+.panel{display:grid;grid-template-columns:minmax(0,1fr);align-content:start;gap:15px;justify-items:start;padding:28px 32px 32px;border-radius:34px}
 .panel pre{width:100%;padding:13px 18px;background:#000;border:1px solid #3a2768;border-radius:16px}
-.panel select{appearance:none;font:inherit;width:100%;height:50px;padding:0 48px 0 18px;color:var(--white);background:#0e0819cc url("/down.svg") no-repeat right 18px center;border:2px solid var(--violet);border-radius:18px;cursor:pointer}
+.panel select{appearance:none;font:inherit;width:100%;height:50px;padding:0 48px 0 18px;color:var(--white);background:#0e0819cc url("/down.svg") no-repeat right 18px center;border:1px solid var(--violet);border-radius:18px;cursor:pointer}
 .panel pre.swept{background:linear-gradient(90deg,#6d28ff99 50%,#0000 0) 100% 0/200% 100%,#000;animation:select .34s cubic-bezier(.4,0,.2,1) forwards}
 @keyframes select{to{background-position:0 0,0 0}}
 
@@ -106,9 +112,10 @@ label:has([type=radio]:focus-visible){outline:3px solid var(--lilac);outline-off
 .choose label{padding-right:68px}
 .choose .is{grid-column:2}
 .choose .word{font-size:18px;line-height:1.35}
-.own{display:grid;gap:8px;justify-items:start;padding:2px 0 4px 24px}
+.own{display:grid;gap:4px;padding:2px 0 4px 55px}
+.own div{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:10px;align-items:center}
 .own .is{grid-column:auto;min-height:1.35em}
-.own input{width:100%;height:50px;padding:0 18px;font:16px var(--code);background:#0e0819cc;border:2px solid var(--violet);border-radius:18px}
+.own input{width:100%;height:50px;padding:0 18px;font:16px var(--code);background:#0e0819cc;border:1px solid var(--violet);border-radius:18px}
 .own input::placeholder{color:var(--dim);opacity:1}
 .own input[aria-invalid=true]{border-color:var(--wrong)}
 #plan>div{width:100%}
@@ -132,7 +139,8 @@ td a{display:inline-block;padding:10px 0}
 .no-graph :is(th,td):nth-child(3){display:none}
 .no-graph th:nth-child(2){width:50%}
 #more{margin-left:26px}
-#no-graphs{margin:4px 26px 14px;max-width:none;font-size:16px}
+#no-graphs{margin:4px 26px 14px;max-width:76ch;font-size:16px;text-wrap:balance}
+td span{display:inline-block}
 #s-projects .tell{margin-left:26px}
 
 /* ---------------------------------------------------------------- folders */
@@ -142,6 +150,7 @@ td a{display:inline-block;padding:10px 0}
 .paths dd{overflow-wrap:break-word;font-family:var(--code);font-size:16px}
 .paths .link{font-family:var(--text);font-size:17px;margin:-10px 0}
 #s-folders>.dim{margin-top:28px;max-width:76ch}
+#s-folders>#move{margin:0 30px 18px}
 .tick{display:flex;width:max-content;max-width:100%;align-items:center;gap:12px;min-height:44px;cursor:pointer}
 .tick input{appearance:none;flex:none;width:22px;height:22px;margin:0;border:2px solid var(--violet);border-radius:7px;background:#0e0819cc;cursor:pointer;display:grid;place-content:center;transition:background-color .12s var(--out),border-color .12s var(--out)}
 .tick input::before{content:"";width:12px;height:12px;background:#fff;clip-path:polygon(0 52%,16% 36%,38% 60%,84% 8%,100% 22%,40% 92%);scale:0;transition:scale .22s cubic-bezier(.3,1.7,.5,1)}
@@ -162,6 +171,7 @@ td a{display:inline-block;padding:10px 0}
 
 @media(hover:hover){
   nav button:hover{color:#fff}
+  .hosts label:hover::before{border-color:var(--lilac)}
   .choose:enabled label:hover input,.own input:enabled:hover{border-color:var(--lilac)}
   a:hover,.link:hover{text-decoration-color:var(--lilac)}
   .tick:hover input:enabled,.panel select:hover{border-color:var(--lilac)}
@@ -169,7 +179,7 @@ td a{display:inline-block;padding:10px 0}
 @media(max-width:860px){
   #s-agents,#s-setup{display:block}
   .panel{margin-top:28px}
-  .hosts label::after{rotate:135deg;margin-top:-8px}
+  .hosts label::after{rotate:135deg;right:25px;margin-top:-6px}
   .health{grid-template-columns:repeat(2,minmax(0,1fr));row-gap:16px}
 }
 @media(max-width:600px){
@@ -182,7 +192,10 @@ td a{display:inline-block;padding:10px 0}
   .paths dt{grid-column:1/-1}
   thead{display:none}
   tr{display:grid;grid-template-columns:1fr auto;padding:10px 0;border-top:1px solid var(--line)}
-  td{display:block;height:auto;padding:0;border:0}
+  td{display:block;height:auto;padding:0 16px 0 0;border:0}
+  td:last-child{padding:0}
+  .own{padding-left:0}
+  #s-folders>#move{margin-inline:0}
   td:nth-child(3)::before{content:"Code graph: "}
   td:last-child{grid-column:2;grid-row:1/4;align-self:center}
 }

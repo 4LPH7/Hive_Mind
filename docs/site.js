@@ -5,7 +5,7 @@
 const wide = () => innerWidth > 860;
 const scenes = Object.fromEntries([...document.querySelectorAll("canvas[data-scene]")].map(canvas => [canvas.dataset.scene, new Sheet(canvas, {
   shown: canvas.dataset.scene === "hero",
-  bright: canvas.dataset.scene === "install" ? 0 : 1, // light comes when the command is copied
+  bright: ["hero", "install"].includes(canvas.dataset.scene) ? 0 : 1, // the light arrives: on the first screen at once, below when the command is copied
   light: (W, H) => ({
     hero: { look: [.62, 1.05, 6, .95], areas: wide() ? [[W * .8, H * .46, W * (W > 1100 ? .36 : .28), H * (W > 1100 ? .6 : .4)]] : [[W * .87, H * .4, W * .39, H * .37]] },
     folder: { look: [2.2, 1, 6, .8], areas: wide() ? [[W * .84, H * .42, W * .34, H * .44]] : [] },
@@ -13,6 +13,7 @@ const scenes = Object.fromEntries([...document.querySelectorAll("canvas[data-sce
     install: { look: [.5, .9, 6, .8], areas: [[W * .98, H * (wide() ? .3 : .72), W * .3, H * (wide() ? .42 : .2)]] },
   })[canvas.dataset.scene],
 })]));
+scenes.hero.bright.goal = 1;
 addEventListener("resize", () => { for (const s of Object.values(scenes)) s.measure(); });
 document.fonts.ready.then(() => { for (const s of Object.values(scenes)) s.measure(); });
 

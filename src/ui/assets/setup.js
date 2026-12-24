@@ -20,7 +20,7 @@ const Setup = (() => {
         if (path) { own.value = path; choose(key, path); await look(key); }
       } catch (e) { tell(e); } finally { browse.removeAttribute("aria-disabled"); browse.focus(); }
     } }, "Browse…");
-    const other = el("div", { class: "own", hidden: true }, own, el("p", { class: "is", id: `is-${key}`, role: "status" }), browse);
+    const other = el("div", { class: "own", hidden: true }, el("div", {}, own, browse), el("p", { class: "is", id: `is-${key}`, role: "status" }));
     const option = (value, title, sub) => el("label", { "data-glass": "row" }, el("input", { type: "radio", name: key, value, onchange: () => {
       other.hidden = value !== "";
       choose(key, value || own.value.trim());
@@ -52,7 +52,7 @@ const Setup = (() => {
     byId("will").replaceChildren(...[
       wish.vault && [v?.place.there ? "Hive keeps the memory here. The notes in it stay as they are." : "Hive makes this folder and keeps the memory there.", path(wish.vault)],
       wish.projects && [p?.place.there === false ? "Hive makes this folder for your code." : "Hive looks for your projects here.", path(wish.projects)],
-      "Hive copies itself into your user folder. That needs no administrator rights.",
+      ["Hive copies itself here. That needs no administrator rights.", path(local(data.folders.program))],
     ].filter(Boolean).map(text => el("li", {}, text)));
     ready.toggleAttribute("disabled", Boolean(bad));
     Scene.measure();
@@ -87,7 +87,7 @@ const Setup = (() => {
     ready = el("button", { class: "act", "data-glass": "main", type: "button", onclick: start }, "Set up Hive Mind");
     byId("s-setup").replaceChildren(el("h1", {}, "Choose two folders"),
       el("p", { class: "intro" }, "Your coding agents will share one memory, kept in files on this PC."),
-      el("div", {}, group("vault", "Folder for notes", "The memory: Markdown notes that you can read and change.", found.vaults), group("projects", "Folder your code is in", "Hive finds your projects here, with their commits and code graphs. It does not change your code.", found.projects)),
+      el("div", {}, group("vault", "Folder for notes", "The memory: Markdown notes that you can read and change.", found.vaults), group("projects", "Folder your code is in", "Hive finds your projects here and reads their commits. It does not change your code.", found.projects)),
       el("div", { class: "panel", "data-glass": "panel", id: "plan" }, el("h2", {}, "What Hive will do"), el("ul", { id: "will" }),
         el("div", {}, tick("shortcut", "Add Hive Mind to the Start menu"), tick("demo", "Add a demo project, to see how a note looks")), ready, el("p", { id: "why", class: "wrong", role: "alert" })));
     for (const [key, places] of [["vault", found.vaults], ["projects", found.projects]]) {

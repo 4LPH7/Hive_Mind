@@ -5,6 +5,7 @@
 
 const Scene = (() => {
   const canvas = document.getElementById("stage");
+  const bulk = document.getElementById("everyone"); // its words change with the state
   let deep = false, working = [], turn = 0; // deep: the pane at the right is a tall one
   const sheet = new Sheet(canvas, {
     root: document.body, shown: true,
@@ -27,13 +28,13 @@ const Scene = (() => {
 
   return {
     /** `changed`: a button whose words are new; it is there at once, everything else glides. */
-    measure: (changed = null) => { sheet.measure(true, changed); Loop.wake(1); },
+    measure: (changed = null) => { sheet.measure(true, changed ?? bulk); Loop.wake(1); },
     /** `at`: the open panel, or null. `held`: the rows that have the light. `strike`: the one that gets it just now, after
      * `wait` seconds. */
     pose(at, held = [], { strike = null, wait } = {}) {
       deep = Boolean(at);
       for (const el of document.querySelectorAll("[data-glass=row]")) el.dataset.lit = held.includes(el) ? 1 : 0;
-      sheet.measure(true);
+      sheet.measure(true, bulk);
       if (strike) sheet.drop(at, strike, { wait });
       Loop.wake();
     },

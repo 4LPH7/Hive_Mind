@@ -16,7 +16,7 @@
 <nav class="bar" aria-label="Main"><a class="name" href="#top">Hive Mind</a><a href="#install">Install</a><a href="#trust">Trust</a><a href="playground/">Playground</a><a href="https://github.com/4LPH7/Hive_Mind">GitHub</a></nav>
 <header class="hero" id="top">
   <canvas data-scene="hero" aria-hidden="true"></canvas>
-  <h1 aria-label="Codex already knows what Claude learned"><span>Codex</span> <span>already</span> <span>knows</span> <span>what</span> <span>Claude</span> <span>learned</span></h1>
+  <h1>Codex already knows what Claude learned</h1>
   <div class="pitch">
     <p>Hive Mind gives your coding agents one shared memory: plain notes in a folder on your PC. Each agent reads it first and adds what it finds out.</p>
     <a class="act" data-glass="main" href="https://github.com/4LPH7/Hive_Mind/releases/download/v3.0.0/hive-3.0.0-x86_64-pc-windows-msvc.exe">Download for Windows</a>
@@ -48,7 +48,7 @@ A bigger connection pool does not stop the login timeout. auth.rs keeps the lock
   <div class="say">
     <h2 id="folder-title">The memory is a folder you own</h2>
     <p>Every note is a Markdown file. Read it in Obsidian or any editor, keep it in git, and delete what is wrong.</p>
-    <p>When something fails, the other agents are warned at once. A new note waits in the inbox, marked as unreviewed, until you file it. No agent can change or delete a note through Hive.</p>
+    <p>A note from an agent waits in the inbox, marked as unreviewed, until you file it. Through Hive, no agent can change or delete a note.</p>
     <p>Hive itself never goes online. Your agent does: it sends what it reads to its model, as it does with your code.</p>
   </div>
   <pre class="tree" data-lens role="group" aria-label="The folders of a vault, with four notes to open">vault
@@ -89,10 +89,10 @@ Checkout works. Logins time out when many people sign in at once.
 <pre data-note="playbook"># Playbook: shop
 
 ## pitfalls
-- [pit-00001] seen=3 helpful=0 harmful=0 :: Never send mail while `auth.rs` holds the session lock: queue it and send it after the lock is gone.
+- [pit-00001] seen=3 helpful=2 harmful=0 :: Never send mail while `auth.rs` holds the session lock: queue it and send it after the lock is gone.
 
 ## commands
-- [cmd-00001] seen=1 helpful=0 harmful=0 :: Run `cargo test login` with 50 users to see the timeout.</pre>
+- [cmd-00001] seen=1 helpful=1 harmful=0 :: Run `cargo test login` with 50 users to see the timeout.</pre>
 <pre data-note="adr"># 0001 - Postgres for orders
 
 ## Context
@@ -121,15 +121,16 @@ One backup to keep. Moving to a second server needs a new decision.</pre>
   <div class="say">
     <h3>A lesson needs backing from other sessions</h3>
     <p>The first agent to write it down proves nothing yet. This is how Hive labels one lesson, session by session. A trusted lesson has no label, and every agent sees it first.</p>
-    <p><a href="playground/">Try both rules yourself</a></p>
   </div>
   <div class="proof">
+    <p class="small">Example lesson</p>
     <pre>Never send mail while auth.rs holds the session lock: queue it and send it after the lock is gone.</pre>
     <dl>
       <div data-glass="row"><dt>Claude Code writes it down</dt><dd><code>UNVERIFIED</code></dd></div>
       <div data-glass="row"><dt>Codex finds the same</dt><dd><code>UNVERIFIED</code></dd></div>
-      <div data-glass="row" data-lit="1"><dt>Antigravity finds the same</dt><dd>Trusted</dd></div>
+      <div data-glass="row" data-lit="1"><dt>Antigravity finds the same</dt><dd>Trusted, no label</dd></div>
     </dl>
+    <p><a href="playground/">Try both rules yourself</a></p>
   </div>
 </section>
 
@@ -148,7 +149,7 @@ One backup to keep. Moving to a second server needs a new decision.</pre>
   </div>
   <form id="builder" data-glass="panel">
     <h3>Or install with one command</h3>
-    <p>For PowerShell, with Node.js installed.</p>
+    <p>For PowerShell, with Node.js installed. Then go on with step 2.</p>
     <pre id="command" role="group" tabindex="0" aria-label="Your install command"></pre>
     <button class="act" data-glass="quiet" type="button" id="copy">Copy command</button>
     <p id="feedback" role="status"></p>
@@ -187,15 +188,15 @@ for(const [id,name] of Object.entries({claude:'Claude Code',codex:'Codex',antigr
 function update(){
  const args=[];
  feedback.textContent='';copy.disabled=false;
- let wrong=false;
+ const wrong=[];
  for(const input of builder.querySelectorAll('[type=text]')){
   const path=input.value.trim(),bad=Boolean(path)&&(!/^[a-z]:[\\/]/i.test(path)||/["<>|?*\x00-\x1f\u2018-\u201b]/.test(path));
   input.setAttribute('aria-invalid',bad);
   byId(input.getAttribute('aria-describedby')).textContent=bad?'Give the full path, such as D:\\Notes.':'';
-  if(bad)wrong=true;
+  if(bad)wrong.push(input.parentElement.firstChild.textContent.toLowerCase());
   else if(path)args.push('--'+input.name,"'"+path.replaceAll("'","''")+"'");
  }
- if(wrong){command.textContent='The command comes back when every path is complete.';copy.disabled=true;return}
+ if(wrong.length){command.textContent=`Correct the ${wrong.join(' and the ')} to get the command back.`;copy.disabled=true;return}
  const agents=new FormData(builder).getAll('agent');
  if(agents.length)args.push('--agents',agents.join(','));
  if(byId('demo').checked)args.push('--demo');

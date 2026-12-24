@@ -35,6 +35,7 @@ const fill = (tube, share) => {
       number.textContent = gone ? "0" : now.toFixed(2);
       words.textContent = gone ? "Deleted" : seen ? `Visible for ${time(Math.max(1, until - h))} more` : "Hidden from agents";
       li.classList.toggle("gone", !seen);
+      tube.firstElementChild.dataset.strong = gone ? 0 : Math.min(1, .2 + now / 1.5); // the light fades with the weight
       fill(tube, gone ? 0 : now / MOST);
     }
     sheet.measure(true);
@@ -47,9 +48,9 @@ const fill = (tube, share) => {
 
 // ---------------------------------------------------------------- lessons: WEIGHTS, PROMOTE_SCORE, PROMOTE_SESSIONS, CHALLENGE_MARGIN
 {
-  const SCORE = 1.5, SESSIONS = 2, MARGIN = 1, MOST = 5;
+  const SCORE = 1.5, SESSIONS = 2, MARGIN = 1, ROOM = 1.5; // the line stands at two thirds
   const form = $("trust"), lesson = $("lesson"), score_ = $("score"), sheet = scene("trust", () => ({ look: [.7, 1.05, 6, .8], areas: [] }));
-  const says = [["0", "Nothing"], ["0.35", "Helpful"], ["1", "Agrees"], ["1.5", "Proved it"]], rivals = [["0", "No"], ["1.5", "Yes"], ["2", "Yes"], ["3", "Yes"]];
+  const says = [["0", "Nothing"], ["0.35", "Helpful"], ["1", "Agrees"], ["1.5", "Proved it"]], rivals = [["0", "No"], ["1.5", "Yes, it has"], ["2", "Yes, it has"], ["3", "Yes, it has"]];
   let held = false, waiting = false;
   for (const [box, name, list] of [...form.querySelectorAll("[data-session]")].map(b => [b, `session-${b.dataset.session}`, says]).concat([[form.querySelector("[data-rival]"), "rival", rivals]])) {
     for (const [value, ...words] of list) {
@@ -77,24 +78,24 @@ const fill = (tube, share) => {
     if (from && trusted && !held && !waiting) {
       waiting = true;
       sheet.measure(true);
-      sheet.drop(from, lesson, { wait: .04, there: () => { waiting = false; numbers(); setTimeout(show, 190); } }); // the tube passes the line, then the word changes
+      sheet.drop(from, lesson, { wait: .04, there: () => { waiting = false; pour(); setTimeout(show, 150); } }); // the tube passes the line, then the words change
     } else if (!waiting || !trusted) show();
   }
-  function numbers() {
+  function pour() {
     const { need, score } = judge();
-    $("need").textContent = `${need.toFixed(2)} needed`;
-    $("worth").textContent = score.toFixed(2);
-    $("scale").style.setProperty("--line", need / MOST);
-    fill(score_, score / MOST);
+    $("scale").style.setProperty("--line", 1 / ROOM);
+    fill(score_, score / need / ROOM);
     sheet.measure(true);
   }
   function show() {
     const now = judge();
-    numbers();
+    pour();
+    $("need").textContent = `${now.need.toFixed(2)} needed`;
+    $("worth").textContent = now.score.toFixed(2);
     $("verdict").textContent = now.trusted ? "Trusted" : "Unverified";
     $("why").textContent = explain(now);
     lesson.dataset.lit = now.trusted ? .8 : 0; // a trusted lesson has the light
-    $("now").textContent = `${now.trusted ? "Trusted" : "Unverified"}, ${now.score.toFixed(2)} of ${now.need.toFixed(2)}`;
+    $("now").textContent = `${now.trusted ? "Trusted" : "Unverified"}: ${now.sessions} of ${SESSIONS} sessions, ${now.score.toFixed(2)} of ${now.need.toFixed(2)}`;
     sheet.measure(true);
     held = now.trusted;
     Loop.wake(2.5);
