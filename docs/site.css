@@ -133,8 +133,8 @@ form legend{font-weight:700;margin-bottom:6px}
 .tick input::before{content:"";width:12px;height:12px;background:#fff;clip-path:polygon(0 52%,16% 36%,38% 60%,84% 8%,100% 22%,40% 92%);scale:0;transition:scale .22s cubic-bezier(.3,1.7,.5,1)}
 .tick input:checked{background:var(--violet)}
 .tick input:checked::before{scale:1}
-#command{background:#0e0819cc;border:1px solid var(--line);border-radius:20px;padding:20px 24px;margin:16px 0 18px;min-height:92px;overflow-wrap:break-word}
-#command.swept{background:linear-gradient(90deg,#6d28ff99 50%,#0000 0) 100% 0/200% 100%,#0e0819;animation:select .34s cubic-bezier(.4,0,.2,1) forwards} /* what was copied, after "Copy Button" of Nexus UI */
+#command{background:#000;border:1px solid #3a2768;border-radius:20px;padding:20px 24px;margin:16px 0 18px;min-height:92px;overflow-wrap:break-word}
+#command.swept{background:linear-gradient(90deg,#6d28ff99 50%,#0000 0) 100% 0/200% 100%,#000;animation:select .34s cubic-bezier(.4,0,.2,1) forwards} /* what was copied, after "Copy Button" of Nexus UI */
 @keyframes select{to{background-position:0 0,0 0}}
 #feedback{display:inline-block;margin-left:18px;font-weight:700}
 #feedback:empty{display:none}

@@ -10,7 +10,7 @@ const Scene = (() => {
     root: document.body, shown: true,
     light: (W, H) => ({
       look: [.6, W > 860 ? 1 : .8, 6, .78],
-      areas: [W > 860 ? [W * .92, H * (deep ? .3 : .15), W * .34, H * (deep ? .5 : .27)] : [W * .98, H * .05, W * .36, H * .18]], // the same on every screen: it falls into the pane at the right
+      areas: [W > 860 ? [W * .92, H * (deep ? .3 : .15), W * .32, H * (deep ? .44 : .27)] : [W * .98, H * .05, W * .36, H * .18]], // the same on every screen: it falls into the pane at the right
     }),
   });
   /** The edge of a row that hive works on glows and fades, slowly. Its light comes only when it is connected. */
