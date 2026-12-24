@@ -23,6 +23,16 @@ scenes.hero.bright.goal = 1;
 addEventListener("resize", () => { for (const s of Object.values(scenes)) s.measure(); });
 document.fonts.ready.then(() => { for (const s of Object.values(scenes)) s.measure(); });
 
+// ---------------------------------------------------------------- links in the bar: the section lies in the middle of what the bar leaves free
+const settle = () => {
+  const free = innerHeight - parseFloat(getComputedStyle(document.documentElement).scrollPaddingTop);
+  for (const section of document.querySelectorAll("main > section[id]")) {
+    const s = getComputedStyle(section), words = section.clientHeight - parseFloat(s.paddingTop) - parseFloat(s.paddingBottom);
+    section.style.setProperty("--mid", `${Math.max(0, (free - words) / 2 - 18).toFixed(0)}px`); // a little higher looks centred
+  }
+};
+settle();
+addEventListener("resize", settle);
 // ---------------------------------------------------------------- the folder stays while the page moves, and its files open one after the other
 {
   const shelf = folder.querySelector(".shelf");
@@ -46,7 +56,14 @@ document.fonts.ready.then(() => { for (const s of Object.values(scenes)) s.measu
   addEventListener("scroll", turn, { passive: true });
   addEventListener("resize", pin);
   calm.addEventListener("change", pin);
-  document.fonts.ready.then(() => { pin(); if (past(folder) > 0) turn(); });
+  let touched = false; // by then somebody may have moved the page already
+  for (const kind of ["wheel", "touchstart", "keydown", "pointerdown"]) addEventListener(kind, () => { touched = true; }, { once: true, passive: true });
+  document.fonts.ready.then(() => {
+    pin();
+    settle();
+    if (location.hash.length > 1 && !touched) document.getElementById(location.hash.slice(1))?.scrollIntoView({ behavior: "instant" });
+    if (past(folder) > 0) turn();
+  });
 }
 // ---------------------------------------------------------------- choosing an agent: the lens glides there
 {
