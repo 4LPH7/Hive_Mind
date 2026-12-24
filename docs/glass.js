@@ -190,40 +190,74 @@ void main() {
   color = vec4(body, 1.) * solid + ground * (1. - solid);
 }`;
 
-  /** A lens flare where light hits glass: a core, a long thin streak, short spikes, and when it is strong a ring and a few
-   * reflections of the lens. It ends at exactly nothing, so what it does not reach stays black. */
+  /** What a camera lens makes of a bright point: glare that thins out, rays that are never quite equal, and reflections of the
+   * aperture between its glasses. Those lie on the line from the light through the middle of the window, each at another
+   * depth, so they swing past each other when the page or the pointer moves. It ends at exactly nothing: black stays black. */
   static FLARE = `#version 300 es
 precision highp float;
-uniform vec2 size;
+uniform vec2 size, middle, lean;             // of the canvas; where the lens looks; how the pointer tilts it
 uniform float scale;
 uniform int count;
 uniform vec4 spot[${Glass.SPOTS}];           // where, how strong, how large
 out vec4 color;
 float bell(float x, float w) { return exp(-x * x / (2. * w * w)); }
+float hash(float n) { return fract(sin(n * 91.345) * 47453.5453); }
+float around(float a, float n, float seed) {  // noise on a circle: a from 0 to 1
+  float x = a * n, i = floor(x), f = fract(x);
+  return mix(hash(mod(i, n) + seed), hash(mod(i + 1., n) + seed), f * f * (3. - 2. * f));
+}
+// Distance to a six-bladed aperture with round corners, turned by the roll of the lens.
+float blades(vec2 q, float R, float roll) {
+  float c = cos(roll), s = sin(roll);
+  q = abs(vec2(q.x * c - q.y * s, q.x * s + q.y * c));
+  float hex = max(q.x * .866 + q.y * .5, q.y);
+  return mix(length(q), hex * 1.04, .72) - R;
+}
 void main() {
   vec2 p = vec2(gl_FragCoord.x, size.y * scale - gl_FragCoord.y) / scale;
   vec3 sum = vec3(0.);
   for (int i = 0; i < count; i++) {
-    float power = spot[i].z, s = spot[i].w;
+    float power = min(spot[i].z, 1.4), s = spot[i].w;
     if (power < .01) continue;
-    vec2 d = p - spot[i].xy, a = abs(d), t = vec2(d.x * .8 + d.y * .6, d.y * .8 - d.x * .6);
-    float r = length(d), far = max(1. - a.x / (s * (120. + 300. * power)), 0.), up = max(1. - a.y / (s * (16. + 46. * power)), 0.), side = max(1. - abs(t.x) / (s * 30. * power + 6.), 0.);
-    vec3 one = vec3(1.) * (bell(r, 2.6 * s) * 1.3 + .3 * exp(-r / (9. * s)));
-    one += mix(vec3(.36, .16, 1.), vec3(.86, .78, 1.), far * far) * far * far * (bell(a.y, (.5 + far) * s) * .95 + .2 * exp(-a.y / (6. * s)) * far);
-    one += vec3(.8, .7, 1.) * (bell(a.x, .8 * s) * up * up * .8 + bell(t.y, .7 * s) * side * side * .5);
-    float strong = smoothstep(.5, 1.1, power);
+    vec2 d = p - spot[i].xy, axis = middle - spot[i].xy;
+    float r = length(d), roll = .35 + axis.x * .0011 + lean.x * .25, a = atan(d.y, d.x) / 6.28318 + .5 + roll * .06;
+    // glare
+    float wide = max(1. - r / (s * (40. + 190. * power)), 0.);
+    vec3 one = vec3(1., .97, 1.) * bell(r, 2.3 * s) * 1.5;
+    one += mix(vec3(.3, .12, 1.), vec3(.9, .82, 1.), bell(r, 9. * s)) * (.62 / (1. + r * r / (64. * s * s)) + .055 * wide) * wide * wide;
+    // rays: many fine ones, and six that come from the blades
+    float fine = pow(around(a, 90., 3.), 5.) * (.35 + .65 * around(a, 17., 40.)), reach = s * (10. + 58. * power) * (.35 + around(a, 31., 7.));
+    one += mix(vec3(.5, .3, 1.), vec3(.95, .9, 1.), exp(-r / (14. * s))) * fine * exp(-r / reach) * wide * 1.15;
+    float six = pow(abs(cos((a - roll * .06) * 18.8496 + roll)), 260.) * (.55 + .45 * around(a, 6., 21.));
+    one += vec3(.82, .74, 1.) * six * exp(-r / (s * (9. + 34. * power))) * .8;
+    // the streak of a wide lens, thin and uneven
+    float far = max(1. - abs(d.x) / (s * (70. + 250. * power)), 0.);
+    one += mix(vec3(.36, .16, 1.), vec3(.9, .84, 1.), far * far) * far * far * far * bell(d.y, (.45 + .6 * far) * s) * .75;
+    float strong = smoothstep(.42, 1.05, power);
     if (strong > 0.) {
-      float ring = 58. * s;
-      one += (vec3(.35, .15, 1.) * bell(r - ring, 2.) + vec3(.75, .5, 1.) * bell(r - ring - 4., 2.)) * .3 * strong * smoothstep(-.5, 1., d.x / max(r, 1.));
-      vec2 axis = vec2(size.x * .5 - spot[i].x, 150.);
-      for (int k = 0; k < 4; k++) {
-        float R = (k == 0 ? 8. : k == 1 ? 19. : k == 2 ? 12. : 30.) * s, e = length(p - spot[i].xy - axis * (k == 0 ? .3 : k == 1 ? .52 : k == 2 ? .9 : 1.25));
-        one += (k == 1 ? vec3(.3, .16, 1.) : k == 3 ? vec3(.5, .15, .95) : vec3(.7, .5, 1.)) * smoothstep(R, R - 2.5, e) * (.55 + .45 * smoothstep(R * .4, R, e)) * (k == 3 ? .2 : .36) * strong;
+      vec3 lens = vec3(0.);
+      // a broken rainbow of blue and rose around the light
+      float ring = r / (s * 118.) + .03 * around(a, 9., 5.), arc = smoothstep(.35, .95, around(a, 5., 66.)) * smoothstep(-.35, .8, dot(d, -axis) / max(r * length(axis), 1.));
+      lens += (vec3(.2, .12, 1.) * bell(ring - .95, .022) + vec3(.6, .3, 1.) * bell(ring - 1., .02) + vec3(.86, .42, 1.) * bell(ring - 1.045, .02)) * arc * .34;
+      for (int k = 0; k < 9; k++) {
+        float n = float(k), h = hash(n + 2.), t = .22 + n * .21 + h * .1, near = .75 + .5 * t; // further along: nearer to the eye, larger, and more tilted
+        vec2 at = spot[i].xy + axis * t + lean * (t - 1.) * vec2(46., 30.), q = p - at;
+        float R = s * near * (k == 2 ? 46. : k == 5 ? 30. : k == 8 ? 74. : 5. + 15. * hash(n + 11.)), soft = 1.2 + R * (k == 2 || k == 8 ? .16 : .05);
+        if (length(q) > R * 1.4 + 6.) continue;
+        // each colour is bent a little differently; no green comes through this coating
+        float out_ = blades(q, R * 1.035, roll), in_ = blades(q, R * .965, roll);
+        vec2 both = vec2(1. - smoothstep(-soft, soft, out_), 1. - smoothstep(-soft, soft, in_));
+        float rim = bell(in_ + soft, 1.4 + R * .05), side = .55 + .45 * dot(normalize(q + 1e-4), normalize(axis + 1e-4)); // lit from one side: it has depth
+        vec3 tone = h < .33 ? vec3(.3, .2, 1.) : h < .66 ? vec3(.62, .3, 1.) : vec3(.74, .4, 1.);
+        float body = k == 2 || k == 8 ? .1 : .17 + .12 * hash(n + 5.);
+        lens += (tone * both.y * (.45 + .55 * smoothstep(-R, 0., in_)) + vec3(.22, .1, .9) * max(both.x - both.y, 0.) + mix(tone, vec3(1.), .35) * rim * .55 * both.x) * body * side;
       }
+      one += lens * strong * smoothstep(20., 160., length(axis));
     }
-    sum += one * min(power, 1.3);
+    sum += one * power;
   }
-  color = vec4(max(sum - .045, 0.), 0.);
+  sum = 1. - exp(-sum * 1.15); // like film: bright parts run together instead of being cut off
+  color = vec4(max(sum - .05, 0.) * 1.05, 0.);
 }`;
 
   /** How bright the light is at a point: the same sum as in RIBBONS, for the places where a flare can sit. */
@@ -338,7 +372,7 @@ void main() {
 
   /** `areas`: where the light is, [x, y, radius across, radius down] each. `look`: [turn, zoom, sharpness, brightness].
    * `groups`: panes that can melt together, { panes, merge, frost, disperse, shadow }, the lower ones first. */
-  draw({ time = 0, lean = [0, 0], areas = [], look = [1.4, 1, 6, 1], small = [1.4, 1, 6, .5], groups = [], spots = [], lamp = -2.36 }) {
+  draw({ time = 0, lean = [0, 0], areas = [], look = [1.4, 1, 6, 1], small = [1.4, 1, 6, .5], groups = [], spots = [], middle = [0, 0], lamp = -2.36 }) {
     if (!this.alive || !this.W) return;
     const { gl, W, H, scale, pictures: { sharp, half, soft } } = this;
     gl.disable(gl.BLEND);
@@ -373,7 +407,7 @@ void main() {
     // over everything, added to it
     gl.blendFunc(gl.ONE, gl.ONE);
     gl.scissor(0, 0, this.canvas.width, this.canvas.height);
-    this.#run("FLARE", null, { size: [W, H], scale, count: count2, spot });
+    this.#run("FLARE", null, { size: [W, H], scale, count: count2, spot, middle, lean });
   }
 }
 
@@ -631,7 +665,7 @@ class Sheet {
       this.seen.unobserve(pane.el);
       pane.delay = wait;
       const lit = +(pane.el.dataset.lit ?? 0), shown = pane.el.dataset.glass === "row" && lit > 0;
-      if (shown) this.flare(pane, { from: 0, to: .97, power: .35 + lit * .85, wait: wait + .22, there: () => this.#light(pane) }); // light runs through it and stays
+      if (shown) this.flare(pane, { from: pane.from, to: .97, power: .35 + lit * .85, wait: wait + .22, there: () => this.#light(pane) }); // light runs through it and stays
       else this.#light(pane);
       wait += gap;
       gap *= .8;
@@ -774,7 +808,8 @@ class Sheet {
     }
     const light = { time: Loop.time, lean: [Loop.pointer.x.x, -Loop.pointer.y.x], areas: [], ...this.light(glass.W, glass.H) }, look = [...light.look.slice(0, 3), light.look[3] * this.bright.x];
     const spots = [...this.#flares.filter(f => f.t > 0).map(f => this.#spot(f)), ...this.#rim({ ...light, look }), ...this.#tips()];
-    glass.draw({ lamp: Loop.lamp, small: [2.9, 1, 6, .5], ...light, look, spots, groups: [...groups.filter(g => g.merge), ...groups.filter(g => !g.merge)] });
+    const frame = spots.length && this.canvas.getBoundingClientRect(), middle = frame ? [innerWidth / 2 - frame.left, innerHeight / 2 - frame.top] : [0, 0]; // the eye is in front of the window
+    glass.draw({ middle, lamp: Loop.lamp, small: [2.9, 1, 6, .5], ...light, look, spots, groups: [...groups.filter(g => g.merge), ...groups.filter(g => !g.merge)] });
   }
 }
 /** Tell the style sheet whether the glass can be drawn. */
