@@ -113,8 +113,7 @@ pub enum Commands {
     /// Remove the per-user executable and shortcut, keeping all notes and settings
     #[command(visible_alias = "remove")]
     Uninstall,
-    /// Open the graphical setup and connection guide
-    #[cfg(windows)]
+    /// Open Hive Mind in a window of its own, the same as `hive ui`
     Setup,
     /// Launch the MCP stdio server (default with piped input)
     Serve(ServeArgs),
@@ -124,6 +123,12 @@ pub enum Commands {
     Graph(GraphArgs),
     /// Token-budgeted memory pack for a project
     Context(ContextArgs),
+    /// Open Hive Mind in a window of its own: agents, projects and setup. It listens on this PC only
+    Ui {
+        /// Print a link that works once instead of opening the window
+        #[arg(long)]
+        no_open: bool,
+    },
     /// Report index and graph freshness
     Status,
     /// Vault health against AGENTS.md rules

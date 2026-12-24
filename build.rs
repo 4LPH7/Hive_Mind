@@ -1,9 +1,11 @@
-//! Always: record the git commit for `hive --version` (HIVE_GIT_SHA).
+//! Always: record the git commit for `hive --version` (HIVE_GIT_SHA), and on Windows give the program its icon, its version
+//! and its manifest.
 //! Feature `semantic` only: fetch a pinned model2vec model once, verify it, shrink it and hand it to
 //! `include_bytes!` (ADR 0010). Downloads are cached under `<target dir>/model-cache`, so rebuilds are offline.
 
 fn main() {
     git_sha();
+    windows::build();
     // Without the feature the model step does nothing (and needs no network).
     #[cfg(feature = "semantic")]
     model::build();
@@ -59,6 +61,129 @@ fn git_sha() {
         _ => "unknown".to_string(),
     };
     println!("cargo:rustc-env=HIVE_GIT_SHA={sha}");
+}
+
+/// Writes a resource file (.res), which Microsoft's linker takes as it is. So no other tool and no crate is needed.
+mod windows {
+    use std::{env, fs, path::PathBuf};
+
+    const ICON: u16 = 3;
+    const GROUP_ICON: u16 = 14;
+    const VERSION: u16 = 16;
+    const MANIFEST: u16 = 24;
+
+    pub fn build() {
+        let target = |key: &str| env::var(format!("CARGO_CFG_TARGET_{key}")).unwrap_or_default();
+        if target("OS") != "windows" || target("ENV") != "msvc" {
+            return;
+        }
+        let read = |name: &str| {
+            println!("cargo:rerun-if-changed={name}");
+            fs::read(name).unwrap_or_else(|e| panic!("{name}: {e}"))
+        };
+        let icon = read("assets/app/hive.ico");
+        let mut out = Vec::new();
+        add(&mut out, 0, 0, &[]); // marks the file as one for 32 and 64 bit
+        let count = u16::from_le_bytes([icon[4], icon[5]]);
+        let mut group = icon[..6].to_vec();
+        for id in 1..=count {
+            let entry = &icon[6 + 16 * (id as usize - 1)..][..16];
+            let number =
+                |at: usize| u32::from_le_bytes(entry[at..at + 4].try_into().unwrap()) as usize;
+            add(&mut out, ICON, id, &icon[number(12)..][..number(8)]);
+            group.extend(&entry[..12]);
+            group.extend(id.to_le_bytes());
+        }
+        add(&mut out, GROUP_ICON, 1, &group);
+        add(&mut out, VERSION, 1, &version());
+        add(&mut out, MANIFEST, 1, &read("assets/app/hive.manifest"));
+        let file = PathBuf::from(env::var("OUT_DIR").unwrap()).join("hive.res");
+        fs::write(&file, out).unwrap();
+        println!("cargo:rustc-link-arg-bins={}", file.display());
+        // libraries come from System32 only, never from the folder that hive.exe was downloaded to
+        println!("cargo:rustc-link-arg-bins=/DEPENDENTLOADFLAG:0x800");
+    }
+
+    fn pad(out: &mut Vec<u8>) {
+        while !out.len().is_multiple_of(4) {
+            out.push(0);
+        }
+    }
+
+    fn add(out: &mut Vec<u8>, kind: u16, id: u16, data: &[u8]) {
+        pad(out);
+        out.extend((data.len() as u32).to_le_bytes());
+        out.extend(32u32.to_le_bytes()); // this head
+        for word in [
+            0xffff,
+            kind,
+            0xffff,
+            id,
+            0,
+            0,
+            0,
+            if data.is_empty() { 0 } else { 0x0409 },
+        ] {
+            out.extend(word.to_le_bytes());
+        }
+        out.extend([0; 8]);
+        out.extend(data);
+    }
+
+    /// One block of a version resource: its length, its value and what is in it.
+    fn block(name: &str, text: bool, value: &[u8], inner: &[Vec<u8>]) -> Vec<u8> {
+        let units = if text { value.len() / 2 } else { value.len() };
+        let mut out = vec![0, 0];
+        out.extend((units as u16).to_le_bytes());
+        out.extend((text as u16).to_le_bytes());
+        out.extend(wide(name));
+        pad(&mut out);
+        out.extend(value);
+        for part in inner {
+            pad(&mut out);
+            out.extend(part);
+        }
+        let length = out.len() as u16;
+        out[..2].copy_from_slice(&length.to_le_bytes());
+        out
+    }
+
+    fn wide(text: &str) -> Vec<u8> {
+        let units = text.encode_utf16().chain([0]);
+        units.flat_map(u16::to_le_bytes).collect()
+    }
+
+    /// What Explorer and the Task Manager show about the program.
+    fn version() -> Vec<u8> {
+        let part = |key: &str| {
+            env::var(format!("CARGO_PKG_VERSION_{key}"))
+                .unwrap()
+                .parse::<u32>()
+                .unwrap()
+        };
+        let (high, low) = (part("MAJOR") << 16 | part("MINOR"), part("PATCH") << 16);
+        let fixed = [
+            0xfeef04bd, 0x10000, high, low, high, low, 0x3f, 0, 0x40004, 1, 0, 0, 0,
+        ];
+        let fixed: Vec<u8> = fixed.iter().flat_map(|n: &u32| n.to_le_bytes()).collect();
+        let number = env::var("CARGO_PKG_VERSION").unwrap();
+        let said = [
+            ("FileDescription", "Hive Mind"),
+            ("ProductName", "Hive Mind"),
+            ("FileVersion", &number),
+            ("ProductVersion", &number),
+            ("OriginalFilename", "hive.exe"),
+            ("LegalCopyright", "4LPH7, BUSL-1.1"),
+        ];
+        let said = said.map(|(key, text)| block(key, true, &wide(text), &[]));
+        let table = block("040904B0", true, &[], &said);
+        let language = block("Translation", false, &[0x09, 0x04, 0xb0, 0x04], &[]);
+        let parts = [
+            block("StringFileInfo", true, &[], &[table]),
+            block("VarFileInfo", true, &[], &[language]),
+        ];
+        block("VS_VERSION_INFO", false, &fixed, &parts)
+    }
 }
 
 #[cfg(feature = "semantic")]

@@ -1,0 +1,62 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Hive Mind</title>
+<meta name="theme-color" content="#000000">
+<link rel="icon" href="/icon.svg">
+<link rel="stylesheet" href="/app.css">
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+<canvas id="stage" aria-hidden="true"></canvas>
+<header>
+  <span class="name">Hive Mind</span>
+  <nav id="nav" aria-label="Screens" data-glass="bar" data-lens hidden><button type="button" data-go="agents">Agents</button><button type="button" data-go="projects">Projects</button><button type="button" data-go="folders">Settings</button></nav>
+</header>
+<main id="main" tabindex="-1">
+  <section id="gate" aria-live="polite"><h1 id="gate-title">Reading your notes</h1><p id="gate-text">The first time can take a minute.</p></section>
+
+  <section id="s-setup" hidden></section>
+
+  <section id="s-agents" hidden>
+    <h1 id="lead"></h1>
+    <p id="fresh" role="status" hidden></p>
+    <p id="none" hidden>Install Claude Code, Codex, Antigravity or Cursor and open Hive again, or choose the agent you use.</p>
+    <div class="row" id="newer" hidden><p id="newer-why">This Hive runs from a download. Install it, so that your agents start this version.</p><button class="act" data-glass="quiet" type="button" id="install">Install this version</button></div>
+    <div>
+      <button class="act" data-glass="main" type="button" id="everyone" hidden></button>
+      <fieldset class="hosts" id="hosts"><legend class="skip">Agents on this PC</legend></fieldset>
+    </div>
+    <div class="panel" data-glass="panel" id="detail" aria-live="polite"></div>
+  </section>
+
+  <section id="s-projects" hidden>
+    <h1>Projects</h1>
+    <dl class="health" data-glass="panel" id="health"></dl>
+    <p id="trouble" role="status"></p>
+    <p class="dim" id="no-graphs" hidden>A code graph shows agents how your code hangs together. To make one, install <a href="https://docs.graphify.com" target="_blank" rel="noopener">graphify</a> and run <code>graphify extract . --code-only</code> in a project.</p>
+    <div class="wrap"><table id="table">
+      <thead><tr><th>Project</th><th>Memory</th><th>Code graph</th><th><span class="skip">Action</span></th></tr></thead>
+      <tbody id="rows"></tbody>
+    </table></div>
+    <button class="act" data-glass="quiet" type="button" id="more" hidden></button>
+    <p class="tell wrong" role="status"></p>
+  </section>
+
+  <section id="s-folders" hidden>
+    <h1>Settings</h1>
+    <dl class="paths" data-glass="panel" id="paths"></dl>
+    <p class="dim" id="move">To use other folders, change them in the config file and open Hive again.</p>
+    <label class="tick"><input type="checkbox" id="fx" checked><span>Animate the light</span></label>
+    <p class="tell wrong" role="status"></p>
+    <p class="dim">Your agents keep their memory when this window is closed.<br>To remove Hive, run <code>hive uninstall</code>. Your notes and settings stay.<br>Licenses: <a href="/licenses.txt" target="_blank" rel="noopener">components of this window</a> and <a href="/national-park.txt" target="_blank" rel="noopener">its font</a>.</p>
+  </section>
+</main>
+<script src="/glass.js"></script>
+<script src="/scene.js"></script>
+<script src="/setup.js"></script>
+<script src="/app.js"></script>
+</body>
+</html>

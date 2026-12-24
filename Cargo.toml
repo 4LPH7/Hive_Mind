@@ -1,6 +1,6 @@
 [package]
 name = "ai-hive"
-version = "3.0.0"
+version = "3.1.0"
 edition = "2021"
 # Our code needs 1.82 (Option::is_none_or) and >= 1.77.2, which escapes Command args for .bat/.cmd
 # (CVE-2024-24576). The locked rusqlite 0.43 needs 1.89 (libsqlite3-sys 0.40 needs 1.88), so 1.89 is the
@@ -23,10 +23,15 @@ regex = "1.10"
 clap = { version = "4.5", features = ["derive"] }
 chrono = { package = "sad-chrono", version = "0.5.2" }
 sha2 = "0.10"
+# `hive ui`: reads request heads, and makes its one-time code and token.
+httparse = "1.10"
+getrandom = "0.4"
 # Feature `semantic` (ADR 0010): pure-Rust static embeddings. No onig, no esaxx, no hf-hub at runtime;
 # tokenizers is listed only to pick its pure-Rust regex backend for model2vec-rs.
 model2vec-rs = { version = "0.5.1", default-features = false, optional = true }
 tokenizers = { version = "0.21", default-features = false, features = ["fancy-regex"], optional = true }
+jsonc-parser = { version = "0.34.2", default-features = false, features = ["cst"] }
+toml_edit = { version = "0.25.22", default-features = false, features = ["parse", "display"] }
 
 [build-dependencies]
 sha2 = { version = "0.10", optional = true }

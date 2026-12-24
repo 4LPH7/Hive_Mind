@@ -74,6 +74,8 @@ pub struct Index {
     requested: Option<PathBuf>,
     /// Path actually opened (the `.recovered` sibling while a corrupt file is still locked).
     pub db_path: Option<PathBuf>,
+    /// Notes the last vault walk could not read as text.
+    pub unreadable: Vec<String>,
 }
 
 pub const RECOVERED_SUFFIX: &str = ".recovered";
@@ -167,6 +169,7 @@ impl Index {
             walk_cost_s: 0.0,
             requested: Some(db),
             db_path: Some(used),
+            unreadable: Vec::new(),
         })
     }
 
@@ -208,6 +211,7 @@ impl Index {
             walk_cost_s: 0.0,
             requested: None,
             db_path: None,
+            unreadable: Vec::new(),
         })
     }
 
@@ -233,7 +237,7 @@ impl Index {
         // F5: a long note counts as indexed only with this chunker's mark for its sha (2.10 rewrites it whole)
         let marks = db::chunk_marks(&self.conn)?;
 
-        let mut seen = HashSet::new();
+        let (mut seen, mut unreadable) = (HashSet::new(), Vec::new());
         let mut changed = 0usize;
         let files = self.walk();
         self.walk_cost_s = now.elapsed().as_secs_f64();
@@ -265,7 +269,10 @@ impl Index {
 
             let text = match fs::read_to_string(&full_path) {
                 Ok(t) => t,
-                Err(_) => continue,
+                Err(_) => {
+                    unreadable.push(rel);
+                    continue;
+                }
             };
 
             let hash = sha256(text.as_bytes());
@@ -381,7 +388,7 @@ impl Index {
         tx.commit().map_err(|e| e.to_string())?;
         #[cfg(feature = "semantic")]
         self.embed_missing()?;
-        self.last_refresh = Some(now);
+        (self.last_refresh, self.unreadable) = (Some(now), unreadable);
         Ok(changed)
     }
 

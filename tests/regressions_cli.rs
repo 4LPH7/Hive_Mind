@@ -1402,18 +1402,51 @@ fn test_mcp_tools_change_no_file_of_yours() {
 fn test_hive_has_no_network_code() {
     let repo = Path::new(env!("CARGO_MANIFEST_DIR"));
     let mut started = std::collections::BTreeSet::new();
+    let mut by_name = std::collections::BTreeSet::new();
     for (path, text) in files(&repo.join("src")) {
         let text = String::from_utf8_lossy(&text);
-        for api in ["std::net", "os::unix::net", "TcpStream", "UdpSocket"] {
+        // the app answers the browser of this PC (ADR 0024), and nothing connects to anywhere
+        for api in [
+            "TcpStream::connect",
+            "UdpSocket",
+            "os::unix::net",
+            "ToSocketAddrs",
+            "UNSPECIFIED",
+        ] {
             assert!(!text.contains(api), "{} uses {api}", path.display());
         }
+        let page = path.components().any(|c| {
+            let name = c.as_os_str();
+            name == "ui" || name == "ui.rs"
+        });
+        assert!(
+            page || !text.contains("std::net"),
+            "{} uses std::net",
+            path.display()
+        );
+        let binds = text.matches("TcpListener::bind(").count();
+        let local = text
+            .matches("TcpListener::bind((Ipv4Addr::LOCALHOST, 0))")
+            .count();
+        assert_eq!(binds, local, "{} listens elsewhere", path.display());
         for call in text.split("Command::new(").skip(1) {
             started.insert(call.split(')').next().unwrap().to_string());
         }
+        for call in text.split("command(\"").skip(1) {
+            by_name.insert(call.split('"').next().unwrap().to_string());
+        }
     }
-    let known = ["\"cargo\"", "\"git\"", "prog", "program", "shell"];
+    let known = [
+        "\"git\"",
+        "&done.program",
+        "&program",
+        "prog",
+        "program",
+        "shell",
+    ];
     let started: Vec<_> = started.iter().map(String::as_str).collect();
     assert_eq!(started, known, "what does the new program send, and where?");
+    assert_eq!(by_name.into_iter().collect::<Vec<_>>(), ["cargo", "git"]);
     let network = [
         "async-std",
         "attohttpc",

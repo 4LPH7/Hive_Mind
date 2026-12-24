@@ -23,7 +23,7 @@ repositories, except `hive_context`, `hive_note` and errors. Set `HIVE_ARTIFACTS
 
 | Command | Purpose |
 |---|---|
-| `hive setup` | Windows setup wizard (also opens on double-click) |
+| `hive ui` | The Hive Mind window: first setup, connect agents, projects, settings. A double-click on the program opens it too, and so does `hive setup`. `--no-open` prints a link instead that works once, within a minute |
 | `hive install --demo` | Install for this user and check a sample note |
 | `hive uninstall` | Remove the installed executable and shortcut. Notes and settings stay |
 | `hive serve` | MCP stdio server (default with piped input) |

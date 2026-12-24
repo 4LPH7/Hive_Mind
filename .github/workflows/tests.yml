@@ -16,6 +16,7 @@ permissions:
 env:
   TESTCACHE_FORCE: ""
 
+# Windows only. The Arch and macOS jobs were taken out after 3.1.0; a contributor can bring them back from the v3.1.0 tag.
 jobs:
   checks:
     name: format and audit
@@ -39,42 +40,6 @@ jobs:
       - name: Audit dependencies (RustSec)
         run: cargo audit
 
-  rust-arch:
-    name: rust (archlinux)
-    # Windows is the supported platform. This shows contributors what breaks here, and stops neither a merge nor a release.
-    continue-on-error: true
-    runs-on: ubuntu-latest
-    timeout-minutes: 45
-    container:
-      image: archlinux:base-devel
-    steps:
-      - name: Update pacman keyring and install dependencies
-        run: |
-          pacman -Sy --noconfirm archlinux-keyring
-          pacman -Syu --noconfirm --needed git rust python
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - name: Configure safe directory
-        run: git config --global --add safe.directory "$GITHUB_WORKSPACE"
-      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: .git/hive-testcache.json
-          key: testcache-${{ github.job }}-${{ github.sha }}
-      - name: Run cargo clippy (unix cfg paths are linted only here)
-        run: python scripts/testcache.py run $TESTCACHE_FORCE -- cargo clippy --locked --all-targets -- -D warnings
-      - name: Run Rust unit and integration tests
-        run: python scripts/testcache.py run $TESTCACHE_FORCE -- cargo test --locked --verbose
-      - name: Build release binary
-        run: cargo build --release --locked
-      - name: Session start stays under 5 ms (a claim about the release build, so no other run compiles this test)
-        run: cargo test --release --locked --lib select_on_10k_row_ledger_is_fast -- --nocapture
-      - name: Launcher smoke test (Python entry points run the binary)
-        run: |
-          python -I hive.py --version | grep -F "+$(git rev-parse --short=8 HEAD)"
-          python -I ace.py hook-stop < /dev/null
-
-  # Cargo.toml's rust-version is a promise: check it on exactly that toolchain, with the locked dependencies.
   msrv:
     name: rust (msrv 1.89)
     runs-on: ubuntu-latest
@@ -119,22 +84,8 @@ jobs:
         run: python scripts/testcache.py run $env:TESTCACHE_FORCE -- cargo test --locked --verbose
       - name: Build release binary
         run: cargo build --release --locked
-      - name: Installer test (wizard, command line, uninstall; in a temp folder)
+      - name: Installer test (window, command line, uninstall; in a temp folder)
         run: node scripts/test-setup.cjs target/release/hive.exe
       - name: Launcher smoke test
         shell: bash
         run: python -I hive.py --version | grep -F "+$(git rev-parse --short=8 HEAD)"
-
-  rust-macos:
-    name: rust (macos)
-    # Windows is the supported platform. This shows contributors what breaks here, and stops neither a merge nor a release.
-    continue-on-error: true
-    runs-on: macos-latest
-    timeout-minutes: 45
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - run: rustup toolchain install stable --profile minimal --no-self-update
-      - name: Run Rust unit and integration tests
-        run: cargo test --locked --verbose

@@ -600,15 +600,13 @@ pub fn graph_coverage(
             continue;
         };
         let short = |c: &str| c.chars().take(8).collect::<String>();
-        out.push(match built {
-            None => format!("graph {name}: missing (run `graphify update .` there)"),
-            Some(c) if c.is_empty() || head.is_empty() => {
-                format!("graph {name}: present, commit unknown")
-            }
-            Some(c) if c.starts_with(&head) || head.starts_with(&c) => {
-                format!("graph {name}: current (built at {} = HEAD)", short(&c))
-            }
-            Some(c) => format!("graph {name}: STALE (built at {}, HEAD {head})", short(&c)),
+        use crate::health::GraphState::*;
+        let at = short(built.as_deref().unwrap_or_default());
+        out.push(match crate::health::graph_state(built.as_deref(), &head) {
+            Missing => format!("graph {name}: missing (run `graphify update .` there)"),
+            Unknown => format!("graph {name}: present, commit unknown"),
+            Current => format!("graph {name}: current (built at {at} = HEAD)"),
+            Stale => format!("graph {name}: STALE (built at {at}, HEAD {head})"),
         });
     }
     out

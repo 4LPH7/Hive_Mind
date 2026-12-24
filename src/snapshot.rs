@@ -4,7 +4,7 @@
 //! is in progress. Never passes `--no-verify`: the vault's own hooks still run.
 
 use std::path::{Path, PathBuf};
-use std::process::{Command, Output};
+use std::process::Output;
 
 const IN_PROGRESS: &[&str] = &[
     "MERGE_HEAD",
@@ -15,7 +15,7 @@ const IN_PROGRESS: &[&str] = &[
 ];
 
 fn git(vault: &Path, args: &[&str]) -> Result<Output, String> {
-    Command::new("git")
+    crate::programs::hidden(&mut crate::programs::command("git"))
         .args(args)
         .current_dir(vault)
         .output()

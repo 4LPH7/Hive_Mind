@@ -10,6 +10,8 @@
 [![Release](https://img.shields.io/github/v/release/4LPH7/Hive_Mind?style=for-the-badge&color=1C1C26&labelColor=050507)](https://github.com/4LPH7/Hive_Mind/releases)
 [![License: BSL 1.1](https://img.shields.io/badge/license-BSL_1.1-8B5CF6?style=for-the-badge&labelColor=050507)](LICENSE)
 
+[Website](https://4lph7.github.io/Hive_Mind/) · [Playground](https://4lph7.github.io/Hive_Mind/playground/) · [Download for Windows](https://github.com/4LPH7/Hive_Mind/releases/latest)
+
 </div>
 
 **Hive gives your coding agents a shared notebook on your computer.** One agent writes down a decision, a dead end or a
@@ -21,10 +23,10 @@ stays in a folder of yours that you can open in Obsidian.
 ## Install
 
 **Windows x64:** [download the EXE](https://github.com/4LPH7/Hive_Mind/releases/latest), double-click it and choose your
-folders. You need no administrator rights. With Node.js, one line opens the same wizard:
+folders. You need no administrator rights. With Node.js, one line opens the same window:
 
 ```powershell
-npx --yes https://github.com/4LPH7/Hive_Mind/releases/download/v3.0.0/hive-setup.tgz
+npx --yes https://github.com/4LPH7/Hive_Mind/releases/download/v3.1.0/hive-setup.tgz
 ```
 
 **Linux and macOS:** no downloads, and I only work on Windows. Hive [builds from source](docs/setup.md#linux-and-macos) there,
@@ -35,8 +37,11 @@ and contributors who want to look after either one are welcome.
 
 ## Connect an agent
 
-The installer prints the settings for your client and changes none of its files. For <img src="assets/readme/logos/claude.svg" height="14" alt="">
-**Claude Code** it is one command:
+<img src="assets/readme/window.jpg" alt="The Hive Mind window: Claude Code, Codex, Antigravity and Cursor are connected and share this memory" width="100%">
+
+The Hive Mind window lists the agents on your PC. **Connect** adds one entry to the settings of Claude Code, Codex,
+Antigravity or Cursor. It shows the entry first, leaves the rest of the file alone and can take it back. By hand it is as
+short: for <img src="assets/readme/logos/claude.svg" height="14" alt=""> **Claude Code** one command:
 
 ```powershell
 claude mcp add --scope user hive -- "$HOME/.local/share/hive/bin/hive.exe" serve
@@ -74,12 +79,12 @@ The same works in a terminal, along with commands that record lessons, warnings 
 4. A lesson that 10 sessions saw and none confirmed drops back, and `hive quarantine` hides what a bad session wrote.
 
 [How lessons work](docs/ace.md) · [Turn it on](docs/setup.md#optional-session-hooks) ·
-[Play with the rules](docs/playground/index.html)
+[Play with the rules](https://4lph7.github.io/Hive_Mind/playground/)
 
 ## Safety
 
-Hive has no network code and makes no model requests. Notes reach agents quoted and marked as untrusted text, and what
-Hive cannot read never counts as trusted. [Every rule has a test](SECURITY.md#safety-model).
+Hive connects to nothing on the network and makes no model requests. Its window talks to it on your PC only.
+Notes reach agents quoted and marked as untrusted text, and what Hive cannot read never counts as trusted. [Every rule has a test](SECURITY.md#safety-model).
 
 It is a local tool for agents you already trust. It cannot stop a program that runs with your rights, or a model that
 follows a planted instruction anyway, and it does not recognise every secret. [Read the limits](SECURITY.md#known-limits).

@@ -3,7 +3,7 @@ $dest = [IO.Path]::GetFullPath($env:HIVE_SETUP_DEST)
 $shortcut = [IO.Path]::Combine([Environment]::GetFolderPath('Programs'), 'Hive Mind.lnk')
 if ([IO.File]::Exists($shortcut)) {
     $link = (New-Object -ComObject WScript.Shell).CreateShortcut($shortcut)
-    if ($link.TargetPath -eq $dest -and $link.Arguments -eq 'setup') {
+    if ($link.TargetPath -eq $dest -and $link.Arguments -in 'ui', 'setup') {
         [IO.File]::Delete($shortcut)
     }
 }

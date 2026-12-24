@@ -5,6 +5,42 @@ All notable changes to `ai-hive` will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Changed
+- New logo: two pairs of horns around a four-pointed star. It is the icon of the program, the window and the website.
+
+## [3.1.0] - 2026-12-24
+
+Update soon if you start `hive.exe` from your download folder: see "Security". New is a window that sets Hive up and connects
+your agents.
+
+### Added
+- The Hive Mind window. A double-click on `hive.exe`, the Start menu or `hive ui` opens it, without a console window on
+  Windows 11 24H2 and later. It listens on 127.0.0.1 only, for as long as the window is open.
+  - **First start:** it suggests your Obsidian vaults and code folders, installs Hive and goes on in the installed program.
+  - **Agents:** connect Claude Code, Codex, Antigravity and Cursor with one click each or all at once. Hive shows the entry
+    first, changes nothing else in the file, keeps a copy and can undo it. For other clients it shows the entry to copy.
+  - **Projects:** the health of the vault, the index and the code graphs, and how old the memory of each project is.
+  - **Settings:** open your notes, your code and the config file of Hive, and turn its motion off.
+- `hive status` and `hive_status` name notes that no search finds because they are not UTF-8 text.
+- `hive.exe` has an icon, and Windows shows its name and version.
+
+### Changed
+- An update no longer needs closed agents: the old program is moved aside, and agents get the new one when they restart.
+- The website and its playground have a new look: liquid glass over violet light.
+
+### Removed
+- The setup wizard. The window does what it did, and `hive setup` opens the window.
+
+### Fixed
+- After `hive uninstall`, Hive could only be installed into the same folder again.
+- A crash or a full disk during the installation no longer leaves half a `config.toml` or `install-dir.txt` behind.
+
+### Security
+- A file that somebody plants in your download folder can no longer run together with a `hive.exe` that you start there.
+  Before, Windows took `VCRUNTIME140.dll` from that folder, and Hive a `git.exe`. This concerns 3.0.0 and older.
+
 ## [3.0.0] - 2026-12-23
 
 Fixes from a full review of 2.15.1, each with a regression test, and two new tools for agents. A command and a tool are

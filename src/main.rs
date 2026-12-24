@@ -18,19 +18,18 @@ fn main() -> ExitCode {
 }
 
 fn run() -> Done {
-    // Explorer opens a console. MCP clients supply pipes and must never get a GUI.
-    #[cfg(windows)]
-    if std::env::args_os().len() <= 1 && std::io::IsTerminal::is_terminal(&std::io::stdin()) {
-        return setup::window().map_err(Into::into);
-    }
-    let cli = Cli::parse();
+    let cli = if std::env::args_os().len() <= 1 && ai_hive::ui::started_by_hand() {
+        Cli::parse_from(["hive", "ui"])
+    } else {
+        Cli::parse()
+    };
     match cli.command {
         Some(Commands::Uninstall) => return setup::uninstall().map_err(Into::into),
         Some(Commands::Install { .. }) => return setup::install(cli).map_err(Into::into),
-        #[cfg(windows)]
-        Some(Commands::Setup) => return setup::window().map_err(Into::into),
         _ => {}
     }
+    // nobody has chosen a vault on this PC yet
+    let first = cli.vault.is_none() && std::env::var_os("HIVE_VAULT").is_none();
     let cfg = load_config(cli.vault, cli.projects, cli.db, cli.config.as_deref());
     set_config(cfg.clone());
     let command = cli.command.unwrap_or(Commands::Serve(ServeArgs {
@@ -42,13 +41,28 @@ fn run() -> Done {
         Commands::Lint(a) => a.vault.as_deref(),
         _ => None,
     };
+    // the app also opens without a vault: to choose one, or to say what is wrong
+    let no_open = match command {
+        Commands::Ui { no_open } => Some(no_open),
+        Commands::Setup => Some(false),
+        _ => None,
+    };
+    if let Some(no_open) = no_open {
+        let vault = if first && cfg.config_source.is_none() {
+            ai_hive::ui::Vault::Unset
+        } else {
+            preflight(&cfg, None)
+                .map_or_else(ai_hive::ui::Vault::Broken, |()| ai_hive::ui::Vault::Fine)
+        };
+        return ai_hive::ui::run(cfg, vault, !no_open).map_err(Into::into);
+    }
     if let Err(e) = preflight(&cfg, vault_override) {
         return without_vault(&command, e);
     }
     match command {
-        Commands::Install { .. } | Commands::Uninstall => unreachable!(),
-        #[cfg(windows)]
-        Commands::Setup => unreachable!(),
+        Commands::Install { .. } | Commands::Uninstall | Commands::Ui { .. } | Commands::Setup => {
+            unreachable!()
+        }
         Commands::Serve(a) => commands::serve(cfg, a),
         Commands::Search(a) => commands::search(cfg, a),
         Commands::Graph(a) => commands::graph(cfg, a),

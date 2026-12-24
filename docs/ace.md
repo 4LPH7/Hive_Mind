@@ -96,7 +96,7 @@ Evidence weights: `verify` 1.5, `test_pass` 1.0, `confirm` 1.0, `self_tag` 0.35.
 **once**, at its strongest evidence. Session and evidence fields in a CLI delta are dropped, so a delta cannot set
 its own weight.
 
-Try the rules in the [playground](playground/index.html): it is one offline page, open it in any browser.
+Try the rules in the [playground](playground/index.html): it runs offline, open it in any browser.
 
 The state of each lesson and the votes behind it live in `playbook.meta.jsonl` next to the playbook, one JSON row per
 lesson. Commit both files together.
