@@ -4,7 +4,7 @@
 // Drawn by ink.js; without WebGL2 the words and rings of the page say the same.
 
 const Creature = (() => {
-  const ROOM = 10, AROUND = 30; // from what it holds to the outline: a row, and the note
+  const ROOM = 10, AROUND = 30, LEAST = 250; // from what it holds to the outline: a row, and the note; and how tall it is at least
   const canvas = document.getElementById("creature"), ink = new Ink(canvas, () => { mark(ink); measure(); wake(3); });
   const arms = new Map(); // key -> { el, at, goal, out, swing }
   const box = Object.fromEntries(["x", "y", "w", "h"].map(k => [k, new Spring(70, 14)])), floor = new Spring(60, 13);
@@ -145,10 +145,11 @@ const Creature = (() => {
     if (note) {
       const r = frame(note);
       list = Math.max(0, ...texts.filter(q => q.r < r.l && q.b > r.t).map(q => q.r));
+      const tall = Math.max(r.h + 2 * AROUND, wide ? LEAST : 0);
       box.x.goal = r.x;
-      box.y.goal = r.y;
+      box.y.goal = r.t - AROUND + tall / 2;
       box.w.goal = (r.r - r.l) / 2 + (wide ? 34 : 60);
-      box.h.goal = r.h / 2 + AROUND;
+      box.h.goal = tall / 2;
       floor.goal = H + 90;
     } else {
       box.x.goal = W * .7;

@@ -66,9 +66,8 @@ input[type=radio]:checked{background:var(--violet)}
 input[type=radio]:checked::before{scale:1}
 input[type=radio]:focus-visible{outline:0}
 label:has([type=radio]:focus-visible){outline:3px solid var(--lilac);outline-offset:4px;border-radius:2px}
-.carry{align-self:center;justify-self:end;width:min(100%,400px)}
+.carry{align-self:center;justify-self:end;width:min(100%,400px);margin-right:14px}
 .carry .small{margin-top:10px}
-.alive .carry{margin:0 14px 0 0}
 
 /* ---------------------------------------------------------------- the folder */
 .folder{display:grid;grid-template-columns:minmax(0,5fr) minmax(0,2.6fr) minmax(0,4.2fr);column-gap:var(--gap);align-items:end;padding:clamp(64px,8vw,128px) var(--edge) clamp(72px,9vw,150px)}
@@ -211,7 +210,7 @@ footer>p{grid-column:1/-1;font-size:16px;color:var(--dim);max-width:96ch}
   .pitch{max-width:none}
   .hero .get{font-size:clamp(18px,5.4vw,24px)}
   .hosts{margin-top:46px}
-  .carry,.alive .carry{width:auto;margin:112px 0 0}
+  .carry{width:auto;margin:112px 0 0}
   .install,.lab,footer{display:block}
   .hang{margin-top:56px;--full:240px}
   .hang canvas,.tank canvas{inset:0;width:100%;mask-image:none}

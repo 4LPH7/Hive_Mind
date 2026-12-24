@@ -104,6 +104,7 @@ const SHARED = { vscode: "VS Code reads it for Copilot, together with GitHub Cop
 // ---------------------------------------------------------------- agents
 let data = null, chosen = null, screen = "agents";
 let note = "", wrong = false; // what the last click did, and whether it failed
+let working = false; // one thing at a time
 let running = false, batch = null; // several agents at once: at work, and after it { done, missed }
 const agent = id => data.agents.find(a => a.id === id);
 /** Agents that one click can connect. */
@@ -209,8 +210,9 @@ const SAYS = { connect: "Connecting…", undo: "Putting it back…", disconnect:
 
 async function click(button) {
   const kind = button.dataset.do, a = agent(chosen);
-  if (running || button.getAttribute("aria-disabled")) return;
-  button.setAttribute("aria-disabled", "true");
+  if (working) return;
+  working = true;
+  for (const b of [button, byId("everyone")]) b.setAttribute("aria-disabled", "true");
   button.textContent = kind === "undo" && a.undo === "off" ? SAYS.disconnect : SAYS[kind];
   if (kind === "connect") Creature.busy([row(a.id)]);
   note = "";
@@ -227,6 +229,9 @@ async function click(button) {
     batch = null;
     // the panel says by itself that the settings cannot be read, and what to do then
     if (agent(a?.id)?.link !== "unreadable") [note, wrong] = [e.message, true];
+  } finally {
+    working = false;
+    byId("everyone").removeAttribute("aria-disabled");
   }
   Creature.busy();
   show(kind === "connect" && !wrong && a && agent(a.id)?.link === "connected" ? a.id : null);
@@ -235,9 +240,9 @@ async function click(button) {
 
 /** One after the other, so that each file is changed alone and each arm can be seen. */
 async function everyone() {
-  if (running) return;
+  if (working) return;
   const button = byId("everyone"), open = free(), done = [], missed = [];
-  running = true;
+  working = running = true;
   button.setAttribute("aria-disabled", "true");
   note = "";
   wrong = false;
@@ -259,7 +264,7 @@ async function everyone() {
     if (missed.length) await refresh();
     batch = { done, missed };
   } catch (e) { failed(e); return; } finally {
-    running = false;
+    working = running = false;
     button.removeAttribute("aria-disabled");
   }
   show();
@@ -348,7 +353,7 @@ document.addEventListener("click", e => {
   if (button?.dataset.show) call("POST", "/api/open", { place: button.dataset.show, project: button.dataset.project ?? "" }).catch(tell);
 });
 byId("hosts").addEventListener("change", e => {
-  if (running) { row(chosen).querySelector("input").checked = true; return; }
+  if (working) { row(chosen).querySelector("input").checked = true; return; }
   [chosen, note, wrong, batch] = [e.target.value, "", false, null];
   detail();
   hold();
@@ -367,7 +372,7 @@ byId("fx").addEventListener("change", () => {
 });
 // back from Obsidian or an editor: show what is true now, on the same screen and at the same place
 document.addEventListener("visibilitychange", async () => {
-  if (document.hidden || running || !data || data.broken || !byId("gate").hidden || document.querySelector("[aria-disabled=true]")) return;
+  if (document.hidden || working || !data || data.broken || !byId("gate").hidden || document.querySelector("[aria-disabled=true]")) return;
   try { if (await load()) screen === "agents" ? hold() : Creature.measure(); } catch (e) { failed(e); }
 });
 
