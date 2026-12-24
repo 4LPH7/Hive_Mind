@@ -49,7 +49,7 @@ A bigger connection pool does not stop the login timeout. auth.rs keeps the lock
   <div class="say">
     <h2 id="folder-title">The memory is a folder you own</h2>
     <p>Every note is a Markdown file. Read it in Obsidian or any editor, keep it in git, and delete what is wrong.</p>
-    <p>A note from an agent waits in the inbox, marked as unreviewed, until you file it. Through Hive, no agent can change or delete a note.</p>
+    <p>A note from an agent waits in the inbox, marked as unreviewed, until you file it. Through Hive, no agent can change or&nbsp;delete&nbsp;a&nbsp;note.</p>
     <p>Hive itself never goes online. Your agent does: it sends what it reads to its model, as it does with your code.</p>
   </div>
   <pre class="tree" data-lens role="group" aria-label="The folders of a vault, with four notes to open">vault
@@ -112,7 +112,7 @@ One backup to keep. Moving to a second server needs a new decision.</pre>
   <canvas data-scene="doubt" aria-hidden="true"></canvas>
   <div class="say">
     <h2 id="trust-title">It doubts what agents tell it</h2>
-    <p>When something fails, an agent leaves a warning: a dead end. It counts half as much every day, and after three days no agent sees it any more. So an old warning cannot block a fix that works by now.</p>
+    <p>When something fails, an agent leaves a warning: a dead end. It counts half as much every day, and after three days no agent sees it any more, unless another session has hit the same. So an old warning cannot block a fix that works by now.</p>
   </div>
   <ol class="fade" aria-label="How much a dead end still counts, by age">
     <li data-glass="row" data-lit="1"><b>New</b> counts 1.00</li>
@@ -161,7 +161,7 @@ One backup to keep. Moving to a second server needs a new decision.</pre>
     <label>Install folder<input type="text" name="install-dir" placeholder="C:\Users\you\.local\share\hive\bin" spellcheck="false" autocomplete="off" aria-describedby="wrong-1"></label><p class="wrong" id="wrong-1"></p>
     <label>Notes folder<input type="text" name="vault" placeholder="C:\Users\you\Documents\Vault" spellcheck="false" autocomplete="off" aria-describedby="wrong-2"></label><p class="wrong" id="wrong-2"></p>
     <label>Projects folder<input type="text" name="projects" placeholder="C:\Users\you\Projects" spellcheck="false" autocomplete="off" aria-describedby="wrong-3"></label><p class="wrong" id="wrong-3"></p>
-    <fieldset><legend>Save setup steps for these agents</legend><div class="picks" id="clients"></div></fieldset>
+    <fieldset><legend>Write a file with setup steps for these agents</legend><div class="picks" id="clients"></div></fieldset>
     <label class="tick"><input type="checkbox" id="demo"><span>Add a demo note</span></label>
     </details>
   </form>

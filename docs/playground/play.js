@@ -7,6 +7,7 @@ const scene = (name, tips, light) => {
   document.fonts.ready.then(() => sheet.measure());
   return sheet;
 };
+const count = (n, unit) => `${n}\u00a0${unit}${n === 1 ? "" : "s"}`; // a number stays with its unit
 /** How full a tube is, from 0 to 1. */
 const fill = (tube, share) => {
   const i = tube.firstElementChild;
@@ -19,7 +20,6 @@ const fill = (tube, share) => {
   const LEAST = .15, DELETED = 7 * 24, MOST = 2;
   const age = $("age"), start = $("start"), sheet = scene("fade", () => [...document.querySelectorAll("#kinds i:not(.none)")], () => ({ look: [.6, 1, 6, .8], areas: [] }));
   const rows = [...$("kinds").children].map(li => ({ li, half: +li.dataset.half, number: li.querySelector("strong"), words: li.querySelector("p"), tube: li.querySelector(".tube") }));
-  const count = (n, unit) => `${n}\u00a0${unit}${n === 1 ? "" : "s"}`; // a number stays with its unit
   const time = h => [h >= 24 && count(Math.floor(h / 24), "day"), (h % 24 || h < 24) && count(h % 24, "hour")].filter(Boolean).join(" ");
   for (const { tube } of rows) tube.style.setProperty("--line", LEAST / MOST);
   function update() {
@@ -49,7 +49,7 @@ const fill = (tube, share) => {
 {
   const SCORE = 1.5, SESSIONS = 2, MARGIN = 1, ROOM = 1.5; // the line stands at two thirds
   const form = $("trust"), lesson = $("lesson"), score_ = $("score"), sheet = scene("trust", () => (score_.firstElementChild.matches(".none") ? [] : [score_.firstElementChild]), () => ({ look: [.7, 1.05, 6, .8], areas: [] }));
-  const says = [["0", "Nothing"], ["0.35", "Helpful"], ["1", "Agrees"], ["1.5", "Proved it"]], rivals = [["0", "No"], ["1.5", "Yes, with"], ["2", "Yes, with"], ["3", "Yes, with"]];
+  const says = [["0", "Nothing"], ["0.35", "Helpful"], ["1", "Agrees"], ["1.5", "Proved it"]], rivals = [["0", "No"], ["1.5", "Yes, score"], ["2", "Yes, score"], ["3", "Yes, score"]];
   let held = false, waiting = false;
   for (const [box, name, list] of [...form.querySelectorAll("[data-session]")].map(b => [b, `session-${b.dataset.session}`, says]).concat([[form.querySelector("[data-rival]"), "rival", rivals]])) {
     for (const [value, ...words] of list) {
@@ -77,25 +77,25 @@ const fill = (tube, share) => {
     if (from && trusted && !held && !waiting) {
       waiting = true;
       sheet.measure(true);
-      sheet.drop(from, lesson, { wait: .04, there: () => { waiting = false; pour(); setTimeout(show, 150); } }); // the tube passes the line, then the words change
+      sheet.drop(from, lesson, { wait: .04, there: () => { waiting = false; show(true); } });
     } else if (!waiting || !trusted) show();
   }
-  function pour() {
+  function pour(at_once) {
     const { need, score } = judge();
     $("scale").style.setProperty("--line", 1 / ROOM);
     fill(score_, score / need / ROOM);
-    sheet.measure(true);
+    sheet.measure(true, at_once ? score_.firstElementChild : null); // the drop, the words and the tube say it in the same moment
     sheet.flash(.9);
   }
-  function show() {
+  function show(at_once = false) {
     const now = judge();
-    pour();
+    pour(at_once);
     $("need").textContent = `${now.need.toFixed(2)} needed`;
     $("worth").textContent = now.score.toFixed(2);
     $("verdict").textContent = now.trusted ? "Trusted" : "Unverified";
     $("why").textContent = explain(now);
     lesson.dataset.lit = now.trusted ? .8 : 0; // a trusted lesson has the light
-    $("now").textContent = `${now.trusted ? "Trusted" : "Unverified"}: ${now.sessions} of ${SESSIONS} sessions, ${now.score.toFixed(2)} of ${now.need.toFixed(2)}`;
+    $("now").textContent = `${now.trusted ? "Trusted" : "Unverified"}: ${count(now.sessions, "session")}, ${now.score.toFixed(2)} of ${now.need.toFixed(2)}`;
     sheet.measure(true);
     held = now.trusted;
     Loop.wake(2.5);

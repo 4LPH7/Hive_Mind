@@ -70,7 +70,7 @@ main>section{animation:come .22s var(--out)}
 .hosts input[type=radio]{position:absolute;inset:0;opacity:0;margin:0;width:100%;height:100%}
 .hosts label::before{content:"";position:absolute;right:16px;top:50%;width:26px;height:26px;margin-top:-13px;border:1px solid #3a2768;border-radius:50%;background:#000;transition:border-color .15s var(--out)}
 .hosts label::after{content:"";position:absolute;right:26px;top:50%;width:8px;height:8px;margin-top:-4px;border:solid var(--dim);border-width:2px 2px 0 0;border-radius:1px;rotate:45deg;transition:border-color .15s var(--out)}
-.hosts label:has(:checked)::before{border-color:var(--lilac)}
+.hosts label:has(:checked)::before{border-color:var(--lilac);background:var(--violet)}
 .hosts label:has(:checked)::after{border-color:#fff}
 .choose label{display:grid;grid-template-columns:18px minmax(0,1fr);column-gap:15px;align-items:start;padding:13px 24px 14px 22px;border-radius:24px;cursor:pointer}
 input[type=radio]{appearance:none;width:18px;height:18px;margin:4px 0 0;border:2px solid var(--violet);border-radius:50%;background:var(--black);cursor:pointer;display:grid;place-content:center;transition:border-color .15s var(--out)}
@@ -120,7 +120,7 @@ label:has([type=radio]:focus-visible){outline:3px solid var(--lilac);outline-off
 .own input[aria-invalid=true]{border-color:var(--wrong)}
 #plan>div{width:100%}
 #will{display:grid;grid-template-columns:minmax(0,1fr);gap:14px}
-#will code{display:block;margin-top:3px;color:var(--lilac);overflow-wrap:break-word}
+#will code{display:block;margin-top:3px;overflow-wrap:break-word}
 
 /* ---------------------------------------------------------------- projects: the overview and the list stand on the same four columns */
 #s-projects h1,#s-folders h1{margin-bottom:24px}
@@ -150,7 +150,8 @@ td span{display:inline-block}
 .paths dd{overflow-wrap:break-word;font-family:var(--code);font-size:16px}
 .paths .link{font-family:var(--text);font-size:17px;margin:-10px 0}
 #s-folders>.dim{margin-top:28px;max-width:76ch}
-#s-folders>#move{margin:0 30px 18px}
+#s-folders>#move{margin:0 0 18px}
+p code{white-space:nowrap}
 .tick{display:flex;width:max-content;max-width:100%;align-items:center;gap:12px;min-height:44px;cursor:pointer}
 .tick input{appearance:none;flex:none;width:22px;height:22px;margin:0;border:2px solid var(--violet);border-radius:7px;background:#0e0819cc;cursor:pointer;display:grid;place-content:center;transition:background-color .12s var(--out),border-color .12s var(--out)}
 .tick input::before{content:"";width:12px;height:12px;background:#fff;clip-path:polygon(0 52%,16% 36%,38% 60%,84% 8%,100% 22%,40% 92%);scale:0;transition:scale .22s cubic-bezier(.3,1.7,.5,1)}

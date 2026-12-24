@@ -89,14 +89,14 @@ const HOLDS = ["connected", "launcher"], WRONG = ["broken", "other", "unreadable
 const LINKS = {
   connected: ["Connected", a => [`${a.name} is connected`, "It starts Hive by itself and reads your notes."]],
   launcher: ["Connected through Python", a => [`${a.name} starts Hive through Python`, "That works. It can also start hive.exe directly, without Python.", "Use hive.exe"]],
-  broken: ["Its entry points to a missing program", a => [`${a.name} cannot find Hive`, "The hive entry in its settings names a program that is not there any more.", "Repair"]],
+  broken: ["Its hive entry names a missing program", a => [`${a.name} cannot find Hive`, "The hive entry in its settings names a program that is not there any more.", "Repair"]],
   other: ["Its hive entry starts another program", a => [`${a.name} starts another program as hive`, `Look at the entry named hive in ~/${a.file} before you replace it.`, "Replace it"]],
   off: ["Not connected", a => [`${a.name} does not have this memory yet`, null, `Connect ${a.name}`]],
   unreadable: ["Its settings cannot be read", a => [`Hive cannot read the settings of ${a.name}`, `So it leaves ~/${a.file} alone. ${a.fault ? `The mistake is at ${a.fault}, or just before it.` : ""} Correct the file, then check again.`]],
 };
 const HOW = {
   file: a => `Hive ${a.link === "off" ? "adds only this entry to" : "replaces only the hive entry in"} ~/${a.file}, and keeps a copy of the old file in ~/.local/state/hive/backups.`,
-  command: a => `Hive ${a.link === "off" ? "" : "takes the old entry out and "}runs this ${a.name} command for you. Your other settings do not change.`,
+  command: a => `Hive ${a.link === "off" ? "" : "takes the old entry out and "}runs the command below for you. Your other settings do not change.`,
   copy: a => `Hive cannot do this by itself here. Copy the entry into ~/${a.file}, next to what is there.`,
 };
 /** Clients that read their entry from a file with somebody else's name on it. */
@@ -194,12 +194,16 @@ function roll(button, text, done = false) {
 function busy(button, text) {
   button.setAttribute("aria-disabled", "true");
   button.classList.add("busy");
+  button.dataset.was ??= button.dataset.glass;
+  button.dataset.glass = "quiet"; // it cannot be pressed now
   if (!button.style.minWidth) button.style.minWidth = `${button.offsetWidth}px`; // it keeps its size while its words change
   roll(button, text);
 }
 function rested(button) {
   button.removeAttribute("aria-disabled");
   button.classList.remove("busy");
+  if (button.dataset.was) button.dataset.glass = button.dataset.was;
+  delete button.dataset.was;
   button.style.minWidth = "";
 }
 const title = text => el("h2", { tabindex: "-1" }, text);
@@ -248,10 +252,10 @@ function one(a) {
   const parts = [title(head), text && !fresh && el("p", {}, text)];
   if (action) parts.push(el("p", {}, HOW[a.how](a)));
   if (note) parts.push(el("p", wrong ? { class: "wrong", role: "alert" } : {}, note));
-  if (running) return action ? [...parts, ...code()] : parts;
+  if (running) return [...parts, ...code()];
   // an agent must not start a file in the download folder
   if (action && !data.folders.ready && a.how !== "copy") return [...parts, el("p", {}, "Install Hive first, so that the agent starts the installed program."), ...code()];
-  if (a.link === "unreadable") parts.push(copyRow(() => adds, { before: [act("again", "Check again"), el("button", { class: "act", "data-glass": "quiet", type: "button", "data-show": "agent", "data-agent": a.id }, "Open file")] }), ...named(adds, "The entry that Hive needs in there"));
+  if (a.link === "unreadable") parts.push(copyRow(() => adds, { before: [el("button", { class: "act", "data-glass": "main", type: "button", "data-show": "agent", "data-agent": a.id }, "Open file"), act("again", "Check again", true)] }), ...named(adds, "The entry that Hive needs in there"));
   else if (action && a.how === "copy") parts.push(copyRow(() => adds, { main: !quiet }), ...code());
   else if (action) parts.push(el("div", { class: "row" }, act("connect", wrong ? "Try again" : action, quiet), back, a.link === "launcher" && link("disconnect", "Disconnect")), ...code());
   else {
@@ -346,7 +350,7 @@ async function everyone() {
       Scene.busy();
       if (done.includes(id)) roll(button, `${name} connected${count}`);
       show(done.includes(id) ? id : null);
-      await new Promise(next => setTimeout(next, calm.matches ? 0 : 680));
+      await new Promise(next => setTimeout(next, calm.matches ? 0 : i < open.length - 1 ? 680 : 1300));
     }
     if (missed.length) await refresh();
     batch = open.length > 1 ? { done, missed } : null;
@@ -379,7 +383,7 @@ function projects() {
     ["Notes", number(h.notes) + (h.unreadable.length ? `, ${h.unreadable.length} cannot be read` : "")],
     ["Search", h.index_error ? "Not up to date" : "Up to date"],
     ["Code graphs", !graphs.length ? "None yet" : `${graphs.length} of ${plural(list.length, "project")}${stale ? `, ${stale} out of date` : ""}`],
-    ["Inbox", h.waiting ? `${plural(h.waiting, "note")} to file` : "Nothing waiting"],
+    ["Inbox", h.waiting ? `${plural(h.waiting, "note")} to file` : "Empty"],
   ];
   byId("health").replaceChildren(...cells.map(([name, text]) => el("div", {}, el("dt", {}, name), el("dd", {}, text))));
   byId("trouble").textContent = h.index_error || (h.unreadable.length ? "Not UTF-8 text, so agents cannot find them: " + h.unreadable.join(", ") : "");

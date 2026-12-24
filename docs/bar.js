@@ -8,7 +8,7 @@ if (!matchMedia("(prefers-reduced-motion: reduce)").matches) {
       h.classList.add("lighting");
       h.addEventListener("transitionend", () => h.classList.remove("unlit", "lighting"), { once: true });
     }
-  }, { rootMargin: "0px 0px -16%" });
+  }, { rootMargin: "0px 0px -9%" });
   const words = [...document.querySelectorAll("h2")].filter(h => h.getBoundingClientRect().top > innerHeight * .9);
   for (const h of words) { h.classList.add("unlit"); lit.observe(h); }
   addEventListener("beforeprint", () => { for (const h of words) h.classList.remove("unlit", "lighting"); });

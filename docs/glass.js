@@ -451,7 +451,7 @@ class Pane {
   /** Where it is drawn: what lies on a pane that arrives comes with it. */
   get py() { return this.y + this.lift.x + (this.carrier?.lift.x ?? 0); }
   /** The main button gets lighter under the pointer. `data-strong`: how strong the colour is, from 0 to 1. */
-  get hue() { const { tint } = this, more = this.kind === "main" ? this.glow.x * .4 : 0; return tint && [...tint.slice(0, 3).map(c => c + (1 - c) * more), tint[3] * +(this.el.dataset.strong ?? 1)]; }
+  get hue() { const { tint } = this, more = this.kind === "main" ? this.glow.x * .22 : 0; return tint && [...tint.slice(0, 3).map(c => c + (1 - c) * more), tint[3] * +(this.el.dataset.strong ?? 1)]; }
   #listen() {
     const { el } = this, aim = e => { const r = el.getBoundingClientRect(); this.hand = [e.clientX - r.left - r.width / 2, e.clientY - r.top - r.height / 2]; };
     const wake = () => Loop.wake(.4);
