@@ -5,16 +5,16 @@
 @font-face{font-family:"National Park";src:url(/national-park-bold.woff) format("woff");font-weight:700;font-display:block}
 :root{
   color-scheme:only dark;
-  --black:#000; --field:#0e0819; --violet:#6d28ff; --bright:#8450ff; --lilac:#c4b0ff; --dim:#a69bbd; --white:#f5f1ff;
+  --black:#000; --field:#0e0819; --violet:#6d28ff; --bright:#8450ff; --lilac:#c4b0ff; --dim:#a69bbd; --white:#f5f1ff; --wrong:#ff7d93;
   --big:"Erica One","Arial Black",sans-serif;
   --text:"National Park","Segoe UI",sans-serif;
   --code:"Cascadia Code",Consolas,monospace;
-  --edge:clamp(20px,4.6vw,64px);
+  --edge:max(clamp(20px,4.6vw,64px),(100vw - 1480px)/2);
   --out:cubic-bezier(.2,0,0,1);
 }
 *{box-sizing:border-box}
 html{background:var(--black);scrollbar-color:#4a22a8 var(--black);scrollbar-width:thin}
-body{margin:0;min-height:100svh;display:grid;grid-template-rows:auto 1fr;background:var(--black);color:var(--white);font:400 17px/1.5 var(--text);-webkit-text-size-adjust:100%;text-rendering:optimizeLegibility;will-change:opacity} /* its own layer: letters get grey edges, not coloured ones, which show on an OLED */
+body{margin:0;min-height:100svh;display:grid;grid-template:auto 1fr/minmax(0,1fr);background:var(--black);color:var(--white);font:400 17px/1.5 var(--text);-webkit-text-size-adjust:100%;text-rendering:optimizeLegibility;will-change:opacity} /* its own layer: letters get grey edges, not coloured ones, which show on an OLED */
 [hidden]{display:none!important}
 h1,h2,p,dl,dd,pre,fieldset,legend{margin:0;padding:0;border:0}
 fieldset{min-width:0}
@@ -32,6 +32,7 @@ main:focus{outline:0}
 .skip{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
 a.skip:focus{width:auto;height:auto;clip-path:none;left:16px;top:12px;z-index:9;background:var(--violet);color:#fff;padding:12px 16px}
 .dim{color:var(--dim)}
+.wrong,#why{color:var(--wrong)}
 #creature{position:fixed;inset:0;width:100%;height:100%;z-index:-1;pointer-events:none}
 
 header{display:flex;flex-wrap:wrap;align-items:center;gap:0 8px;min-height:76px;padding:0 var(--edge)}
@@ -48,22 +49,24 @@ main{padding:clamp(6px,1.6vh,18px) var(--edge) 28px}
 .act:disabled{cursor:not-allowed}
 .row{display:flex;flex-wrap:wrap;align-items:center;gap:12px 18px}
 
+#gate h1{margin-bottom:18px}
+
 /* ---------------------------------------------------------------- agents */
 #s-agents,#s-setup{display:grid;grid-template-columns:minmax(260px,5fr) minmax(0,6fr);column-gap:clamp(56px,9vw,132px)}
 #s-agents h1,#s-setup h1{grid-column:1/-1;max-width:17ch;margin-bottom:clamp(18px,3.4vh,40px)}
 #everyone{margin-top:16px}
 #newer{grid-column:1/-1;margin-bottom:30px}
-#newer .act{padding:10px 16px}
+#newer .act{padding:12px 16px}
 .hosts label{display:block;position:relative;width:max-content;max-width:100%;padding:8px 0;cursor:pointer}
 .hosts input{position:absolute;opacity:0;width:1px;height:1px}
 .hosts .word{display:block;width:max-content;font:400 clamp(26px,2.9vw,34px)/1 var(--big);padding:3px 4px;color:var(--dim);transition:color .15s var(--out)}
 .hosts input:checked~.word{color:#fff}
 .hosts .is{display:block;padding:3px 5px 0;font-size:16px;color:var(--dim)}
-.hosts .bad .is{color:var(--white)}
+.hosts .bad .is{color:var(--wrong)}
 .hosts input:focus-visible~.word{outline:3px solid var(--lilac);outline-offset:4px;border-radius:2px}
 .plain .hosts input:checked~.word{background:var(--violet)}
 .carry{align-self:center;display:grid;gap:16px;justify-items:start;padding:10px 0;margin-right:14px}
-.carry pre{width:100%;padding:16px 18px;background:var(--field);max-height:15em;overflow:auto}
+.carry pre{width:100%;padding:16px 18px;background:var(--field);max-height:19em;overflow:auto}
 .carry select{appearance:none;font:inherit;width:100%;height:48px;padding:0 44px 0 14px;color:var(--white);background:var(--field) url("/down.svg") no-repeat right 14px center;border:2px solid var(--violet);border-radius:0;cursor:pointer}
 
 /* ---------------------------------------------------------------- the first start */
@@ -79,6 +82,7 @@ main{padding:clamp(6px,1.6vh,18px) var(--edge) 28px}
 .choose .is{display:block;padding:0 5px;font-size:16px;color:var(--dim)}
 .own{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:8px 12px;padding:6px 0 0 5px}
 .own .is{grid-column:1/-1;padding:0;min-height:1.5em}
+.own .is.wrong{color:var(--wrong)}
 .own input{width:100%;height:48px;padding:0 14px;font:16px var(--code);background:var(--field);border:2px solid var(--violet);border-radius:0}
 .own input::placeholder{color:var(--dim);opacity:1}
 #will{list-style:none;margin:0;padding:0;display:grid;gap:10px;overflow-wrap:anywhere}
@@ -98,7 +102,7 @@ th{text-align:left;font-weight:400;font-size:16px;color:var(--dim);padding:8px 2
 td{padding:4px 20px 4px 0;border-top:2px solid #21133f}
 td:first-child{font-weight:700}
 td:last-child,th:last-child{padding-right:0;text-align:right}
-td a{display:inline-block;padding:9px 0}
+td a{display:inline-block;padding:10px 0}
 
 /* ---------------------------------------------------------------- folders */
 .paths{display:grid;gap:18px;margin-bottom:26px}
@@ -133,6 +137,7 @@ td a{display:inline-block;padding:9px 0}
   thead{display:none}
   tr{display:grid;grid-template-columns:1fr auto;padding:10px 0;border-top:2px solid #21133f}
   td,td:last-child{display:block;padding:0;border:0;text-align:left}
+  td:nth-child(3)::before{content:"Code graph: "}
   td:last-child{grid-column:2;grid-row:1/4;align-self:center}
 }
 @media(prefers-reduced-motion:reduce){*,*::before,*::after{transition-duration:.01ms!important}}

@@ -36,7 +36,7 @@
     <p id="trouble" role="status"></p>
     <div class="wrap"><table>
       <thead><tr><th>Project</th><th>Memory</th><th>Code graph</th><th><span class="skip">Action</span></th></tr></thead>
-      <tbody id="projects"></tbody>
+      <tbody id="rows"></tbody>
     </table></div>
     <button class="act quiet" type="button" id="more" hidden></button>
   </section>
@@ -45,7 +45,7 @@
     <h1>Folders</h1>
     <dl class="paths" id="paths"></dl>
     <p class="dim">To remove Hive, run <code>hive uninstall</code>. Your notes and settings stay.</p>
-    <label class="tick"><input type="checkbox" id="fx" checked><span>Lightning and motion</span></label>
+    <label class="tick"><input type="checkbox" id="fx" checked><span data-quiet="0">Lightning and motion</span></label>
     <button class="act quiet" type="button" id="quit">Close Hive</button>
   </section>
 </main>

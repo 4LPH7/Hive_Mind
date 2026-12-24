@@ -11,7 +11,7 @@
 @view-transition{navigation:auto}
 :root{
   color-scheme:only dark;
-  --black:#000; --field:#0e0819; --violet:#6d28ff; --bright:#8450ff; --lilac:#c4b0ff; --dim:#a69bbd; --white:#f5f1ff;
+  --black:#000; --field:#0e0819; --violet:#6d28ff; --bright:#8450ff; --lilac:#c4b0ff; --dim:#a69bbd; --white:#f5f1ff; --wrong:#ff7d93;
   --big:"Erica One","Big Local","Arial Black",sans-serif;
   --text:"National Park","Text Local","Segoe UI",sans-serif;
   --code:"Cascadia Code",Consolas,monospace;
@@ -75,7 +75,9 @@ a,button,label,input{touch-action:manipulation;-webkit-tap-highlight-color:trans
 .tree button{background:none;border:0;margin:0;padding:3px 0;font:inherit;line-height:inherit;color:var(--white);cursor:pointer;text-decoration:underline var(--violet) 2px;text-underline-offset:6px;transition:text-decoration-color .15s var(--out)}
 .tree button:active{color:var(--lilac)}
 .tree button[aria-pressed=true]{background:var(--violet);color:#fff;text-decoration-color:transparent;box-shadow:-6px 0 0 var(--violet),6px 0 0 var(--violet)}
-.paper pre{background:var(--field);padding:30px 32px 34px;min-height:21em}
+#sheets{display:grid}
+.paper pre{grid-area:1/1;visibility:hidden;background:var(--field);padding:30px 32px 34px} /* all in one place, so the sheet keeps its height */
+.paper pre.open{visibility:visible}
 .paper figcaption{font-size:16px;margin-top:12px;color:var(--dim)}
 
 /* ---------------------------------------------------------------- doubt */
@@ -107,7 +109,9 @@ form h3{margin-bottom:8px}
 form>label:not(.tick){display:block;font-weight:700;margin-top:18px}
 form input[type=text]{display:block;width:100%;height:50px;margin-top:6px;padding:0 14px;font:16px var(--code);background:var(--field);border:2px solid var(--violet);border-radius:0;transition:border-color .15s var(--out)}
 form input[type=text]::placeholder{color:var(--dim);opacity:1}
-form input[aria-invalid=true]{border-color:var(--white)}
+form input[type=text][aria-invalid=true]{border-color:var(--wrong)}
+.wrong{color:var(--wrong);font-size:16px;margin-top:6px}
+.wrong:empty{display:none}
 form fieldset{margin:24px 0 10px}
 form legend{font-weight:700;margin-bottom:6px}
 .picks{display:flex;flex-wrap:wrap;gap:0 26px}

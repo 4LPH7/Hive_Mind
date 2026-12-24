@@ -69,8 +69,8 @@ function days(text) {
 }
 /** A path that wraps after a backslash, not in the middle of a name. */
 const breaks = path => path.split(/(?<=[\\/])/).flatMap((part, i) => (i ? [el("wbr"), part] : [part]));
-/** JSON on several lines; anything else as it is. */
-const pretty = text => { try { return JSON.stringify(JSON.parse(text), null, 2); } catch { return text; } };
+/** JSON on several lines, short lists on one; anything else as it is. */
+const pretty = text => { try { return JSON.stringify(JSON.parse(text), null, 2).replace(/\[\s+([^[\]{}]*?)\s+\]/g, (_, list) => `[${list.replace(/\s+/g, " ")}]`); } catch { return text; } };
 const ago = d => (d <= 0 ? "today" : d === 1 ? "yesterday" : `${d} days ago`);
 const HOLDS = ["connected", "launcher"];
 /** For each state of an agent's entry: the word in the list, then title, text and button beside it. */
@@ -89,7 +89,7 @@ const HOW = {
 };
 
 // ---------------------------------------------------------------- agents
-let data = null, chosen = null, all = false, note = "", screen = "agents";
+let data = null, chosen = null, all = false, note = "", wrong = false, screen = "agents"; // note: what the last click did, and whether it failed
 const FEW = 8;
 
 function copyRow(text) {
@@ -103,7 +103,7 @@ function agentList() {
   const box = byId("hosts"), old = [...box.querySelectorAll("label")];
   if (old.length !== list.length || old.some((l, i) => l.dataset.id !== list[i].id)) {
     box.replaceChildren(box.querySelector("legend"), ...list.map(a => el("label", { "data-id": a.id },
-      el("input", { type: "radio", name: "agent", value: a.id }), el("span", { class: "word", "data-quiet": "7" }, a.name), el("span", { class: "is", "data-quiet": "2" }))));
+      el("input", { type: "radio", name: "agent", value: a.id }), el("span", { class: "word", "data-quiet": "2" }, a.name), el("span", { class: "is", "data-quiet": "2" }))));
   }
   for (const [i, label] of [...box.querySelectorAll("label")].entries()) {
     const a = list[i], d = days(a.seen);
@@ -139,7 +139,7 @@ function detail() {
   if (action && a.link === "off") parts.push(el("p", {}, HOW[a.how](a)));
   if (action || a.link === "unreadable") parts.push(el("pre", { tabindex: "0", role: "group", "aria-label": "What Hive adds" }, a.how === "command" ? a.command : pretty(a.settings)));
   if (a.link === "connected" && !a.seen && !note) parts.push(el("p", {}, `Not used yet. Restart ${a.name} and ask it to call `, el("code", {}, "hive_status"), "."));
-  parts.push(note && el("p", {}, note));
+  parts.push(note && el("p", wrong ? { class: "wrong", role: "alert" } : {}, note));
   if (action && a.how !== "copy") parts.push(el("div", { class: "row" }, act("connect", action), a.undo && act("undo", "Undo", true)));
   else if (action || a.link === "unreadable") parts.push(copyRow(() => pretty(a.settings)));
   else if (a.how !== "copy") parts.push(el("div", { class: "row" }, a.undo ? act("undo", "Undo", true) : act("disconnect", "Disconnect", true)));
@@ -160,6 +160,7 @@ async function act(button) {
     take(await call("POST", "/api/" + kind, { agent: a.id }));
     const now = data.agents.find(x => x.id === a.id)?.link;
     note = now === "connected" ? `Restart ${a.name}, then ask it to call hive_status.` : "";
+    wrong = false;
     agentList();
     detail();
     hold(now === "connected" && before !== "connected" ? a.id : null);
@@ -167,6 +168,7 @@ async function act(button) {
   } catch (e) {
     if (!e.status || e.status === 401) { failed(e); return; }
     note = `${e.message} Nothing was changed.`;
+    wrong = true;
     detail();
     hold();
   } finally { Creature.busy(false); }
@@ -189,6 +191,7 @@ async function everyone() {
         missed.push(`${a.name}: ${e.message}`);
       }
       note = missed.length ? missed.join(" ") : "Restart your agents, then ask one of them to call hive_status.";
+      wrong = missed.length > 0;
       agentList();
       detail();
       hold(data.agents.find(x => x.id === a.id)?.link === "connected" ? a.id : null);
@@ -226,12 +229,12 @@ function projects() {
   byId("trouble").textContent = h.index_error || (h.unreadable.length ? "Not UTF-8 text, so agents cannot find them: " + h.unreadable.join(", ") : "");
   const graphs = { current: "Up to date", stale: "Out of date", missing: "None", unknown: "Unknown" }, list = data.projects;
   const link = p => "obsidian://open?path=" + encodeURIComponent(`${data.vault}/${p.note}`.replaceAll("\\", "/"));
-  byId("projects").replaceChildren(...(all ? list : list.slice(0, FEW)).map(p => {
+  byId("rows").replaceChildren(...(all ? list : list.slice(0, FEW)).map(p => {
     const d = days(p.updated), age = d == null ? "No date" : d <= 0 ? "Written today" : `${plural(d, "day")} old`;
     return el("tr", {}, el("td", {}, p.slug), el("td", {}, age + (p.newer ? `, ${plural(p.newer, "newer note")}` : "")), el("td", {}, `${graphs[p.graph] ?? "No repository"}`),
-      el("td", {}, el("a", { href: link(p), "aria-label": `Open the memory of ${p.slug} in Obsidian` }, "Open note")));
+      el("td", {}, el("a", { href: link(p), "aria-label": `Open note of ${p.slug} in Obsidian` }, "Open note")));
   }));
-  if (!list.length) byId("projects").replaceChildren(el("tr", {}, el("td", { colspan: 4 }, "No project has a memory yet. An agent writes one at the end of its first session.")));
+  if (!list.length) byId("rows").replaceChildren(el("tr", {}, el("td", { colspan: 4 }, "No project has a memory yet. An agent writes one at the end of its first session.")));
   byId("more").hidden = all || list.length <= FEW;
   byId("more").textContent = `Show all ${list.length}`;
 }
@@ -282,10 +285,10 @@ document.addEventListener("click", e => {
   if (button?.dataset.go) go(button.dataset.go);
   if (button?.dataset.do) act(button);
 });
-byId("hosts").addEventListener("change", e => { chosen = e.target.value; note = ""; detail(); hold(); });
+byId("hosts").addEventListener("change", e => { chosen = e.target.value; note = ""; wrong = false; detail(); hold(); });
 byId("everyone").addEventListener("click", everyone);
 byId("install").addEventListener("click", e => install(e.target));
-byId("more").addEventListener("click", () => { all = true; projects(); byId("projects").querySelectorAll("a")[FEW]?.focus(); });
+byId("more").addEventListener("click", () => { all = true; projects(); byId("rows").querySelectorAll("a")[FEW]?.focus(); });
 byId("quit").addEventListener("click", async () => {
   await call("POST", "/api/quit").catch(() => {});
   gate("Hive is closed", "Your agents keep their memory. You can close this window.");

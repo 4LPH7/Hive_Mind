@@ -125,7 +125,7 @@ const Creature = (() => {
       floor.goal = H + 90;
     } else {
       box.x.goal = W * .7;
-      box.y.goal = H + 190;
+      box.y.goal = H + 340; // with everything that hangs on it
       box.w.goal = 200;
       box.h.goal = 60;
       // along the bottom, unless a long list needs the room

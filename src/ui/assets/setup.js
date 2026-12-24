@@ -41,6 +41,7 @@ const Setup = (() => {
     if (!found || wish[key] !== path) return;
     looks[path] = found[key];
     byId(`is-${key}`).textContent = found[key].problem ?? about[key](found[key].place);
+    byId(`is-${key}`).classList.toggle("wrong", Boolean(found[key].problem));
     plan();
   }
   /** In words, what the button does. */
@@ -79,7 +80,7 @@ const Setup = (() => {
     Creature.busy(false);
   }
   function show(found) {
-    const tick = (key, text) => el("label", { class: "tick" }, el("input", { type: "checkbox", checked: wish[key], onchange: e => { wish[key] = e.target.checked; plan(); } }), el("span", {}, text));
+    const tick = (key, text) => el("label", { class: "tick" }, el("input", { type: "checkbox", checked: wish[key], onchange: e => { wish[key] = e.target.checked; plan(); } }), el("span", { "data-quiet": "0" }, text));
     ready = el("button", { class: "act", type: "button", onclick: start }, "Set up Hive Mind");
     byId("s-setup").replaceChildren(el("h1", {}, "Where should the memory live?"),
       el("div", {}, group("vault", "Folder for notes", found.vaults), group("projects", "Folder your code is in", found.projects), tick("shortcut", "Add Hive Mind to the Start menu"), tick("demo", "Add a demo note")),

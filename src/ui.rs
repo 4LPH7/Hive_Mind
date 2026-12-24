@@ -25,8 +25,8 @@ pub use window::started_by_hand;
 const IDLE: Duration = Duration::from_secs(30 * 60);
 /// A window that is only reloaded is back sooner.
 const RELOAD: Duration = Duration::from_secs(5);
-/// More than a browser opens for this page.
-const MAX_CONNECTIONS: usize = 16;
+/// More than a few windows open, six at a time each and one that stays.
+const MAX_CONNECTIONS: usize = 64;
 
 /// What the configuration says about the vault.
 pub enum Vault {

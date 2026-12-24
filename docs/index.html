@@ -55,7 +55,7 @@
       adrs
         <b data-note="adr">0001-postgres.md</b></pre>
   <figure class="paper">
-    <pre id="paper"># shop - project memory
+    <div id="sheets"><pre class="open" data-note="memory"># shop - project memory
 
 ## What it is
 Web shop for a bike store. Rust API, Postgres, one server.
@@ -64,7 +64,7 @@ Web shop for a bike store. Rust API, Postgres, one server.
 Checkout works. Logins time out when many people sign in at once.
 
 ## Next steps
-1. Fix the login timeout.</pre>
+1. Fix the login timeout.</pre></div>
     <figcaption>A sample project, as Hive reads it</figcaption>
   </figure>
   <template id="notes">
@@ -141,9 +141,9 @@ One backup to keep. Moving to a second server needs a new decision.</pre>
   <form id="builder">
     <h3>Or build one command</h3>
     <p>For PowerShell, with Node.js installed. An empty field keeps your current setting or the default.</p>
-    <label>Install folder<input type="text" name="install-dir" placeholder="~\.local\share\hive\bin" spellcheck="false" autocomplete="off"></label>
-    <label>Notes folder<input type="text" name="vault" placeholder="~\Documents\Vault" spellcheck="false" autocomplete="off"></label>
-    <label>Projects folder<input type="text" name="projects" placeholder="~\Projects" spellcheck="false" autocomplete="off"></label>
+    <label>Install folder<input type="text" name="install-dir" placeholder="~\.local\share\hive\bin" spellcheck="false" autocomplete="off" aria-describedby="wrong-1"></label><p class="wrong" id="wrong-1"></p>
+    <label>Notes folder<input type="text" name="vault" placeholder="~\Documents\Vault" spellcheck="false" autocomplete="off" aria-describedby="wrong-2"></label><p class="wrong" id="wrong-2"></p>
+    <label>Projects folder<input type="text" name="projects" placeholder="~\Projects" spellcheck="false" autocomplete="off" aria-describedby="wrong-3"></label><p class="wrong" id="wrong-3"></p>
     <fieldset><legend>Write a guide for these agents</legend><div class="picks" id="clients"></div></fieldset>
     <label class="tick"><input type="checkbox" id="demo"><span>Add a demo note</span></label>
     <pre id="command" role="group" tabindex="0" aria-label="Your install command"></pre>
@@ -175,27 +175,28 @@ for(const [id,name] of Object.entries({claude:'Claude Code',codex:'Codex',antigr
 function update(){
  const args=[];
  feedback.textContent='';copy.disabled=false;
- let wrong=null;
+ let wrong=false;
  for(const input of builder.querySelectorAll('[type=text]')){
   const path=input.value.trim(),bad=Boolean(path)&&(!/^[a-z]:[\\/]/i.test(path)||/["<>|?*\x00-\x1f\u2018-\u201b]/.test(path));
   input.setAttribute('aria-invalid',bad);
-  if(bad)wrong??=input;
+  byId(input.getAttribute('aria-describedby')).textContent=bad?'Give the full path, such as D:\\Notes.':'';
+  if(bad)wrong=true;
   else if(path)args.push('--'+input.name,"'"+path.replaceAll("'","''")+"'");
  }
- if(wrong){feedback.textContent='Enter a full Windows path such as D:\\Hive.';command.textContent='';copy.disabled=true;return}
+ if(wrong){command.textContent='The command comes back when every path is complete.';copy.disabled=true;return}
  const agents=new FormData(builder).getAll('agent');
  if(agents.length)args.push('--agents',agents.join(','));
  if(byId('demo').checked)args.push('--demo');
  command.textContent='npx --yes https://github.com/4LPH7/Hive_Mind/releases/download/v3.0.0/hive-setup.tgz'+(args.length?' install '+args.join(' '):'');
 }
 // the files in the tree open in the sheet beside it
-const paper=byId('paper'), notes={memory:paper.textContent};
-for(const pre of byId('notes').content.querySelectorAll('pre'))notes[pre.dataset.note]=pre.textContent;
-const files=[...document.querySelectorAll('.tree b')].map(b=>{const f=document.createElement('button');f.type='button';f.textContent=b.textContent;f.dataset.note=b.dataset.note;f.setAttribute('aria-controls','paper');b.replaceWith(f);return f});
-function show(file){for(const f of files)f.setAttribute('aria-pressed',f===file);paper.textContent=notes[file.dataset.note]}
+const sheets=byId('sheets');
+sheets.append(byId('notes').content);
+const files=[...document.querySelectorAll('.tree b')].map(b=>{const f=document.createElement('button');f.type='button';f.textContent=b.textContent;f.dataset.note=b.dataset.note;f.setAttribute('aria-controls','sheets');b.replaceWith(f);return f});
+function show(file){for(const f of files)f.setAttribute('aria-pressed',f===file);for(const pre of sheets.children)pre.classList.toggle('open',pre.dataset.note===file.dataset.note)}
 for(const f of files)f.onclick=()=>show(f);
 show(files.find(f=>f.dataset.note==='memory'));
-paper.setAttribute('aria-live','polite');
+sheets.setAttribute('aria-live','polite');
 builder.oninput=update;
 builder.onsubmit=e=>e.preventDefault();
 copy.onclick=async()=>{try{await navigator.clipboard.writeText(command.textContent);feedback.textContent='Copied. Paste it into PowerShell.'}catch{feedback.textContent='Select the command and copy it yourself.'}};
