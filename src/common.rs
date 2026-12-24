@@ -202,6 +202,38 @@ pub fn active_work_cell_matches(cell: &str, project_slug: &str) -> bool {
     candidates.iter().any(|c| c == project_slug)
 }
 
+/// What hive does about newer versions by itself. `hive update` works with each of them.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Update {
+    /// Look once a day, and install what needs no step by hand.
+    Auto,
+    /// Look once a day, and only say so.
+    Notify,
+    /// Never go online.
+    Off,
+}
+
+impl Update {
+    /// As it stands in config.toml. A word that hive does not know counts as `Off`: somebody wanted something else than the
+    /// default, and staying offline is the safe reading.
+    fn from_word(word: &str) -> Self {
+        match word.trim().to_lowercase().as_str() {
+            "auto" => Self::Auto,
+            "notify" => Self::Notify,
+            _ => Self::Off,
+        }
+    }
+
+    pub fn word(self) -> &'static str {
+        match self {
+            Self::Auto => "auto",
+            Self::Notify => "notify",
+            Self::Off => "off",
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct HiveConfig {
     pub vault: PathBuf,
@@ -212,6 +244,7 @@ pub struct HiveConfig {
     pub config_source: Option<PathBuf>,
     /// Set when a config file exists or was named but could not be read; `preflight` refuses to run on it.
     pub config_error: Option<String>,
+    pub update: Update,
 }
 
 pub fn strip_inline_comment(s: &str) -> &str {
@@ -359,6 +392,15 @@ pub fn load_config(
         .or_else(|| toml_data.get("ledger").map(PathBuf::from))
         .unwrap_or_else(default_ledger);
 
+    let update = std::env::var("HIVE_UPDATE").ok();
+    let update = update.filter(|v| !v.is_empty());
+    let update = match update.or_else(|| toml_data.get("update").cloned()) {
+        Some(word) => Update::from_word(&word),
+        // it may say `off` in the file that cannot be read
+        None if config_error.is_some() => Update::Off,
+        None => Update::Auto,
+    };
+
     HiveConfig {
         vault,
         projects,
@@ -366,6 +408,7 @@ pub fn load_config(
         ledger,
         config_source,
         config_error,
+        update,
     }
 }
 

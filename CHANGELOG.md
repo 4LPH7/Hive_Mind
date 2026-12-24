@@ -7,6 +7,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [3.2.0] - 2026-12-25
+
+Hive now goes online for one thing: its own updates. To keep it offline, set `update = "off"` in `config.toml` or choose
+**Do not look** in Settings. Coming from 3.1.2 or older, install this version by hand once.
+
+### Added
+- Hive updates itself. Once a day the installed program asks GitHub for the latest release and installs it in the background.
+  Agents use it after a restart. The file has to match its published SHA-256 and has to start before it replaces anything.
+- A new major version is only recommended: in the window, in `hive status` and `hive_status`, and once per session through
+  your agents. The same goes for every new version with `update = "notify"`.
+- `hive update` installs the newest version at once, `hive update --check` only looks. The window can do both.
+
+### Changed
+- Links glow softly instead of being underlined, in the window and on the website. High-contrast mode keeps the lines.
+- The window centres its screens and fills the room it has, in every shape and size.
+
 ## [3.1.2] - 2026-12-24
 
 ### Changed

@@ -25,6 +25,7 @@
     <p id="fresh" role="status" hidden></p>
     <p id="none" hidden>Install Claude Code, Codex, Antigravity or Cursor and open Hive again, or choose the agent you use.</p>
     <div class="row" id="newer" hidden><p id="newer-why">This Hive runs from a download. Install it, so that your agents start this version.</p><button class="act" data-glass="quiet" type="button" id="install">Install this version</button></div>
+    <div class="row" id="update" hidden><p id="update-says"></p><button class="act" data-glass="quiet" type="button" data-update="install"></button><a href="https://github.com/4LPH7/Hive_Mind/releases/latest" target="_blank" rel="noopener">What is new</a></div>
     <div>
       <button class="act" data-glass="main" type="button" id="everyone" hidden></button>
       <fieldset class="hosts" id="hosts"><legend class="skip">Agents on this PC</legend></fieldset>
@@ -49,9 +50,15 @@
     <h1>Settings</h1>
     <dl class="paths" data-glass="panel" id="paths"></dl>
     <p class="dim" id="move">To use other folders, change them in the config file and open Hive again.</p>
+    <div class="half">
+    <label class="pick" id="updates" hidden><span>New versions</span><select id="choice" aria-describedby="choice-says"><option value="auto">Install by itself</option><option value="notify">Only tell me</option><option value="off">Do not look</option></select></label>
+    <p class="dim" id="choice-says" hidden></p>
     <label class="tick"><input type="checkbox" id="fx" checked><span>Animate the light</span></label>
-    <p class="tell wrong" role="status"></p>
+    </div>
+    <div class="half">
     <p class="dim">Your agents keep their memory when this window is closed.<br>To remove Hive, run <code>hive uninstall</code>. Your notes and settings stay.<br>Licenses: <a href="/licenses.txt" target="_blank" rel="noopener">components of this window</a> and <a href="/national-park.txt" target="_blank" rel="noopener">its font</a>.</p>
+    </div>
+    <p class="tell wrong" role="status"></p>
   </section>
 </main>
 <script src="/glass.js"></script>

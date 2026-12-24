@@ -48,8 +48,17 @@ pub fn destination() -> Result<PathBuf, String> {
     Ok(folder.join(format!("hive{}", std::env::consts::EXE_SUFFIX)))
 }
 
+/// This is the installed program, not a copy in Downloads or a build of your own.
+pub fn is_this() -> bool {
+    let (Ok(here), Ok(place)) = (std::env::current_exe(), destination()) else {
+        return false;
+    };
+    let real = |p: &Path| p.canonicalize().ok();
+    here == place || real(&here).is_some_and(|here| real(&place) == Some(here))
+}
+
 /// The whole file or nothing: half a config file would count as a choice.
-fn put(path: &Path, contents: &str) -> io::Result<()> {
+pub(crate) fn put(path: &Path, contents: &str) -> io::Result<()> {
     fs::create_dir_all(path.parent().unwrap())?;
     let part = path.with_extension(format!("{}.part", std::process::id()));
     let done = (|| {
@@ -78,19 +87,18 @@ fn new_file(path: &Path, contents: &str) -> io::Result<()> {
 
 /// Windows locks a program that runs, and agents keep hive running, but it lets one be renamed. So a new version moves the
 /// old one aside, and the next install deletes it. An interrupted copy leaves the old one in place.
-fn copy_binary(dest: &Path) -> io::Result<()> {
-    let src = std::env::current_exe()?;
+pub(crate) fn copy_binary(src: &Path, dest: &Path) -> io::Result<()> {
     for old in retired(dest) {
         let _ = fs::remove_file(old);
     }
-    if dest.is_file() && (src == dest || fs::read(&src)? == fs::read(dest)?) {
+    if dest.is_file() && (src == dest || fs::read(src)? == fs::read(dest)?) {
         return Ok(());
     }
     fs::create_dir_all(dest.parent().unwrap())?;
     let tmp = dest.with_extension(format!("{}.tmp", std::process::id()));
     let mut file = fs::File::create_new(&tmp)?;
     let result = (|| {
-        io::copy(&mut fs::File::open(&src)?, &mut file)?;
+        io::copy(&mut fs::File::open(src)?, &mut file)?;
         file.set_permissions(fs::metadata(src)?.permissions())?;
         drop(file);
         if fs::rename(&tmp, dest).is_ok() {
@@ -174,12 +182,14 @@ pub fn install(plan: Plan) -> Result<Installed, String> {
         put(&record, folder.to_str().unwrap())
             .map_err(|e| format!("Cannot write {}: {e}", record.display()))?;
     }
-    copy_binary(&dest).map_err(|e| {
+    let this = std::env::current_exe().map_err(|e| e.to_string())?;
+    copy_binary(&this, &dest).map_err(|e| {
         format!(
             "Cannot install {}: {e}. Close running Hive clients and retry.",
             dest.display()
         )
     })?;
+    crate::update::installed(&config.db);
     let guide = if plan.agents.is_empty() {
         None
     } else {

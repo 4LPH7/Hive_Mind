@@ -4,15 +4,17 @@
 @font-face{font-family:"National Park";src:url(/national-park-bold.woff) format("woff");font-weight:700;font-display:block}
 :root{
   color-scheme:only dark;
+  --big:1; zoom:var(--big); /* vw and svh do not know about it, so they are divided by it */
+  --glow:0 0 5px #4a17c4,0 0 12px #4a17c4; --glow-on:0 0 5px #7c4dff,0 0 11px #6d28ff,0 0 18px #6d28ff;
   --black:#000; --field:#0e0819; --line:#21133f; --violet:#6d28ff; --lilac:#c4b0ff; --dim:#b3a9c8; --white:#f5f1ff; --wrong:#ff8da0;
   --text:"National Park","Segoe UI",sans-serif;
   --code:"Cascadia Code",Consolas,monospace;
-  --edge:max(clamp(20px,4.6vw,64px),(100vw - 1400px)/2);
+  --edge:max(clamp(20px,4.6vw,64px),(100vw/var(--big) - 1400px)/2);
   --out:cubic-bezier(.2,0,0,1);
 }
 *{box-sizing:border-box}
 html{background:var(--black);scrollbar-color:#33225c var(--black);scrollbar-width:thin}
-body{position:relative;isolation:isolate;margin:0;min-height:100svh;display:grid;grid-template:auto 1fr/minmax(0,1fr);color:var(--white);font:400 17px/1.5 var(--text);-webkit-text-size-adjust:100%;text-rendering:optimizeLegibility;will-change:opacity} /* a layer without a ground of its own: letters get grey edges, not coloured ones, which show on an OLED */
+body{position:relative;isolation:isolate;margin:0;min-height:calc(100svh/var(--big));display:grid;grid-template:auto 1fr/minmax(0,1fr);color:var(--white);font:400 17px/1.5 var(--text);-webkit-text-size-adjust:100%;text-rendering:optimizeLegibility;will-change:opacity} /* a layer without a ground of its own: letters get grey edges, not coloured ones, which show on an OLED */
 [hidden]:not(nav){display:none!important}
 nav[hidden]{visibility:hidden} /* its room is kept, so nothing moves when it comes */
 h1,h2,p,ul,dl,dd,pre,fieldset,legend{margin:0;padding:0;border:0}
@@ -24,7 +26,7 @@ p{text-wrap:pretty;max-width:60ch}
 pre,code{font-family:var(--code);font-size:15px}
 pre{white-space:pre-wrap;overflow-wrap:break-word;line-height:1.5}
 .line{display:block;min-height:1.5em}
-a,.link{color:inherit;text-underline-offset:.2em;text-decoration:underline var(--violet) 2px}
+a,.link{color:inherit;text-decoration:none;text-shadow:var(--glow)}
 button,input{font:inherit;color:inherit}
 a,button,label,input{touch-action:manipulation;-webkit-tap-highlight-color:transparent}
 ::selection{background:var(--violet);color:#fff}
@@ -45,7 +47,8 @@ header{display:flex;flex-wrap:wrap;align-items:center;gap:0 8px;min-height:92px;
 nav{display:flex;padding:5px;border-radius:26px}
 nav button{background:none;border:0;border-radius:22px;padding:12px 20px;font-weight:700;line-height:20px;color:var(--dim);cursor:pointer;transition:color .15s var(--out)}
 nav button[aria-current]{color:#fff}
-main{padding:clamp(10px,2.4vh,24px) var(--edge) 28px}
+/* every screen stands in the middle of the room it has, and starts at the top when it needs more */
+main{display:grid;grid-template-columns:minmax(0,1fr);align-content:safe center;padding:clamp(10px,2.4vh,24px) var(--edge) 28px}
 main>section{animation:come .22s var(--out)}
 @keyframes come{from{opacity:0}}
 
@@ -63,7 +66,9 @@ main>section{animation:come .22s var(--out)}
 .link{background:none;border:0;padding:10px 0;cursor:pointer}
 .row{display:flex;flex-wrap:wrap;align-items:center;gap:12px}
 .tell{margin-top:18px}
+#gate{text-align:center}
 #gate h1{margin-bottom:18px}
+#gate p{margin-inline:auto;text-wrap:balance}
 
 /* ---------------------------------------------------------------- a list to choose from: a ring, a name, a line about it */
 .hosts,.choose{display:grid;gap:10px;justify-items:stretch}
@@ -87,19 +92,25 @@ label:has([type=radio]:focus-visible){outline:3px solid var(--lilac);outline-off
 
 /* ---------------------------------------------------------------- agents */
 #s-agents,#s-setup{display:grid;grid-template-columns:minmax(260px,5fr) minmax(0,6fr);column-gap:clamp(48px,4.6vw,72px);align-items:start}
-#s-agents h1,#s-setup h1,#fresh,#none,#newer,.intro{grid-column:1/-1}
+/* list and panel are one block: the same height, which hardly changes from agent to agent */
+#s-agents{align-items:stretch}
+#s-agents>div:not(.row,.panel){display:flex;flex-direction:column}
+#s-agents>.panel{min-height:min(56svh/var(--big),600px);align-content:safe center}
+.hosts{flex:1;grid-auto-rows:minmax(min-content,1fr)}
+.hosts label{align-content:center}
+#s-agents h1,#s-setup h1,#fresh,#none,#newer,#update,.intro{grid-column:1/-1}
 #s-agents h1,.intro{margin-bottom:clamp(20px,3.4vh,34px)}
 .what{margin-bottom:-8px;font-size:16px;color:var(--dim)}
 #s-agents:has(#none:not([hidden]))>div:not(.row,.panel){display:none}
 #s-agents:has(#none:not([hidden])) .panel{grid-column:1/-1;width:min(100%,640px)}
-#newer{margin-top:8px}
-#s-agents h1:has(~ :is(#fresh,#none,#newer):not([hidden])){margin-bottom:10px}
-#fresh,#none,#newer{margin-bottom:clamp(20px,3.4vh,34px);max-width:none}
-#fresh:has(~ #newer:not([hidden])),#none:has(~ #newer:not([hidden])){margin-bottom:12px}
+#newer,#update{margin-top:8px}
+#s-agents h1:has(~ :is(#fresh,#none,#newer,#update):not([hidden])){margin-bottom:10px}
+#fresh,#none,#newer,#update{margin-bottom:clamp(20px,3.4vh,34px);max-width:none}
+#fresh:has(~ :is(#newer,#update):not([hidden])),#none:has(~ :is(#newer,#update):not([hidden])){margin-bottom:12px}
 #everyone{margin-bottom:16px}
 .panel{display:grid;grid-template-columns:minmax(0,1fr);align-content:start;gap:15px;justify-items:start;padding:28px 32px 32px;border-radius:34px}
 .panel pre{width:100%;padding:13px 18px;background:#000;border:1px solid #3a2768;border-radius:16px}
-.panel select{appearance:none;font:inherit;width:100%;height:50px;padding:0 48px 0 18px;color:var(--white);background:#0e0819cc url("/down.svg") no-repeat right 18px center;border:1px solid var(--violet);border-radius:18px;cursor:pointer}
+.panel select,.pick select{appearance:none;font:inherit;width:100%;height:50px;padding:0 48px 0 18px;color:var(--white);background:#0e0819cc url("/down.svg") no-repeat right 18px center;border:1px solid var(--violet);border-radius:18px;cursor:pointer}
 .panel pre.swept{background:linear-gradient(90deg,#6d28ff99 50%,#0000 0) 100% 0/200% 100%,#000;animation:select .34s cubic-bezier(.4,0,.2,1) forwards}
 @keyframes select{to{background-position:0 0,0 0}}
 
@@ -136,6 +147,7 @@ table{width:100%;table-layout:fixed;border-collapse:collapse;font-variant-numeri
 th{text-align:left;font-weight:400;font-size:16px;color:var(--dim);padding:8px 20px 8px 0}
 td{height:47px;padding:0 20px 0 0;border-top:1px solid var(--line);overflow-wrap:anywhere}
 td:first-child{font-weight:700}
+tbody:not(:has(tr:nth-child(7))) td{height:clamp(47px,6.4svh/var(--big),64px)} /* a short list has room to spare */
 td a{display:inline-block;padding:10px 0}
 .no-graph :is(th,td):nth-child(3){display:none}
 .no-graph th:nth-child(2){width:50%}
@@ -145,14 +157,20 @@ td span{display:inline-block}
 #s-projects .tell{margin-left:26px}
 
 /* ---------------------------------------------------------------- folders */
-.paths{display:grid;grid-template-columns:104px minmax(0,auto) auto;justify-content:start;gap:0 22px;width:max-content;max-width:100%;margin-bottom:20px;padding:13px 30px 15px;border-radius:32px}
+.paths{display:grid;grid-template-columns:104px minmax(0,1fr) auto;gap:0 22px;margin-bottom:20px;padding:13px 30px 15px;border-radius:32px}
 .paths div{display:grid;grid-column:1/-1;grid-template-columns:subgrid;align-items:baseline;padding:11px 0}
 .paths dt{color:var(--dim)}
 .paths dd{overflow-wrap:break-word;font-family:var(--code);font-size:16px}
+.paths dd:nth-child(3){text-align:right}
 .paths .link{font-family:var(--text);font-size:17px;margin:-10px 0}
-#s-folders>.dim{margin-top:28px;max-width:76ch}
+#s-folders{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));column-gap:clamp(48px,4.6vw,72px)}
+#s-folders>:not(.half){grid-column:1/-1}
+#s-folders>.tell{order:1}
 #s-folders>#move{margin:0 0 18px}
 p code{white-space:nowrap}
+.pick{display:flex;flex-wrap:wrap;align-items:center;gap:8px 16px}
+.pick select{width:auto;min-width:220px}
+#choice-says{margin:8px 0 14px}
 .tick{display:flex;width:max-content;max-width:100%;align-items:center;gap:12px;min-height:44px;cursor:pointer}
 .tick input{appearance:none;flex:none;width:22px;height:22px;margin:0;border:2px solid var(--violet);border-radius:7px;background:#0e0819cc;cursor:pointer;display:grid;place-content:center;transition:background-color .12s var(--out),border-color .12s var(--out)}
 .tick input::before{content:"";width:12px;height:12px;background:#fff;clip-path:polygon(0 52%,16% 36%,38% 60%,84% 8%,100% 22%,40% 92%);scale:0;transition:scale .22s cubic-bezier(.3,1.7,.5,1)}
@@ -175,24 +193,32 @@ p code{white-space:nowrap}
   nav button:hover{color:#fff}
   .hosts label:hover::before{border-color:var(--lilac)}
   .choose:enabled label:hover input,.own input:enabled:hover{border-color:var(--lilac)}
-  a:hover,.link:hover{text-decoration-color:var(--lilac)}
-  .tick:hover input:enabled,.panel select:hover{border-color:var(--lilac)}
+  a:hover,.link:hover{text-shadow:var(--glow-on)}
+  .tick:hover input:enabled,.panel select:hover,.pick select:hover{border-color:var(--lilac)}
 }
 @media(max-width:860px){
   #s-agents,#s-setup{display:block}
   .panel{margin-top:28px}
+  #s-agents>div:not(.row,.panel){display:block}
+  #s-agents>.panel{min-height:0}
+  .hosts{grid-auto-rows:auto}
+  #everyone{width:100%}
+  #s-folders{display:block}
+  .half+.half{margin-top:24px}
   .hosts .panel{margin:0 0 6px}
   .hosts label::after{rotate:135deg;right:25px;margin-top:-6px}
   .health{grid-template-columns:repeat(2,minmax(0,1fr));row-gap:16px}
 }
 @media(max-width:600px){
-  .name{flex-basis:100%;padding:8px 0 12px}
-  nav button{padding-inline:16px}
-  .panel{padding:24px 22px 26px;border-radius:28px;margin-inline:-6px}
+  .name{flex-basis:100%;padding:8px 0 12px;text-align:center}
+  nav{width:100%}
+  nav button{flex:1;padding-inline:8px}
+  .panel{padding:24px 22px 26px;border-radius:28px}
   .wrap,#no-graphs{padding:0;margin-inline:0}
   #more{margin-left:0}
   .paths{grid-template-columns:minmax(0,1fr) auto;padding-inline:20px}
   .paths dt{grid-column:1/-1}
+  .paths dd:has([data-update]){grid-column:1/-1;text-align:left}
   thead{display:none}
   tr{display:grid;grid-template-columns:1fr auto;padding:10px 0;border-top:1px solid var(--line)}
   td{display:block;height:auto;padding:0 16px 0 0;border:0}
@@ -202,9 +228,13 @@ p code{white-space:nowrap}
   td:nth-child(3)::before{content:"Code graph: "}
   td:last-child{grid-column:2;grid-row:1/4;align-self:center}
 }
+/* a big window gets bigger things, not more black around them */
+@media(min-width:1500px) and (min-height:980px){:root{--big:1.2}}
+@media(min-width:2200px) and (min-height:1200px){:root{--big:1.5}}
 .calm *,.calm *::before,.calm *::after{animation:none!important;transition-duration:.01ms!important}
 @media(prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition-duration:.01ms!important}}
 @media(forced-colors:active){
+  a,.link{text-decoration:underline}
   canvas{display:none}
   [data-glass]{border:1px solid CanvasText}
   [data-lens]>[aria-current],.hosts label:has(:checked){outline:2px solid Highlight}

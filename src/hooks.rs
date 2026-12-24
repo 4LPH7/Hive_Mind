@@ -106,6 +106,8 @@ pub fn start(cfg: &HiveConfig, input: &HookInput, scope: Option<&str>) -> Option
     let hint = crate::common::legacy_ledger_notice(&cfg.ledger, legacy_base.as_deref())
         .map(|h| h + "\n")
         .unwrap_or_default();
+    let news = crate::update::tell(cfg).map(|n| format!("{n} Tell the user once.\n"));
+    let hint = hint + &news.unwrap_or_default();
     let unread = ace::left_out(&cfg.vault, &scopes);
     let unread = unread
         .iter()

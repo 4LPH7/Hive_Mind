@@ -15,7 +15,32 @@ pub use learning::*;
 pub type Done = Result<(), Box<dyn std::error::Error>>;
 
 pub fn serve(cfg: HiveConfig, a: ServeArgs) -> Done {
+    ai_hive::update::start_if_due(&cfg);
     ai_hive::mcp::serve(a.vault.or(Some(cfg.vault)), a.db.or(Some(cfg.db)))?;
+    Ok(())
+}
+
+pub fn update(cfg: &HiveConfig, check: bool, auto: bool) -> Done {
+    use ai_hive::update;
+    if auto {
+        update::by_itself(cfg)?;
+        return Ok(());
+    }
+    let found = if check {
+        update::look(cfg)?
+    } else {
+        update::by_hand(cfg)?
+    };
+    let running = ai_hive::VERSION;
+    match found {
+        None => println!("Hive {running} is the newest version."),
+        Some(new) if check => {
+            println!("Hive {new} is available, this is {running}. `hive update` installs it.")
+        }
+        Some(new) => {
+            println!("Hive {new} is installed. Restart your agents, they run the old version until then.")
+        }
+    }
     Ok(())
 }
 
@@ -74,6 +99,9 @@ pub fn context(cfg: HiveConfig, a: ContextArgs) -> Done {
 /// Config source and ledger path, notes indexed, then graph freshness per active project.
 pub fn status(cfg: HiveConfig) -> Result<(), String> {
     println!("{}", ai_hive::common::config_summary(&cfg));
+    if let Some(news) = ai_hive::update::tell(&cfg) {
+        println!("{news}");
+    }
     let mut idx = Index::new(Some(cfg.vault), Some(cfg.db.clone()))?;
     let health = ai_hive::health::check(&mut idx);
     if let Some(e) = health.index_error {

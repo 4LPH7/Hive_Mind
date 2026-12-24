@@ -8,6 +8,7 @@
 @view-transition{navigation:auto}
 :root{
   color-scheme:only dark;
+  --glow:0 0 5px #4a17c4,0 0 12px #4a17c4; --glow-on:0 0 5px #7c4dff,0 0 11px #6d28ff,0 0 18px #6d28ff;
   --black:#000; --field:#0e0819; --line:#21133f; --violet:#6d28ff; --lilac:#c4b0ff; --dim:#b3a9c8; --white:#f5f1ff; --wrong:#ff8da0;
   --text:"National Park","Text Local","Segoe UI",sans-serif;
   --code:"Cascadia Code",Consolas,monospace;
@@ -31,7 +32,7 @@ p{text-wrap:pretty}
 /* a headline that light has not reached yet; it passes once, from left to right */
 .unlit{color:#0000;background:linear-gradient(102deg,var(--white) 38%,#fff 46%,#b795ff 50%,#8066d0 57%) 100% 0/320% 100%;background-clip:text;-webkit-background-clip:text;padding-bottom:.16em;margin-bottom:-.16em}
 .lighting{background-position:0 0;transition:background-position 1.15s cubic-bezier(.35,0,.15,1)}
-a{color:inherit;text-underline-offset:.2em;text-decoration:underline var(--violet) 2px;transition:text-decoration-color .15s var(--out)}
+a{color:inherit;text-decoration:none;text-shadow:var(--glow);transition:text-shadow .15s var(--out)}
 pre,code{font-family:var(--code);font-size:16px}
 pre{white-space:pre-wrap;overflow-wrap:anywhere;line-height:1.55}
 button,input{font:inherit;color:inherit}
@@ -54,12 +55,12 @@ body::before{content:"";position:fixed;z-index:4;inset:0 0 auto;height:122px;bac
 .bar::before{content:"";position:absolute;inset:0;border-radius:inherit;padding:1px;background:linear-gradient(135deg,#f5f1ffd9,#6d28ff8c 28%,#6d28ff59 62%,#c4b0ffcc);mask:linear-gradient(#000 0 0) content-box exclude,linear-gradient(#000 0 0);pointer-events:none}
 .bar::after{content:"";position:absolute;inset:0;border-radius:inherit;padding:1.5px;background:radial-gradient(210px circle at var(--px,-999px) var(--py,-999px),#fff,#a98bffb3 45%,#0000);mask:linear-gradient(#000 0 0) content-box exclude,linear-gradient(#000 0 0);pointer-events:none}
 .bar.bends{background:#00000099;backdrop-filter:url(#bend) saturate(1.5)}
-.bar a{padding:10px 15px;border-radius:22px;font-weight:700;text-decoration:none;color:var(--white);white-space:nowrap}
+.bar a{padding:10px 15px;border-radius:22px;font-weight:700;text-shadow:none;color:var(--white);white-space:nowrap}
 .bar .name{font-size:20px;letter-spacing:-.01em;margin-right:14px}
 .bar .name::before{content:"";display:inline-block;width:28px;height:28px;margin:-6px 9px -7px -5px;background:url(favicon.svg) center/contain}
 .bar a[aria-current]{background:linear-gradient(#8c6bff47,#6d28ff33);box-shadow:inset 0 0 0 1px #c4b0ff80,inset 0 1px 0 #f5f1ffb3}
 
-.act{display:inline-block;position:relative;max-width:100%;font:700 19px/1.2 var(--text);background:none;color:#fff;border:0;border-radius:30px;padding:18px 28px 19px;text-decoration:none;text-align:center;cursor:pointer}
+.act{display:inline-block;position:relative;max-width:100%;font:700 19px/1.2 var(--text);background:none;color:#fff;border:0;border-radius:30px;padding:18px 28px 19px;text-shadow:none;text-align:center;cursor:pointer}
 .act:disabled{color:var(--dim);cursor:not-allowed}
 
 /* ---------------------------------------------------------------- the first screen */
@@ -96,8 +97,8 @@ main>section[id]{scroll-margin-top:calc(var(--mid,0px) - var(--space))}
 @media(max-height:760px){.pinned .shelf{padding-block:92px 14px}.pinned h2{font-size:clamp(36px,8.4vh,56px)}.pinned .say>*+*{margin-top:14px}.pinned .tree{line-height:1.7;padding-top:18px}.pinned .paper pre{padding:20px 28px 22px}.pinned .paper figcaption{margin-top:8px}}
 .tree{color:var(--dim);white-space:pre;line-height:1.85;padding-top:27px}
 .tree b{font-weight:400}
-.tree button{background:none;border:0;margin:0 0 0 -10px;vertical-align:baseline;padding:4px 10px;border-radius:15px;font:inherit;line-height:22px;color:var(--white);cursor:pointer;text-decoration:underline var(--violet) 2px;text-underline-offset:6px}
-.tree button[aria-pressed=true]{text-decoration-color:transparent}
+.tree button{background:none;border:0;margin:0 0 0 -10px;vertical-align:baseline;padding:4px 10px;border-radius:15px;font:inherit;line-height:22px;color:var(--white);cursor:pointer;text-shadow:var(--glow)}
+.tree button[aria-pressed=true]{text-shadow:none}
 #sheets{display:grid;border-radius:32px}
 .paper pre{grid-area:1/1;visibility:hidden;padding:30px 32px 34px} /* all in one place, so the sheet keeps its height */
 .paper pre.open{visibility:visible}
@@ -124,7 +125,7 @@ main>section[id]{scroll-margin-top:calc(var(--mid,0px) - var(--space))}
 .steps .act{display:block;width:max-content;margin:18px 0 12px}
 form[data-glass]{padding:34px 36px 32px;border-radius:38px}
 form h3{margin-bottom:8px}
-summary{display:flex;align-items:center;gap:12px;width:max-content;max-width:100%;min-height:44px;margin-top:14px;font-weight:700;cursor:pointer;list-style:none;text-decoration:underline var(--violet) 2px;text-underline-offset:.3em}
+summary{display:flex;align-items:center;gap:12px;width:max-content;max-width:100%;min-height:44px;margin-top:14px;font-weight:700;cursor:pointer;list-style:none;text-shadow:var(--glow)}
 summary::-webkit-details-marker{display:none}
 summary::before{content:"";width:10px;height:10px;border:solid var(--lilac);border-width:0 3px 3px 0;border-radius:1px;rotate:-45deg;transition:rotate .2s var(--out)}
 [open]>summary::before{rotate:45deg;translate:0 -3px}
@@ -233,13 +234,13 @@ footer>p{grid-column:1/-1;font-size:16px;color:var(--dim);max-width:96ch}
 @media(prefers-reduced-transparency:reduce){.bar,.bar.bends{background:#07030d;backdrop-filter:none}}
 
 @media(hover:hover){
-  a:not(.act):hover{text-decoration-color:var(--lilac)}
+  a:not(.act):hover{text-shadow:var(--glow-on)}
   .bar a:hover{background:#6d28ff4d}
   .hosts label:hover,.choice label:hover{color:#fff}
   .hosts label:not(:has(:checked)):hover,.choice label:not(:has(:checked)):hover{background:#6d28ff33}
-  summary:hover{text-decoration-color:var(--lilac)}
+  summary:hover{text-shadow:var(--glow-on)}
   .hosts label:hover input,.choice label:hover input,.tick:hover input,form input[type=text]:hover{border-color:var(--lilac)}
-  .tree button:hover{text-decoration-color:var(--lilac)}
+  .tree button:hover{text-shadow:var(--glow-on)}
 }
 @media(max-width:1100px){
   .shelf{grid-template-columns:minmax(0,1fr) minmax(0,1.3fr);row-gap:48px}
@@ -298,6 +299,7 @@ footer>p{grid-column:1/-1;font-size:16px;color:var(--dim);max-width:96ch}
 @media(max-width:360px){.steps .act{font-size:17px;padding-inline:14px}.bar a{padding:12px 7px;font-size:14px}.bar .name{font-size:15px}}
 @media(prefers-reduced-motion:reduce){html:not(:has(:focus-visible)){scroll-behavior:auto}*,*::before,*::after{animation:none!important;transition-duration:.01ms!important}::view-transition-group(*),::view-transition-old(*),::view-transition-new(*){animation:none!important}}
 @media(forced-colors:active){
+  a:not(.act),summary,.tree button{text-decoration:underline}
   canvas{display:none}
   [data-glass],.bar{border:1px solid CanvasText}
   [data-lens]>:is([aria-pressed=true],:has(>:checked)){outline:2px solid Highlight}

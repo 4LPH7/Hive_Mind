@@ -32,6 +32,10 @@ fn run() -> Done {
     let first = cli.vault.is_none() && std::env::var_os("HIVE_VAULT").is_none();
     let cfg = load_config(cli.vault, cli.projects, cli.db, cli.config.as_deref());
     set_config(cfg.clone());
+    // needs no vault
+    if let Some(Commands::Update { check, auto }) = cli.command {
+        return commands::update(&cfg, check, auto);
+    }
     let command = cli.command.unwrap_or(Commands::Serve(ServeArgs {
         vault: None,
         db: None,
@@ -60,7 +64,11 @@ fn run() -> Done {
         return without_vault(&command, e);
     }
     match command {
-        Commands::Install { .. } | Commands::Uninstall | Commands::Ui { .. } | Commands::Setup => {
+        Commands::Install { .. }
+        | Commands::Uninstall
+        | Commands::Update { .. }
+        | Commands::Ui { .. }
+        | Commands::Setup => {
             unreachable!()
         }
         Commands::Serve(a) => commands::serve(cfg, a),

@@ -103,14 +103,18 @@ fn call_tool(idx: &mut Index, req: &Value) -> Result<Value, String> {
 fn run_tool(idx: &mut Index, name: &str, args: &Value) -> Result<String, String> {
     let text_arg = |key: &str| args.get(key).and_then(Value::as_str).unwrap_or("");
     match name {
-        "hive_context" => tool_context(
-            idx,
-            text_arg("project"),
-            text_arg("task"),
-            &rewrites_arg(args),
-            budget_arg(args),
-            text_arg("handoff"),
-        ),
+        "hive_context" => {
+            let news = unsaid_news();
+            let pack = tool_context(
+                idx,
+                text_arg("project"),
+                text_arg("task"),
+                &rewrites_arg(args),
+                budget_arg(args).saturating_sub(crate::common::est_tokens(&news)),
+                text_arg("handoff"),
+            )?;
+            Ok(news + &pack)
+        }
         "hive_search" => {
             let (query, project) = (text_arg("query"), text_arg("project"));
             let scope = match args.get("scope").and_then(Value::as_str) {
@@ -176,6 +180,7 @@ fn run_tool(idx: &mut Index, name: &str, args: &Value) -> Result<String, String>
             if let Ok(exe) = std::env::current_exe() {
                 lines.push(format!("binary {}", exe.display()));
             }
+            lines.extend(crate::update::tell(&crate::common::active_config()));
             lines.push(format!(
                 "vault {}: {} notes indexed ({})",
                 idx.vault.display(),
@@ -206,6 +211,21 @@ fn run_tool(idx: &mut Index, name: &str, args: &Value) -> Result<String, String>
         }
         other => Err(format!("tool {other:?} not found")),
     }
+}
+
+/// A newer hive, for the agent to pass on: once per server and version. A server can run for weeks, so this also is where
+/// it looks for one again.
+fn unsaid_news() -> String {
+    static SAID: std::sync::Mutex<String> = std::sync::Mutex::new(String::new());
+    let cfg = crate::common::active_config();
+    crate::update::start_if_due(&cfg);
+    let news = crate::update::tell(&cfg).unwrap_or_default();
+    let mut said = SAID.lock().unwrap_or_else(|e| e.into_inner());
+    if news.is_empty() || *said == news {
+        return String::new();
+    }
+    said.clone_from(&news);
+    format!("{news} Tell the user once.\n\n")
 }
 
 pub fn serve(vault: Option<PathBuf>, db_path: Option<PathBuf>) -> Result<(), String> {

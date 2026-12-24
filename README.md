@@ -26,7 +26,7 @@ stays in a folder of yours that you can open in Obsidian.
 folders. You need no administrator rights. With Node.js, one line opens the same window:
 
 ```powershell
-npx --yes https://github.com/4LPH7/Hive_Mind/releases/download/v3.1.2/hive-setup.tgz
+npx --yes https://github.com/4LPH7/Hive_Mind/releases/download/v3.2.0/hive-setup.tgz
 ```
 
 **Linux and macOS:** no downloads, and I only work on Windows. Hive [builds from source](docs/setup.md#linux-and-macos) there,
@@ -83,7 +83,9 @@ The same works in a terminal, along with commands that record lessons, warnings 
 
 ## Safety
 
-Hive connects to nothing on the network and makes no model requests. Its window talks to it on your PC only.
+Hive makes no model requests, and its window talks to it on your PC only. It goes online for one thing: once a day the
+installed program asks GitHub for a [new version](docs/setup.md#upgrade). It sends nothing about you or your notes, and you
+can turn it off.
 Notes reach agents quoted and marked as untrusted text, and what Hive cannot read never counts as trusted. [Every rule has a test](SECURITY.md#safety-model).
 
 It is a local tool for agents you already trust. It cannot stop a program that runs with your rights, or a model that

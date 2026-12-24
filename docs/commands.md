@@ -12,7 +12,7 @@ artifact cache.
 | `hive_note(path, line=1)` | One note in full, quoted, up to 16,000 characters per page. `path` is what a search row shows, a `[[link]]` or a unique file name. Quarantined notes, edited or archived session records and playbooks stay closed: `hive_context` shows the lessons and marks the unproven ones |
 | `hive_propose(project, title, text, source)` | Adds one note to `inbox/` for you to file or delete, for agents that cannot write to the vault themselves. The note has to pass `hive lint`, `source` has to name a commit, URL or file, and the file says which client and session wrote it. Until you move it, agents see it marked `unreviewed`. At most 50 can wait |
 | `hive_graph(repo, query?, mode?, limit=15, detail?)` | Code graph with `file:line`, edges, related notes and staleness. `mode="neighbourhood"` (default) ranks symbols for `query`; `mode="architecture"` lists hotspots (most callers), entry points, leaves, dependency cycles and communities (`query`: optional path prefixes to scope the lists) and warns when generated or runtime folders leaked into the graph; `mode="impact"` maps the working tree's changes against a git ref (`query`, default `HEAD`), untracked files included, to the symbols they touch (end lines read from the ref's source; innermost symbol; edits between symbols reported as module-level), their dependants (2 hops) and the tests that reach them. CLI: `hive graph <repo> [query] --mode neighbourhood\|architecture\|impact` |
-| `hive_status()` | Running server version, executable path, vault, indexed note count and database path. Compare clients here after changing `HIVE_BIN` |
+| `hive_status()` | Running server version, a newer one if there is one, executable path, vault, indexed note count and database path. Compare clients here after changing `HIVE_BIN` |
 | `hive_lint(detail?)` | Vault health: frontmatter, links, caps, stale memory, tampered codices |
 
 `hive_search`, `hive_graph` and `hive_lint` accept `detail="detailed"` for full output. Results above
@@ -25,6 +25,7 @@ repositories, except `hive_context`, `hive_note` and errors. Set `HIVE_ARTIFACTS
 |---|---|
 | `hive ui` | The Hive Mind window: first setup, connect agents, projects, settings. A double-click on the program opens it too, and so does `hive setup`. `--no-open` prints a link instead that works once, within a minute |
 | `hive install --demo` | Install for this user and check a sample note |
+| `hive update [--check]` | Install the newest release from GitHub, or only say whether there is one. The installed program also [looks once a day](setup.md#upgrade) |
 | `hive uninstall` | Remove the installed executable and shortcut. Notes and settings stay |
 | `hive serve` | MCP stdio server (default with piped input) |
 | `hive --version` | Version and the commit it was built from (`<version>+<sha8>`), the same string MCP reports |

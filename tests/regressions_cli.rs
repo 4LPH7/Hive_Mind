@@ -1395,16 +1395,37 @@ fn test_mcp_tools_change_no_file_of_yours() {
     }
 }
 
-/// Safety claim: no model requests and no listening port. hive has no code that could open a connection, and starts no
-/// program for it: only git for local commands, `cargo test` in `hive pre-commit`, the test command you give
-/// `score-run`, and PowerShell in the Windows installer.
+/// Safety claim: no model requests and no listening port, and the only thing that goes online is the look for a new version.
+/// hive has no code that could open a connection. The programs it starts are git for local commands, `cargo test` in
+/// `hive pre-commit`, the test command you give `score-run`, PowerShell for Windows dialogs, and in `update.rs` curl.
 #[test]
-fn test_hive_has_no_network_code() {
+fn test_only_updates_go_online_and_only_to_the_releases() {
     let repo = Path::new(env!("CARGO_MANIFEST_DIR"));
     let mut started = std::collections::BTreeSet::new();
     let mut by_name = std::collections::BTreeSet::new();
     for (path, text) in files(&repo.join("src")) {
         let text = String::from_utf8_lossy(&text);
+        let updates = path.ends_with("update.rs");
+        assert!(updates || !text.contains("curl.exe"), "{}", path.display());
+        if updates {
+            let addresses: Vec<&str> = text.split("\"https://").skip(1).collect();
+            let ours = [
+                "github.com/4LPH7/Hive_Mind/releases/latest\"",
+                "github.com/4LPH7/Hive_Mind/releases/download\"",
+            ];
+            assert_eq!(addresses.len(), ours.len());
+            assert!(addresses.iter().zip(ours).all(|(a, b)| a.starts_with(b)));
+            for sends in [
+                "--data",
+                "--form",
+                "--upload",
+                "--header",
+                "\"-H\"",
+                "--request",
+            ] {
+                assert!(!text.contains(sends), "{sends}");
+            }
+        }
         // the app answers the browser of this PC (ADR 0024), and nothing connects to anywhere
         for api in [
             "TcpStream::connect",
@@ -1440,6 +1461,8 @@ fn test_hive_has_no_network_code() {
         "\"git\"",
         "&done.program",
         "&program",
+        "curl",
+        "install::destination(",
         "prog",
         "program",
         "shell",

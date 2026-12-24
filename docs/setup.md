@@ -14,7 +14,7 @@ before 11 24H2 a console window can flash up for a moment.
 Or use Node.js with npm on Windows x64:
 
 ```powershell
-npx --yes https://github.com/4LPH7/Hive_Mind/releases/download/v3.1.2/hive-setup.tgz
+npx --yes https://github.com/4LPH7/Hive_Mind/releases/download/v3.2.0/hive-setup.tgz
 ```
 
 This versioned package contains the executable. No npm login or global package installation is required.
@@ -23,7 +23,7 @@ Use `install` for unattended setup, or `--help` to see native installation flags
 Without Node, pass the same arguments directly to the downloaded executable.
 
 ```powershell
-npx --yes https://github.com/4LPH7/Hive_Mind/releases/download/v3.1.2/hive-setup.tgz install --install-dir "D:\Apps\Hive" --vault "D:\Notes" --projects "D:\Code" --agents cursor,trae,vscode
+npx --yes https://github.com/4LPH7/Hive_Mind/releases/download/v3.2.0/hive-setup.tgz install --install-dir "D:\Apps\Hive" --vault "D:\Notes" --projects "D:\Code" --agents cursor,trae,vscode
 ```
 
 All flags are optional. Choose absolute paths. `--install-dir` sets the executable folder
@@ -80,7 +80,7 @@ In the window, open each connected agent and choose **Disconnect**. Close your a
 ```powershell
 & "$HOME\.local\share\hive\bin\hive.exe" uninstall
 # Or, including for older 2.14.0 installs
-npx --yes https://github.com/4LPH7/Hive_Mind/releases/download/v3.1.2/hive-setup.tgz remove
+npx --yes https://github.com/4LPH7/Hive_Mind/releases/download/v3.2.0/hive-setup.tgz remove
 ```
 
 `remove` and `uninstall` are aliases. The CLI runs without a prompt. It removes only the per-user
@@ -90,8 +90,31 @@ reports that it cannot start it.
 
 ### Upgrade
 
-Double-click the new download and choose **Install this version**. Your vault and settings stay. Agents that are running
-keep the old version until you restart them. Then ask one to call `hive_status` and compare the version and the path of the
+Since 3.2.0 Hive does this by itself. Once a day, when an agent or the window starts it, the installed program asks GitHub
+for the latest release. It installs a new version in the background, checked against its published SHA-256. A new major version
+can need a step from you, so Hive only recommends it: in the window, in `hive status` and through your agents. What it sends
+is an ordinary request for a public page, which shows GitHub your IP address and nothing about you or your notes.
+
+To update at once, choose **Install** in the window, or run:
+
+```powershell
+& "$HOME\.local\share\hive\bin\hive.exe" update          # --check only says whether there is a new version
+```
+
+Choose what Hive does by itself in the window under **Settings**, or in [your config file](#configure-the-vault):
+
+| `update =` | By itself, Hive |
+|---|---|
+| `"auto"` | looks once a day and installs (default) |
+| `"notify"` | looks once a day and only tells you |
+| `"off"` or any other word | never goes online. `hive update` still works |
+
+Hive uses the `curl.exe` that is part of Windows. Behind a proxy, set `HTTPS_PROXY`. To go back to an older version, set
+`update` to `"notify"` or `"off"` first.
+
+Coming from 3.1.2 or older, or without a connection, double-click the new download and choose **Install this version**.
+
+Your vault and settings stay. Agents that are running keep the old version until you restart them. Then ask one to call `hive_status` and compare the version and the path of the
 program. A client configured with an absolute path ignores changes to PATH.
 
 ## Linux and macOS
@@ -119,7 +142,7 @@ Each file also has a `.sha256` next to it in the release. That finds a damaged d
 can replace the file can replace the checksum too. Before you rename the file, run this in PowerShell:
 
 ```powershell
-$file = "hive-3.1.2-x86_64-pc-windows-msvc.exe"
+$file = "hive-3.2.0-x86_64-pc-windows-msvc.exe"
 $expected = ((Get-Content -LiteralPath "$file.sha256" -Raw) -split '\s+')[0]
 if ((Get-FileHash -LiteralPath $file -Algorithm SHA256).Hash -ne $expected) {
     throw "Checksum mismatch. Do not run this download."
@@ -226,6 +249,7 @@ Set these environment variables when you prefer not to edit the config file:
 | `HIVE_ACE_DISABLE=1` | Disable the Claude/Codex stop checkpoint prompt |
 | `HIVE_SNAPSHOT=1` | Stop hook commits only the vault files the session wrote (secret check first) |
 | `HIVE_BIN` | Binary the Python launchers run |
+| `HIVE_UPDATE` | `auto`, `notify` or `off`, as [`update`](#upgrade) in `config.toml` |
 
 Without explicit paths, the vault defaults to `~/Documents/Vault`, projects to `~/Projects`, the index, hook state and artifact cache to `~/.cache/hive`, and the ledger to `~/.local/state/hive`. On Windows all of them are in `~\.local\state\hive`. `db = "..."` and `ledger = "..."` in `config.toml` override them. Keep them out of `%APPDATA%`/`%LOCALAPPDATA%`: the Claude desktop app redirects files it creates there to its private package store, which other clients cannot see.
 

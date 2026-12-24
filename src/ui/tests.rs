@@ -43,6 +43,9 @@ fn test_only_the_static_page_answers_without_the_token() {
             ("POST", "/api/setup"),
             ("POST", "/api/open"),
             ("POST", "/api/calm"),
+            ("POST", "/api/look-newer"),
+            ("POST", "/api/update"),
+            ("POST", "/api/updates"),
             ("GET", "/api/x"),
         ] {
             assert_eq!(
