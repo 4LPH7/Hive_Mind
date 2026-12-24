@@ -22,7 +22,7 @@
 *{box-sizing:border-box}
 html{background:var(--black);scrollbar-color:var(--violet) var(--black)}
 html:not(:has(:focus-visible)){scroll-behavior:smooth}
-body{margin:0;background:var(--black);color:var(--white);font:400 18px/1.5 var(--text);-webkit-text-size-adjust:100%;-webkit-font-smoothing:antialiased;text-rendering:optimizeLegibility;will-change:opacity} /* its own layer: letters get grey edges, not coloured ones, which show on an OLED */
+body{margin:0;color:var(--white);font:400 18px/1.5 var(--text);-webkit-text-size-adjust:100%;-webkit-font-smoothing:antialiased;text-rendering:optimizeLegibility;will-change:opacity} /* a layer without a ground of its own: letters get grey edges, not coloured ones, which show on an OLED */
 h1,h2,h3,p,ol,ul,dl,dd,figure,pre,fieldset,legend{margin:0;padding:0;border:0}
 ol,ul{list-style:none}
 h1,h2{font:400 1em/.98 var(--big);text-wrap:balance}

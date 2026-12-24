@@ -14,7 +14,7 @@
 }
 *{box-sizing:border-box}
 html{background:var(--black);scrollbar-color:#4a22a8 var(--black);scrollbar-width:thin}
-body{margin:0;min-height:100svh;display:grid;grid-template:auto 1fr/minmax(0,1fr);background:var(--black);color:var(--white);font:400 17px/1.5 var(--text);-webkit-text-size-adjust:100%;text-rendering:optimizeLegibility;will-change:opacity} /* its own layer: letters get grey edges, not coloured ones, which show on an OLED */
+body{margin:0;min-height:100svh;display:grid;grid-template:auto 1fr/minmax(0,1fr);color:var(--white);font:400 17px/1.5 var(--text);-webkit-text-size-adjust:100%;text-rendering:optimizeLegibility;will-change:opacity} /* a layer without a ground of its own: letters get grey edges, not coloured ones, which show on an OLED */
 [hidden]{display:none!important}
 h1,h2,p,dl,dd,pre,fieldset,legend{margin:0;padding:0;border:0}
 fieldset{min-width:0}
