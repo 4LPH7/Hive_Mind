@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [3.1.2] - 2026-12-24
+
+### Changed
+- No light follows the pointer any more, on the website and in the window. Like real glass, the edges near the pointer catch
+  the light, and the beam turns towards it.
+
 ## [3.1.1] - 2026-12-24
 
 ### Changed
