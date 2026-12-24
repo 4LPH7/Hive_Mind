@@ -41,6 +41,7 @@ a.skip:focus{width:auto;height:auto;clip-path:none;left:16px;top:12px;z-index:9;
 
 header{display:flex;flex-wrap:wrap;align-items:center;gap:0 8px;min-height:92px;padding:14px var(--edge) 0}
 .name{font:700 23px/1 var(--text);letter-spacing:-.01em;margin-right:auto}
+.name::before{content:"";display:inline-block;width:32px;height:32px;margin:-6px 10px -8px 0;background:url(icon.svg) center/contain}
 nav{display:flex;padding:5px;border-radius:26px}
 nav button{background:none;border:0;border-radius:22px;padding:12px 20px;font-weight:700;line-height:20px;color:var(--dim);cursor:pointer;transition:color .15s var(--out)}
 nav button[aria-current]{color:#fff}

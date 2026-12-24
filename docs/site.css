@@ -55,6 +55,7 @@ body::before{content:"";position:fixed;z-index:4;inset:0 0 auto;height:122px;bac
 .bar.bends{background:#00000099;backdrop-filter:url(#bend) saturate(1.5)}
 .bar a{padding:10px 15px;border-radius:22px;font-weight:700;text-decoration:none;color:var(--white);white-space:nowrap}
 .bar .name{font-size:20px;letter-spacing:-.01em;margin-right:14px}
+.bar .name::before{content:"";display:inline-block;width:28px;height:28px;margin:-6px 9px -7px -5px;background:url(favicon.svg) center/contain}
 .bar a[aria-current]{background:linear-gradient(#8c6bff47,#6d28ff33);box-shadow:inset 0 0 0 1px #c4b0ff80,inset 0 1px 0 #f5f1ffb3}
 
 .act{display:inline-block;position:relative;max-width:100%;font:700 19px/1.2 var(--text);background:none;color:#fff;border:0;border-radius:30px;padding:18px 28px 19px;text-decoration:none;text-align:center;cursor:pointer}
@@ -264,6 +265,7 @@ footer>p{grid-column:1/-1;font-size:16px;color:var(--dim);max-width:96ch}
   .bar{gap:0;padding:4px 6px}
   .bar a{padding:11px 9px;font-size:15px}
   .bar .name{font-size:16px;margin-right:0}
+  .bar .name::before{display:none}
   .bar a:last-child{display:none} /* it is in the footer too */
   .pick{grid-template-columns:minmax(0,1fr);gap:26px;padding:24px 14px 28px;border-radius:32px}
   .hosts{display:grid;grid-template-columns:1fr 1fr}

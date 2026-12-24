@@ -7,6 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+- New logo: two pairs of horns around a four-pointed star. It is the icon of the program, the window and the website.
+
 ## [3.1.0] - 2026-12-24
 
 Update soon if you start `hive.exe` from your download folder: see "Security". New is a window that sets Hive up and connects
