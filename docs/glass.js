@@ -25,6 +25,7 @@ vec3 ribbons(vec2 p, float t, float turn, float zoom, float band) {
 
 class Glass {
   static PANES = 12; // in one group
+  static SPOTS = 5; // flares at the same time
 
   static VERTEX = `#version 300 es
 in vec2 at; void main() { gl_Position = vec4(at, 0., 1.); }`;
@@ -86,6 +87,8 @@ uniform vec4 tint[N];
 uniform vec4 lit[N];             // how much of the memory it shows, where that begins, how bright its edge is, over which width it begins
 uniform vec4 touch[N];           // where a finger or the pointer is, how large, how strong
 uniform float merge, frost, disperse, shadow;
+uniform int count2;
+uniform vec4 spot[${Glass.SPOTS}]; // flares: the edge near one shines
 uniform vec2 lamp;
 uniform vec4 look, small;        // of the light, and of the light inside a pane: turn, zoom, sharpness, how tall
 out vec4 color;
@@ -174,15 +177,72 @@ void main() {
   float ring = (cover - clamp(.5 - edge - scale, 0., 1.)) / cover, second = clamp(.5 - edge - scale, 0., 1.) - clamp(.5 - edge - 2. * scale, 0., 1.);
   float slope = pow(max(1. - inside / (shape.y * .8), 0.), 2.2), luma = dot(body, LUMA);
   vec3 shine = mix(vec3(.62, .5, 1.), vec3(1.), pow(pole, 1.5));
-  float bright = memory.z * there;
+  float bright = memory.z * there, near = 0.;
+  for (int i = 0; i < count2; i++) near += spot[i].z * exp(-length(p - spot[i].xy) / (70. * spot[i].w));
   float line = clamp((ring * (.2 + .75 * pow(pole, .6)) + second * .1) * bright, 0., 1.);
   body += shine * slope * (.05 + .2 * pole) * bright + vec3(.5, .34, 1.) * press * .5 * there;
-  body = mix(body, shine, line);
+  line = clamp(line * (1. + near * 2.5) + ring * near * .35, 0., 1.);
+  body += vec3(.55, .38, 1.) * slope * near * .5 * there;
+  body = mix(body, mix(shine, vec3(1.), min(near, 1.) * .6), line);
   body += (grain(gl_FragCoord.xy) - .5) / 190. * smoothstep(.05, .12, max(luma, line));
   body = clamp((body - .035) * 1.036, 0., 1.);
   float solid = cover * smoothstep(0., .35, there);
   color = vec4(body, 1.) * solid + ground * (1. - solid);
 }`;
+
+  /** A lens flare where light hits glass: a core, a long thin streak, short spikes, and when it is strong a ring and a few
+   * reflections of the lens. It ends at exactly nothing, so what it does not reach stays black. */
+  static FLARE = `#version 300 es
+precision highp float;
+uniform vec2 size;
+uniform float scale;
+uniform int count;
+uniform vec4 spot[${Glass.SPOTS}];           // where, how strong, how large
+out vec4 color;
+float bell(float x, float w) { return exp(-x * x / (2. * w * w)); }
+void main() {
+  vec2 p = vec2(gl_FragCoord.x, size.y * scale - gl_FragCoord.y) / scale;
+  vec3 sum = vec3(0.);
+  for (int i = 0; i < count; i++) {
+    float power = spot[i].z, s = spot[i].w;
+    if (power < .01) continue;
+    vec2 d = p - spot[i].xy, a = abs(d), t = vec2(d.x * .8 + d.y * .6, d.y * .8 - d.x * .6);
+    float r = length(d), far = max(1. - a.x / (s * (120. + 300. * power)), 0.), up = max(1. - a.y / (s * (16. + 46. * power)), 0.), side = max(1. - abs(t.x) / (s * 30. * power + 6.), 0.);
+    vec3 one = vec3(1.) * (bell(r, 2.6 * s) * 1.3 + .3 * exp(-r / (9. * s)));
+    one += mix(vec3(.36, .16, 1.), vec3(.86, .78, 1.), far * far) * far * far * (bell(a.y, (.5 + far) * s) * .95 + .2 * exp(-a.y / (6. * s)) * far);
+    one += vec3(.8, .7, 1.) * (bell(a.x, .8 * s) * up * up * .8 + bell(t.y, .7 * s) * side * side * .5);
+    float strong = smoothstep(.5, 1.1, power);
+    if (strong > 0.) {
+      float ring = 58. * s;
+      one += (vec3(.35, .15, 1.) * bell(r - ring, 2.) + vec3(.75, .5, 1.) * bell(r - ring - 4., 2.)) * .3 * strong * smoothstep(-.5, 1., d.x / max(r, 1.));
+      vec2 axis = vec2(size.x * .5 - spot[i].x, 150.);
+      for (int k = 0; k < 4; k++) {
+        float R = (k == 0 ? 8. : k == 1 ? 19. : k == 2 ? 12. : 30.) * s, e = length(p - spot[i].xy - axis * (k == 0 ? .3 : k == 1 ? .52 : k == 2 ? .9 : 1.25));
+        one += (k == 1 ? vec3(.3, .16, 1.) : k == 3 ? vec3(.5, .15, .95) : vec3(.7, .5, 1.)) * smoothstep(R, R - 2.5, e) * (.55 + .45 * smoothstep(R * .4, R, e)) * (k == 3 ? .2 : .36) * strong;
+      }
+    }
+    sum += one * min(power, 1.3);
+  }
+  color = vec4(max(sum - .045, 0.), 0.);
+}`;
+
+  /** How bright the light is at a point: the same sum as in RIBBONS, for the places where a flare can sit. */
+  static at(x, y, W, H, { time, lean, areas, look: [turn, zoom, band, bright] }) {
+    let here = 0;
+    for (const [ax, ay, rx, ry] of areas) here = Math.max(here, 1 - between(0, (Math.hypot((x - ax) / rx, (y - ay) / ry) - .3) / .7, 1));
+    if (!here) return 0;
+    const m = Math.min(W, H) / 2, px = (x - W / 2) / m + lean[0] * .06, py = (y - H / 2) / m + lean[1] * .06, c = Math.cos(turn), s = Math.sin(turn);
+    let qx = (px * c - py * s) / zoom, qy = (px * s + py * c) / zoom, sum = 0;
+    const d = .5 + .2 * (qx * qx + qy * qy);
+    qx = qx / d + .2 * Math.cos(time) - 7.56;
+    qy = qy / d + .2 * Math.cos(time) - 7.56;
+    for (let i = 0; i < 3; i++) {
+      qx -= .01; qy -= .01;
+      const rx = Math.sin(1.5 * qy + 2 * Math.cos(qx)), ry = Math.sin(1.5 * qx + 2 * Math.cos(qy)), k = Math.sin(5 * ry - 3 * time + i * .9) / 4;
+      sum += 1 - Math.exp(-band / Math.exp(band * Math.hypot(rx + k, ry + k)));
+    }
+    return sum / 3 * bright * here;
+  }
 
   /** `changed` is called when it can draw (`alive`) or cannot (`dead`): at the start, and when the graphics card takes the
    * picture away or gives it back. */
@@ -203,7 +263,7 @@ void main() {
     if (!gl) { queueMicrotask(() => this.#is(false)); return; }
     const beside = gl.getExtension("KHR_parallel_shader_compile");
     this.half = gl.getExtension("EXT_color_buffer_float") || gl.getExtension("EXT_color_buffer_half_float"); // finer steps between shades
-    const made = Object.fromEntries(["LIGHT", "BLUR", "SHOW", "PANE"].map(name => {
+    const made = Object.fromEntries(["LIGHT", "BLUR", "SHOW", "PANE", "FLARE"].map(name => {
       const program = gl.createProgram();
       for (const [kind, source] of [[gl.VERTEX_SHADER, Glass.VERTEX], [gl.FRAGMENT_SHADER, Glass[name]]]) {
         const shader = gl.createShader(kind);
@@ -278,7 +338,7 @@ void main() {
 
   /** `areas`: where the light is, [x, y, radius across, radius down] each. `look`: [turn, zoom, sharpness, brightness].
    * `groups`: panes that can melt together, { panes, merge, frost, disperse, shadow }, the lower ones first. */
-  draw({ time = 0, lean = [0, 0], areas = [], look = [1.4, 1, 6, 1], small = [1.4, 1, 6, .5], groups = [], lamp = -2.36 }) {
+  draw({ time = 0, lean = [0, 0], areas = [], look = [1.4, 1, 6, 1], small = [1.4, 1, 6, .5], groups = [], spots = [], lamp = -2.36 }) {
     if (!this.alive || !this.W) return;
     const { gl, W, H, scale, pictures: { sharp, half, soft } } = this;
     gl.disable(gl.BLEND);
@@ -292,21 +352,28 @@ void main() {
     gl.enable(gl.BLEND);
     gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
     gl.enable(gl.SCISSOR_TEST);
+    const spot = new Float32Array(Glass.SPOTS * 4), count2 = Math.min(spots.length, Glass.SPOTS);
+    spots.slice(0, Glass.SPOTS).forEach((s, i) => spot.set(s, i * 4));
     for (const { panes, merge = 0, frost = 0, disperse = .5, shadow = 0 } of groups) {
       const all = panes.filter(p => p.there > .01 && p.w > 0).slice(0, Glass.PANES);
       if (!all.length) continue;
-      const room = shadow ? 42 : 3 + merge, l = Math.min(...all.map(p => p.x - p.w * .62)) - room, r = Math.max(...all.map(p => p.x + p.w * .62)) + room, t = Math.min(...all.map(p => p.y - p.h * .75)) - room, b = Math.max(...all.map(p => p.y + p.h * .75)) + room;
+      const room = shadow ? 42 : 3 + merge, l = Math.min(...all.map(p => p.x - p.w * .62)) - room, r = Math.max(...all.map(p => p.x + p.w * .62)) + room, t = Math.min(...all.map(p => (p.py ?? p.y) - p.h * .75)) - room, b = Math.max(...all.map(p => (p.py ?? p.y) + p.h * .75)) + room;
       if (r < 0 || l > W || b < 0 || t > H) continue;
       const [x0, x1, y0, y1] = [l, r, H - b, H - t].map((v, i) => Math.round(Math.max(0, Math.min(i < 2 ? W : H, v)) * scale));
       gl.scissor(x0, y0, Math.max(0, x1 - x0), Math.max(0, y1 - y0));
       const each = f => { const list = new Float32Array(Glass.PANES * 4); all.forEach((p, i) => list.set(f(p), i * 4)); return list; };
       this.#run("PANE", null, {
-        size: [W, H], scale, time, count: all.length, merge: all.length > 1 ? merge : 0, frost, disperse, shadow, look, small, lamp: [Math.cos(lamp), Math.sin(lamp)],
-        box: each(p => [p.x, p.y, p.w / 2, p.h / 2]), flex: each(p => p.flex ?? [1, 0, 0, 1]), tint: each(p => p.hue ?? p.tint ?? [0, 0, 0, 0]),
+        size: [W, H], scale, time, count: all.length, merge: all.length > 1 ? merge : 0, frost, disperse, shadow, look, small, count2, spot, lamp: [Math.cos(lamp), Math.sin(lamp)],
+        box: each(p => [p.x, p.py ?? p.y, p.w / 2, p.h / 2]), flex: each(p => p.flex ?? [1, 0, 0, 1]), tint: each(p => p.hue ?? p.tint ?? [0, 0, 0, 0]),
         form: each(p => { const thin = Math.min(p.w, p.h), deep = p.deep ?? 20; return [p.radius, p.there, Math.max(.5, Math.min(deep, thin * .36)), Math.min(thin, deep * 3) * (p.bend ?? 1)]; }),
         lit: each(p => [p.lit ?? 0, p.from ?? 0, p.shine ?? 1, between(.1, 1 - (p.from ?? 0), .55)]), touch: each(p => p.touch ?? [0, 0, 1, 0]),
       }, [["sharp", sharp], ["soft", soft]]);
     }
+    if (!count2) return;
+    // over everything, added to it
+    gl.blendFunc(gl.ONE, gl.ONE);
+    gl.scissor(0, 0, this.canvas.width, this.canvas.height);
+    this.#run("FLARE", null, { size: [W, H], scale, count: count2, spot });
   }
 }
 
@@ -338,12 +405,16 @@ class Pane {
     this.there_ = new Spring(50, 13, there);
     this.squeeze = new Spring(420, 17);
     this.glow = new Spring(90, 17);
+    this.lift = new Spring(42, 11); // how far below its place it is
+    this.delay = null; // seconds until it arrives; null: it is there
     this.at = null; // where it glides to
     if (press) this.#listen();
   }
   get lit() { return Math.max(0, this.lit_.x); }
   get shine() { return Math.max(0, this.shine_.x) * (1 + this.glow.x * .8); }
-  get there() { return between(0, this.there_.x, 1); }
+  get there() { return between(0, this.there_.x, 1) * (this.carrier?.there ?? 1); }
+  /** Where it is drawn: what lies on a pane that arrives comes with it. */
+  get py() { return this.y + this.lift.x + (this.carrier?.lift.x ?? 0); }
   /** The main button gets lighter under the pointer. `data-strong`: how strong the colour is, from 0 to 1. */
   get hue() { const { tint } = this, more = this.kind === "main" ? this.glow.x * .4 : 0; return tint && [...tint.slice(0, 3).map(c => c + (1 - c) * more), tint[3] * +(this.el.dataset.strong ?? 1)]; }
   #listen() {
@@ -356,12 +427,23 @@ class Pane {
   }
   /** Take the place of the element, seen from the canvas. `glide`: move there instead of being there. */
   measure(frame, glide = false) {
-    if (this.shifted) { this.el.style.translate = ""; this.shifted = false; }
     const r = this.el.getBoundingClientRect(), to = { x: r.left + r.width / 2 - frame.left, y: r.top + r.height / 2 - frame.top, w: r.width, h: r.height };
     this.radius = Math.min(parseFloat(getComputedStyle(this.el).borderTopLeftRadius) || 0, r.height / 2);
     this.at = to;
     this.words = this.el.dataset.lit != null && !this.el.dataset.from ? this.#wordsEnd(r) : null;
     if (!glide || !this.ready) { Object.assign(this, to); this.ready = r.width > 0; }
+  }
+  /** Out of sight until somebody scrolls to it. */
+  hide() {
+    Object.assign(this, { delay: Infinity, dark: true });
+    this.there_.x = this.there_.goal = this.lit_.x = this.lit_.goal = 0;
+    this.lift.x = this.lift.goal = this.kind === "row" ? 26 : 54;
+    this.el.style.opacity = "0";
+  }
+  /** The words ride on their glass. */
+  ride(on = true) {
+    const [dx, dy] = on && this.at ? [["x", "w"], ["y", "h"]].map(([at, size]) => this[at] - this[size] / 2 - this.at[at] + this.at[size] / 2 + (at === "y" ? this.lift.x : 0)) : [0, 0], away = Math.abs(dx) + Math.abs(dy) > .2;
+    if (away || this.shifted) { this.el.style.translate = away ? `${dx.toFixed(2)}px ${dy.toFixed(2)}px` : ""; this.shifted = away; }
   }
   /** Where the words end, as a part of the width: the light begins there, so nothing has to be read on it. */
   #wordsEnd(box) {
@@ -378,15 +460,21 @@ class Pane {
   step(dt) {
     const { squeeze, glow } = this;
     let moving = Math.max(this.lit_.step(dt), this.shine_.step(dt), this.there_.step(dt), squeeze.step(dt), glow.step(dt)) * 100;
+    if (this.delay != null && this.delay < Infinity) {
+      this.delay -= dt;
+      if (this.delay <= 0) { this.there_.goal = 1; this.lift.goal = 0; }
+      const left = this.lift.step(dt);
+      this.el.style.opacity = between(0, this.there_.x * 1.15, 1).toFixed(3);
+      if (this.delay <= 0 && left < .3 && this.there_.x > .97) { this.lift.still(); this.delay = null; this.el.style.opacity = ""; }
+      moving = 100;
+    }
     if (this.at) {
       for (const k of ["x", "y", "w", "h"]) { const gap = this.at[k] - this[k]; this[k] += gap * (1 - Math.exp(-dt * 16)); moving = Math.max(moving, Math.abs(gap) * 10); }
-      // the words ride on their glass
-      const [dx, dy] = [["x", "w"], ["y", "h"]].map(([at, size]) => this[at] - this[size] / 2 - this.at[at] + this.at[size] / 2), away = Math.abs(dx) + Math.abs(dy) > .2;
-      if (away || this.shifted) { this.el.style.translate = away ? `${dx.toFixed(2)}px ${dy.toFixed(2)}px` : ""; this.shifted = away; }
+      this.ride();
     }
     const s = 1 - Math.min(6 / Math.max(this.w, 60), .05) * squeeze.x;
     this.flex = [1 / s, 0, 0, 1 / s];
-    if (this.hand) this.touch = [this.x + this.hand[0], this.y + this.hand[1], Math.min(120, 40 + this.h * .6), glow.x * .5 + Math.max(0, squeeze.x) * .4];
+    if (this.hand) this.touch = [this.x + this.hand[0], this.py + this.hand[1], Math.min(120, 40 + this.h * .6), glow.x * .5 + Math.max(0, squeeze.x) * .4];
     if (this.surge_) {
       const s = this.surge_, t = s.t += dt / .9, e = 1 - (1 - Math.min(1, t)) ** 2;
       this.touch = t < 1 ? [mix(s.x, this.x + this.w * .36, e), mix(s.y, this.y, e), 50 + this.h * .35, 1.5 * Math.sin(Math.PI * Math.min(1, t * .85 + .15))] : [0, 0, 60, 0];
@@ -395,13 +483,18 @@ class Pane {
     if (Math.abs(squeeze.x) > .002 || this.squeezed) { this.el.style.scale = Math.abs(squeeze.x) > .002 ? s.toFixed(4) : ""; this.squeezed = Math.abs(squeeze.x) > .002; }
     return moving > .4;
   }
-  still() { for (const s of [this.lit_, this.shine_, this.there_, this.squeeze, this.glow]) s.still(); if (this.at) Object.assign(this, this.at); this.el.style.translate = this.el.style.scale = ""; this.shifted = this.squeezed = false; }
+  still() {
+    if (this.delay != null) { this.there_.goal = 1; this.lift.goal = 0; this.delay = null; this.el.style.opacity = ""; }
+    this.dark = false;
+    for (const s of [this.lift, this.lit_, this.shine_, this.there_, this.squeeze, this.glow]) s.still(); if (this.at) Object.assign(this, this.at); this.el.style.translate = this.el.style.scale = ""; this.shifted = this.squeezed = false;
+  }
 }
 
 /** One clock for every picture on the page. The light flows for a few seconds after somebody did something, and then rests. */
 const Loop = (() => {
   const FLOW = 4.6, scenes = [], pointer = { x: new Spring(26, 10), y: new Spring(26, 10) };
-  let frame = 0, last = 0, left = FLOW, clock = 0;
+  const stir = new Spring(9, 6.5); // how much is going on: it makes flares brighter
+  let frame = 0, last = 0, left = FLOW, clock = 0, was = scrollY;
   function tick(now) {
     const dt = Math.min(.04, Math.max(.001, (now - last) / 1000)); // the first frame can carry an earlier time
     last = now;
@@ -409,7 +502,7 @@ const Loop = (() => {
     const t = Math.min(1, left / 1.8);
     clock += dt * t * t * (3 - 2 * t); // it slows down before it rests
     let busy = left > 0;
-    if (pointer.x.step(dt) + pointer.y.step(dt) > .002) busy = true;
+    if (pointer.x.step(dt) + pointer.y.step(dt) + stir.step(dt) > .002) busy = true;
     for (const s of scenes) if (s.shown && s.step(dt)) busy = true;
     frame = busy && !document.hidden ? requestAnimationFrame(tick) : 0;
   }
@@ -425,7 +518,7 @@ const Loop = (() => {
     [pointer.x.goal, pointer.y.goal] = [e.clientX / innerWidth * 2 - 1, e.clientY / innerHeight * 2 - 1];
     wake(3);
   }, { passive: true });
-  addEventListener("scroll", () => wake(3), { passive: true });
+  addEventListener("scroll", () => { stir.x = Math.min(1, stir.x + Math.abs(scrollY - was) / 700); was = scrollY; wake(3); }, { passive: true });
   addEventListener("keydown", () => wake(3), { passive: true });
   document.addEventListener("visibilitychange", () => wake());
   const watch = new IntersectionObserver(seen => {
@@ -440,6 +533,7 @@ const Loop = (() => {
     wake, pointer,
     /** It sways around one good picture: left to itself the light would drift out of sight. */
     get time() { return 2 + .5 * Math.sin(clock * .3); },
+    get stir() { return Math.max(0, stir.x); },
     /** Where the lamp is: it turns towards the pointer. */
     get lamp() { return -2.36 + pointer.x.x * .5 + pointer.y.x * .25; },
     add(scene) { scenes.push(scene); watch.observe(scene.canvas); },
@@ -493,17 +587,30 @@ class Sheet {
   static FLIGHT = .7; // seconds
   #panes = new Map();
   #drops = [];
+  #flares = [];
 
-  /** `light(W, H)` gives the picture its light: { areas, look }. */
-  constructor(canvas, { root = canvas.parentElement, light, bright = 1, shown = false, changed = () => {} }) {
-    Object.assign(this, { canvas, root, light, changed, bright: new Spring(16, 8, bright) });
+  /** `light(W, H)` gives the picture its light: { areas, look }. `rim()` names the element on whose edge that light flares,
+   * `tips()` elements whose right end flares when something changed. `arrive`: rows and panels further down come into view when somebody scrolls to them. */
+  constructor(canvas, { root = canvas.parentElement, light, rim = () => null, tips = () => [], arrive = false, bright = 1, shown = false, changed = () => {} }) {
+    Object.assign(this, { canvas, root, light, rim, tips, arrive, changed, bright: new Spring(16, 8, bright), kick: new Spring(3.2, 3.8), hit: null });
     this.bright.goal = bright;
     Loop.add({ canvas, shown, start: () => this.start(), step: dt => (this.glass?.alive ? this.step(dt) : false) });
     if (shown) this.start();
     new ResizeObserver(() => this.measure()).observe(root);
+    if (arrive) {
+      this.seen = new IntersectionObserver(all => this.#come(all.filter(e => e.isIntersecting).map(e => e.target)), { rootMargin: "0px 0px -14%" });
+      addEventListener("beforeprint", () => this.still());
+    }
   }
   start() {
-    this.glass ??= new Glass(this.canvas, () => { mark(this.glass); this.measure(); this.changed(); Loop.wake(); });
+    this.glass ??= new Glass(this.canvas, () => {
+      mark(this.glass);
+      if (this.glass.dead) for (const p of this.#panes.values()) p.still(); // nothing stays hidden
+      this.measure();
+      this.flash(1.9);
+      this.changed();
+      Loop.wake();
+    });
   }
   /** The pane of an element, if it has one now. */
   pane(el) { return this.#panes.get(el); }
@@ -513,12 +620,42 @@ class Sheet {
     const pane = new (kind === "lens" ? Lens : Pane)(el, { ...options, from: +(el.dataset.from ?? 0), lit: +(el.dataset.lit ?? 0), there: first ? 1 : .5 });
     pane.there_.goal = 1;
     pane.kind = kind;
+    if (this.arrive && first && ["row", "panel"].includes(kind) && !this.#calm && el.getBoundingClientRect().top > innerHeight * .9) { pane.hide(); this.seen.observe(el); }
     return pane;
   }
+  get #calm() { return calm.matches || document.documentElement.classList.contains("calm"); }
+  /** What came into view together arrives as one wave, from top to bottom, each a little sooner after the last. */
+  #come(els) {
+    let wait = 0, gap = .13;
+    for (const pane of els.map(el => this.pane(el)).filter(p => p?.delay === Infinity).sort((a, b) => a.y - b.y)) {
+      this.seen.unobserve(pane.el);
+      pane.delay = wait;
+      const lit = +(pane.el.dataset.lit ?? 0), shown = pane.el.dataset.glass === "row" && lit > 0;
+      if (shown) this.flare(pane, { from: 0, to: .97, power: .35 + lit * .85, wait: wait + .22, there: () => this.#light(pane) }); // light runs through it and stays
+      else this.#light(pane);
+      wait += gap;
+      gap *= .8;
+    }
+    Loop.wake();
+  }
+  #light(pane) {
+    pane.dark = false;
+    pane.lit_.goal = +(pane.el.dataset.lit ?? 0);
+  }
+  /** A flare that runs over a pane, from one part of its width to another. `there` is called on the way, when its light may stay. */
+  flare(pane, { from = .5, to = from, down = .5, power = 1, size = 1, seconds = .95, wait = 0, there = () => {} } = {}) {
+    if (this.#calm || !this.glass?.alive) { there(); return; }
+    while (this.#flares.length > Glass.SPOTS - 2) { const old = this.#flares.shift(); if (!old.done) old.there(); }
+    this.#flares = [...this.#flares, { pane, from, to, down, power, size, seconds, there, t: -wait / seconds }];
+    Loop.wake(1);
+  }
+  /** Light has just arrived: the flare on the edge is at its brightest. */
+  flash(power = 1.25) { if (!this.#calm) { this.kick.x = Math.max(this.kick.x, power); Loop.wake(); } }
   /** Look where everything is now. `glide`: what moved goes there, except `at_once`. */
   measure(glide = false, at_once = null) {
     if (!this.glass?.alive) return;
     this.glass.size();
+    for (const p of this.#panes.values()) p.ride(false);
     const frame = this.canvas.getBoundingClientRect(), found = new Map();
     for (const el of this.root.querySelectorAll("[data-glass],[data-lens]")) {
       if (!el.checkVisibility({ visibilityProperty: true })) continue;
@@ -526,7 +663,9 @@ class Sheet {
         const key = kind === "lens" ? el.dataset : el, old = this.#panes.get(key), pane = old ?? this.#make(el, kind);
         if (old && old.kind !== kind) { old.kind = kind; old.tint = Sheet.KINDS[kind].tint; }
         pane.shine_.goal = kind === "row" && el.querySelector(":checked") ? (el.closest(":disabled") ? .9 : 1.9) : Sheet.KINDS[kind].shine; // the chosen one has the bright edge
-        pane.lit_.goal = +(el.dataset.lit ?? 0) * (el.closest(":disabled") ? .4 : 1);
+        pane.lit_.goal = pane.dark ? 0 : +(el.dataset.lit ?? 0) * (el.closest(":disabled") ? .4 : 1);
+        const under = el.parentElement.closest("[data-glass=panel],[data-glass=row]");
+        pane.carrier = under ? found.get(under) : null;
         pane.measure(frame, glide && el !== at_once);
         found.set(key, pane);
       }
@@ -537,36 +676,51 @@ class Sheet {
     for (const p of lists) p.from = ends.get(p.el.parentElement);
     this.#panes = found;
     this.placed = true;
-    if (calm.matches || document.documentElement.classList.contains("calm")) this.still(); else this.draw();
+    if (this.#calm) this.still(); else { for (const p of found.values()) p.ride(); this.draw(); }
   }
   still() {
     const late = this.#drops.filter(d => !d.hit);
     this.#drops = [];
-    for (const d of late) d.there();
+    for (const d of [...late, ...this.#flares.filter(f => !f.done)]) d.there();
+    this.#flares = [];
     for (const p of this.#panes.values()) p.still();
     this.bright.still();
+    this.kick.still();
     this.draw();
   }
   /** A drop leaves one pane, melts into another, and brings it the light. `wait`: seconds until everything else lies still.
    * `there` is called when it arrives, at once when it cannot be drawn. */
   drop(from, to, { wait = .3, there = () => {} } = {}) {
     const [a, b] = [this.pane(from), this.pane(to)];
-    if (!a || !b || !this.glass?.alive || document.hidden || calm.matches || document.documentElement.classList.contains("calm")) { there(); return; }
+    if (!a || !b || !this.glass?.alive || document.hidden || this.#calm) { there(); return; }
     b.lit_.x = 0;
     this.#drops.push({ a, b, there, t: -wait / Sheet.FLIGHT });
     Loop.wake();
   }
   step(dt) {
-    let busy = this.bright.step(dt) > .002;
+    let busy = this.bright.step(dt) + this.kick.step(dt) > .002;
     for (const p of this.#panes.values()) busy = p.step(dt) || busy;
     for (const d of this.#drops) {
       d.t += dt / Sheet.FLIGHT;
       if (d.t < .6) d.b.lit_.x = d.b.lit_.v = 0; // it is dark until the drop is there
-      else if (!d.hit) { d.hit = true; d.b.squeeze.v = 7; d.b.glow.x = 1; if (d.b.x > d.a.x + 8) d.b.surge(d.b.x - d.b.w / 2, between(d.b.y - d.b.h / 2, d.a.y, d.b.y + d.b.h / 2)); d.there(); }
+      else if (!d.hit) {
+        d.hit = true;
+        d.b.squeeze.v = 7;
+        d.b.glow.x = 1;
+        const left = d.b.x > d.a.x + 8, down = between(.1, (d.a.y - d.b.y) / d.b.h + .5, .9); // it came in from the left
+        if (left) d.b.surge(d.b.x - d.b.w / 2, d.b.y + (down - .5) * d.b.h);
+        this.flare(d.b, { from: left ? 0 : 1, to: left ? .94 : .66, down: left ? down : .5, power: 1.25 });
+        d.there();
+      }
     }
     this.#drops = this.#drops.filter(d => d.t < 1);
+    for (const f of this.#flares) {
+      f.t += dt / f.seconds;
+      if (f.t > .42 && !f.done) { f.done = true; f.there(); }
+    }
+    this.#flares = this.#flares.filter(f => f.t < 1);
     this.draw();
-    return busy || this.#drops.length > 0;
+    return busy || this.#drops.length + this.#flares.length > 0;
   }
   /** A round drop swells out of the edge of one pane, crosses the gap and sinks into the other. Panes under each other: down
    * or up instead of across. */
@@ -577,6 +731,33 @@ class Sheet {
     const go = between(0, (t - .16) / .5, 1), e = go * go * (3 - 2 * go), out = Math.sin(Math.PI * between(0, t, 1)), size = 12 + 32 * out, long = size * (1 + .3 * Math.sin(Math.PI * go));
     const drop = { [along]: mix(start, end, e), [across]: mix(inA, line, e), [length]: long, [breadth]: size, radius: size / 2, there: 1, tint: [.62, .4, 1, .97 * between(0, (out - .3) * 2.2, 1)], shine: 2, deep: 11 };
     return { panes: [a, b, drop], merge: 6 + 16 * out, frost: .8, shadow: .4 };
+  }
+  #spot({ pane, from, to, down, power, size, t }) {
+    const e = 1 - (1 - t) ** 2.4, shine = Math.min(1, t / .1) * (1 - t) ** 1.3;
+    return [pane.x + pane.w * (mix(from, to, e) - .5), pane.py + pane.h * (down - .5), power * shine * pane.there, size];
+  }
+  #tips() {
+    const power = this.kick.x;
+    if (power < .02) return [];
+    return this.tips().map(el => this.pane(el)).filter(p => p?.there > .1 && p.w > 8).map(p => [p.x + p.w / 2 - Math.min(p.h / 2, 12), p.py, Math.min(.5, power * .6) * p.there * +(p.el.dataset.strong ?? 1), .8]);
+  }
+  /** The flare on the edge of a pane, at the point where the light behind it is brightest. It glides there. */
+  #rim(light) {
+    const pane = this.pane(this.rim()), { W, H } = this.glass;
+    if (!pane || pane.there < .3 || this.bright.x < .02) { this.hit = null; return []; }
+    const l = pane.x - pane.w / 2, t = pane.py - pane.h / 2, r = Math.min(pane.radius, 40), points = [];
+    for (let i = 0; i <= 28; i++) points.push([l + r + (pane.w - 2 * r) * i / 28, t]);
+    for (let i = 1; i <= 12; i++) for (const x of [l, l + pane.w]) points.push([x, t + r + (pane.h - 2 * r) * i / 12]);
+    let best = null, most = 0;
+    for (const [x, y] of points) {
+      const b = Glass.at(x, y, W, H, light), score = b - (this.hit ? Math.hypot(x - this.hit.x.x, y - this.hit.y.x) * .0007 : 0);
+      if (b > .08 && score > most) { most = score; best = [x, y, b]; }
+    }
+    if (!best) return [];
+    this.hit ??= { x: new Spring(120, 20, best[0]), y: new Spring(120, 20, best[1]) };
+    [this.hit.x.goal, this.hit.y.goal] = best;
+    if (this.#calm) { this.hit.x.still(); this.hit.y.still(); } else { this.hit.x.step(1 / 60); this.hit.y.step(1 / 60); }
+    return [[this.hit.x.x, this.hit.y.x, Math.min(1.3, (.26 + Loop.stir * .7 + Math.max(0, this.kick.x)) * Math.min(1, best[2] * 2.2)) * pane.there, 1]];
   }
   draw() {
     const { glass } = this;
@@ -591,8 +772,9 @@ class Sheet {
       const { frost, shadow } = Sheet.KINDS[kind], panes = [...this.#panes.values()].filter(p => p.kind === kind && !melting.has(p));
       for (let i = 0; i < panes.length; i += Glass.PANES) groups.push({ panes: panes.slice(i, i + Glass.PANES), frost, shadow });
     }
-    const { look, ...light } = this.light(glass.W, glass.H);
-    glass.draw({ time: Loop.time, lean: [Loop.pointer.x.x, -Loop.pointer.y.x], lamp: Loop.lamp, small: [2.9, 1, 6, .5], ...light, look: [...look.slice(0, 3), look[3] * this.bright.x], groups: [...groups.filter(g => g.merge), ...groups.filter(g => !g.merge)] });
+    const light = { time: Loop.time, lean: [Loop.pointer.x.x, -Loop.pointer.y.x], areas: [], ...this.light(glass.W, glass.H) }, look = [...light.look.slice(0, 3), light.look[3] * this.bright.x];
+    const spots = [...this.#flares.filter(f => f.t > 0).map(f => this.#spot(f)), ...this.#rim({ ...light, look }), ...this.#tips()];
+    glass.draw({ lamp: Loop.lamp, small: [2.9, 1, 6, .5], ...light, look, spots, groups: [...groups.filter(g => g.merge), ...groups.filter(g => !g.merge)] });
   }
 }
 /** Tell the style sheet whether the glass can be drawn. */

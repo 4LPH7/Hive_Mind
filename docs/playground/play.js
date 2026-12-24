@@ -1,8 +1,8 @@
 "use strict";
 // Two labs with the rules of src/trace.rs and src/quorum.rs. The numbers and words come first; the glass only follows them.
 const $ = id => document.getElementById(id);
-const scene = (name, light) => {
-  const canvas = document.querySelector(`canvas[data-scene=${name}]`), sheet = new Sheet(canvas, { shown: name === "fade", light });
+const scene = (name, tips, light) => {
+  const canvas = document.querySelector(`canvas[data-scene=${name}]`), sheet = new Sheet(canvas, { shown: name === "fade", arrive: true, tips, light });
   addEventListener("resize", () => sheet.measure());
   if (name === "trust") addEventListener("scroll", () => sheet.measure(), { passive: true }); // its result stays in view
   document.fonts.ready.then(() => sheet.measure());
@@ -18,7 +18,7 @@ const fill = (tube, share) => {
 // ---------------------------------------------------------------- warnings: KINDS, MIN_STRENGTH, PURGE_AFTER_SECS
 {
   const LEAST = .15, DELETED = 7 * 24, MOST = 2;
-  const age = $("age"), start = $("start"), sheet = scene("fade", () => ({ look: [.6, 1, 6, .8], areas: [] }));
+  const age = $("age"), start = $("start"), sheet = scene("fade", () => [...document.querySelectorAll("#kinds i:not(.none)")], () => ({ look: [.6, 1, 6, .8], areas: [] }));
   const rows = [...$("kinds").children].map(li => ({ li, half: +li.dataset.half, number: li.querySelector("strong"), words: li.querySelector("p"), tube: li.querySelector(".tube") }));
   const count = (n, unit) => `${n}\u00a0${unit}${n === 1 ? "" : "s"}`; // a number stays with its unit
   const time = h => [h >= 24 && count(Math.floor(h / 24), "day"), (h % 24 || h < 24) && count(h % 24, "hour")].filter(Boolean).join(" ");
@@ -39,7 +39,7 @@ const fill = (tube, share) => {
       fill(tube, gone ? 0 : now / MOST);
     }
     sheet.measure(true);
-    Loop.wake(1.5);
+    sheet.flash(.75); // light at the end of each tube, as strong as the warning still is
   }
   age.addEventListener("input", update);
   start.addEventListener("input", update);
@@ -49,7 +49,7 @@ const fill = (tube, share) => {
 // ---------------------------------------------------------------- lessons: WEIGHTS, PROMOTE_SCORE, PROMOTE_SESSIONS, CHALLENGE_MARGIN
 {
   const SCORE = 1.5, SESSIONS = 2, MARGIN = 1, ROOM = 1.5; // the line stands at two thirds
-  const form = $("trust"), lesson = $("lesson"), score_ = $("score"), sheet = scene("trust", () => ({ look: [.7, 1.05, 6, .8], areas: [] }));
+  const form = $("trust"), lesson = $("lesson"), score_ = $("score"), sheet = scene("trust", () => (score_.firstElementChild.matches(".none") ? [] : [score_.firstElementChild]), () => ({ look: [.7, 1.05, 6, .8], areas: [] }));
   const says = [["0", "Nothing"], ["0.35", "Helpful"], ["1", "Agrees"], ["1.5", "Proved it"]], rivals = [["0", "No"], ["1.5", "Yes, it has"], ["2", "Yes, it has"], ["3", "Yes, it has"]];
   let held = false, waiting = false;
   for (const [box, name, list] of [...form.querySelectorAll("[data-session]")].map(b => [b, `session-${b.dataset.session}`, says]).concat([[form.querySelector("[data-rival]"), "rival", rivals]])) {
@@ -86,6 +86,7 @@ const fill = (tube, share) => {
     $("scale").style.setProperty("--line", 1 / ROOM);
     fill(score_, score / need / ROOM);
     sheet.measure(true);
+    sheet.flash(.9);
   }
   function show() {
     const now = judge();

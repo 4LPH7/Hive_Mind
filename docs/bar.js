@@ -1,4 +1,18 @@
 "use strict";
+// Headlines further down are dark until somebody scrolls to them; then light passes over the words, once.
+if (!matchMedia("(prefers-reduced-motion: reduce)").matches) {
+  const lit = new IntersectionObserver(all => {
+    for (const { isIntersecting, target: h } of all) {
+      if (!isIntersecting) continue;
+      lit.unobserve(h);
+      h.classList.add("lighting");
+      h.addEventListener("transitionend", () => h.classList.remove("unlit", "lighting"), { once: true });
+    }
+  }, { rootMargin: "0px 0px -16%" });
+  const words = [...document.querySelectorAll("h2")].filter(h => h.getBoundingClientRect().top > innerHeight * .9);
+  for (const h of words) { h.classList.add("unlit"); lit.observe(h); }
+  addEventListener("beforeprint", () => { for (const h of words) h.classList.remove("unlit", "lighting"); });
+}
 /** The bar floats over the page, so it has to bend letters, not only light. Chromium can do that with an SVG filter whose map
  * says how far each pixel moves; other browsers show frosted glass. */
 {

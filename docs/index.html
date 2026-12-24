@@ -44,6 +44,7 @@ A bigger connection pool does not stop the login timeout. auth.rs keeps the lock
 
 <main id="main">
 <section class="folder" aria-labelledby="folder-title">
+<div class="shelf">
   <canvas data-scene="folder" aria-hidden="true"></canvas>
   <div class="say">
     <h2 id="folder-title">The memory is a folder you own</h2>
@@ -104,6 +105,7 @@ One Postgres database on the shop server.
 ## Consequences
 One backup to keep. Moving to a second server needs a new decision.</pre>
   </template>
+</div>
 </section>
 
 <section class="doubt" id="trust" aria-labelledby="trust-title">
@@ -215,7 +217,7 @@ sheets.setAttribute('aria-live','polite');
 builder.oninput=update;
 builder.querySelector('details').addEventListener('toggle',()=>scenes.install.measure(true));
 builder.onsubmit=e=>e.preventDefault();
-copy.onclick=async()=>{try{await navigator.clipboard.writeText(command.textContent);command.classList.add('swept');setTimeout(()=>command.classList.remove('swept'),1900);feedback.textContent='Copied. Paste it into PowerShell.';scenes.install.bright.goal=1;Loop.wake()}catch{feedback.textContent='Select the command and copy it yourself.'}};
+copy.onclick=async()=>{try{await navigator.clipboard.writeText(command.textContent);command.classList.add('swept');setTimeout(()=>command.classList.remove('swept'),1900);feedback.textContent='Copied. Paste it into PowerShell.';scenes.install.bright.goal=1;scenes.install.flash();scenes.install.flare(scenes.install.pane(copy),{from:.1,to:1,power:1.1})}catch{feedback.textContent='Select the command and copy it yourself.'}};
 update();
 </script>
 <script src="glass.js"></script>
