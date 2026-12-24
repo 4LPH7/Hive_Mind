@@ -26,7 +26,7 @@ stays in a folder of yours that you can open in Obsidian.
 folders. You need no administrator rights. With Node.js, one line opens the same window:
 
 ```powershell
-npx --yes https://github.com/4LPH7/Hive_Mind/releases/download/v3.1.2/hive-setup.tgz
+npx --yes https://github.com/4LPH7/Hive_Mind/releases/download/v3.2.0/hive-setup.tgz
 ```
 
 **Linux and macOS:** no downloads, and I only work on Windows. Hive [builds from source](docs/setup.md#linux-and-macos) there,

@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [3.2.0] - 2026-12-25
+
 Hive now goes online for one thing: its own updates. To keep it offline, set `update = "off"` in `config.toml` or choose
 **Do not look** in Settings. Coming from 3.1.2 or older, install this version by hand once.
 
