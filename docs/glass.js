@@ -32,7 +32,7 @@ in vec2 at; void main() { gl_Position = vec4(at, 0., 1.); }`;
 
   static LIGHT = `#version 300 es
 precision highp float;
-uniform vec2 size, pixels;       // of the canvas in CSS pixels, and of this picture
+uniform vec2 size, view, pixels; // of the canvas in CSS pixels, of the part that the light is made for, and of this picture
 uniform vec4 area[3];            // where light may be: centre and radius
 uniform vec4 look;               // turn, zoom, how sharp the bands are, how bright
 uniform vec2 lean;               // it follows the pointer a little
@@ -40,7 +40,7 @@ uniform float time;
 out vec4 color;
 ${RIBBONS}
 void main() {
-  vec2 p = vec2(gl_FragCoord.x, pixels.y - gl_FragCoord.y) / pixels * size, c = (p - size * .5) / min(size.x, size.y) * 2.;
+  vec2 p = vec2(gl_FragCoord.x, pixels.y - gl_FragCoord.y) / pixels * size, c = (p - view * .5) / min(view.x, view.y) * 2.;
   float here = 0.;
   for (int i = 0; i < 3; i++) if (area[i].z > 0.) here = max(here, 1. - smoothstep(.3, 1., length((p - area[i].xy) / area[i].zw)));
   color = vec4(here > 0. ? ribbons(c + lean * .06, time, look.x, look.y, look.z) * look.w * here : vec3(0.), 1.);
@@ -261,7 +261,7 @@ void main() {
 }`;
 
   /** How bright the light is at a point: the same sum as in RIBBONS, for the places where a flare can sit. */
-  static at(x, y, W, H, { time, lean, areas, look: [turn, zoom, band, bright] }) {
+  static at(x, y, [W, H], { time, lean, areas, look: [turn, zoom, band, bright] }) {
     let here = 0;
     for (const [ax, ay, rx, ry] of areas) here = Math.max(here, 1 - between(0, (Math.hypot((x - ax) / rx, (y - ay) / ry) - .3) / .7, 1));
     if (!here) return 0;
@@ -335,7 +335,8 @@ void main() {
   size() {
     const r = this.canvas.getBoundingClientRect(), s = this.scale;
     [this.W, this.H] = [r.width, r.height];
-    [this.canvas.width, this.canvas.height] = [Math.max(1, Math.round(r.width * s)), Math.max(1, Math.round(r.height * s))];
+    const w = Math.max(1, Math.round(r.width * s)), h = Math.max(1, Math.round(r.height * s));
+    if (this.canvas.width !== w || this.canvas.height !== h) [this.canvas.width, this.canvas.height] = [w, h]; // setting it clears it, even to the same size
     for (const [name, part] of [["sharp", .5], ["half", .2], ["soft", .2]]) this.#fit(this.pictures[name], Math.max(1, Math.round(r.width * part * Math.min(s, 1.25))), Math.max(1, Math.round(r.height * part * Math.min(s, 1.25))));
   }
   #fit(to, w, h) {
@@ -372,12 +373,12 @@ void main() {
 
   /** `areas`: where the light is, [x, y, radius across, radius down] each. `look`: [turn, zoom, sharpness, brightness].
    * `groups`: panes that can melt together, { panes, merge, frost, disperse, shadow }, the lower ones first. */
-  draw({ time = 0, lean = [0, 0], areas = [], look = [1.4, 1, 6, 1], small = [1.4, 1, 6, .5], groups = [], spots = [], middle = [0, 0], lamp = -2.36 }) {
+  draw({ time = 0, lean = [0, 0], areas = [], look = [1.4, 1, 6, 1], small = [1.4, 1, 6, .5], groups = [], spots = [], view = [this.W, this.H], middle = [0, 0], lamp = -2.36 }) {
     if (!this.alive || !this.W) return;
     const { gl, W, H, scale, pictures: { sharp, half, soft } } = this;
     gl.disable(gl.BLEND);
     gl.disable(gl.SCISSOR_TEST);
-    this.#run("LIGHT", sharp, { size: [W, H], pixels: [sharp.w, sharp.h], area: [...areas, ...Array(3).fill([0, 0, 0, 0])].slice(0, 3).flat(), look, lean, time });
+    this.#run("LIGHT", sharp, { size: [W, H], view, pixels: [sharp.w, sharp.h], area: [...areas, ...Array(3).fill([0, 0, 0, 0])].slice(0, 3).flat(), look, lean, time });
     for (const step of [1.2, 2.6]) {
       this.#run("BLUR", half, { pixels: [half.w, half.h], along: [step / half.w, 0] }, [["from", step > 2 ? soft : sharp]]);
       this.#run("BLUR", soft, { pixels: [soft.w, soft.h], along: [0, step / soft.h] }, [["from", half]]);
@@ -630,7 +631,7 @@ class Sheet {
     this.bright.goal = bright;
     Loop.add({ canvas, shown, start: () => this.start(), step: dt => (this.glass?.alive ? this.step(dt) : false) });
     if (shown) this.start();
-    new ResizeObserver(() => this.measure()).observe(root);
+    new ResizeObserver(() => this.measure(this.placed)).observe(root);
     if (arrive) {
       this.seen = new IntersectionObserver(all => this.#come(all.filter(e => e.isIntersecting).map(e => e.target)), { rootMargin: "0px 0px -14%" });
       addEventListener("beforeprint", () => this.still());
@@ -777,14 +778,14 @@ class Sheet {
   }
   /** The flare on the edge of a pane, at the point where the light behind it is brightest. It glides there. */
   #rim(light) {
-    const pane = this.pane(this.rim()), { W, H } = this.glass;
+    const pane = this.pane(this.rim()), view = light.view ?? [this.glass.W, this.glass.H];
     if (!pane || pane.there < .3 || this.bright.x < .02) { this.hit = null; return []; }
     const l = pane.x - pane.w / 2, t = pane.py - pane.h / 2, r = Math.min(pane.radius, 40), points = [];
     for (let i = 0; i <= 28; i++) points.push([l + r + (pane.w - 2 * r) * i / 28, t]);
     for (let i = 1; i <= 12; i++) for (const x of [l, l + pane.w]) points.push([x, t + r + (pane.h - 2 * r) * i / 12]);
     let best = null, most = 0;
     for (const [x, y] of points) {
-      const b = Glass.at(x, y, W, H, light), score = b - (this.hit ? Math.hypot(x - this.hit.x.x, y - this.hit.y.x) * .0007 : 0);
+      const b = Glass.at(x, y, view, light), score = b - (this.hit ? Math.hypot(x - this.hit.x.x, y - this.hit.y.x) * .0007 : 0);
       if (b > .08 && score > most) { most = score; best = [x, y, b]; }
     }
     if (!best) return [];

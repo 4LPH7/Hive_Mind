@@ -4,7 +4,6 @@ const $ = id => document.getElementById(id);
 const scene = (name, tips, light) => {
   const canvas = document.querySelector(`canvas[data-scene=${name}]`), sheet = new Sheet(canvas, { shown: name === "fade", arrive: true, tips, light });
   addEventListener("resize", () => sheet.measure());
-  if (name === "trust") addEventListener("scroll", () => sheet.measure(), { passive: true }); // its result stays in view
   document.fonts.ready.then(() => sheet.measure());
   return sheet;
 };
@@ -50,7 +49,7 @@ const fill = (tube, share) => {
 {
   const SCORE = 1.5, SESSIONS = 2, MARGIN = 1, ROOM = 1.5; // the line stands at two thirds
   const form = $("trust"), lesson = $("lesson"), score_ = $("score"), sheet = scene("trust", () => (score_.firstElementChild.matches(".none") ? [] : [score_.firstElementChild]), () => ({ look: [.7, 1.05, 6, .8], areas: [] }));
-  const says = [["0", "Nothing"], ["0.35", "Helpful"], ["1", "Agrees"], ["1.5", "Proved it"]], rivals = [["0", "No"], ["1.5", "Yes, it has"], ["2", "Yes, it has"], ["3", "Yes, it has"]];
+  const says = [["0", "Nothing"], ["0.35", "Helpful"], ["1", "Agrees"], ["1.5", "Proved it"]], rivals = [["0", "No"], ["1.5", "Yes, with"], ["2", "Yes, with"], ["3", "Yes, with"]];
   let held = false, waiting = false;
   for (const [box, name, list] of [...form.querySelectorAll("[data-session]")].map(b => [b, `session-${b.dataset.session}`, says]).concat([[form.querySelector("[data-rival]"), "rival", rivals]])) {
     for (const [value, ...words] of list) {

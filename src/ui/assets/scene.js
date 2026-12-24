@@ -10,7 +10,8 @@ const Scene = (() => {
   const sheet = new Sheet(canvas, {
     root: document.body, shown: true, bright: 0,
     rim: () => document.querySelector("section:not([hidden]) [data-glass=panel]"), // where the beam meets glass
-    light: (W, H) => ({
+    light: (W, all, H = Math.min(all, innerHeight)) => ({
+      view: [W, H], // the page can be longer than the window; the light belongs to its upper part and scrolls with it
       look: [.6, W > 860 ? 1 : .8, 6, .78],
       areas: [W > 860 ? [W * .92, H * (deep ? .3 : .15), W * .32, H * (deep ? .44 : .27)] : [W * .98, H * .05, W * .36, H * .18]], // the same on every screen: it falls into the pane at the right
     }),
@@ -25,7 +26,6 @@ const Scene = (() => {
   }
   const still = () => document.documentElement.classList.contains("calm");
   sheet.bright.goal = 1; // the light arrives when the window opens
-  addEventListener("scroll", () => sheet.measure(), { passive: true });
   addEventListener("resize", () => sheet.measure());
 
   return {
