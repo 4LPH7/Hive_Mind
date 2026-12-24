@@ -11,7 +11,7 @@
   --out:cubic-bezier(.2,0,0,1);
 }
 *{box-sizing:border-box}
-html{background:var(--black);scrollbar-color:#4a22a8 var(--black);scrollbar-width:thin}
+html{background:var(--black);scrollbar-color:#33225c var(--black);scrollbar-width:thin}
 body{margin:0;min-height:100svh;display:grid;grid-template:auto 1fr/minmax(0,1fr);color:var(--white);font:400 17px/1.5 var(--text);-webkit-text-size-adjust:100%;text-rendering:optimizeLegibility;will-change:opacity} /* a layer without a ground of its own: letters get grey edges, not coloured ones, which show on an OLED */
 [hidden]:not(nav){display:none!important}
 nav[hidden]{visibility:hidden} /* its room is kept, so nothing moves when it comes */
@@ -97,6 +97,7 @@ label:has([type=radio]:focus-visible){outline:3px solid var(--lilac);outline-off
 .choose:disabled{opacity:.5}
 .choose:disabled *{cursor:default}
 .choose legend{font-weight:700;margin-bottom:9px}
+.choose label{padding-right:68px}
 .choose .word{font-size:18px;line-height:1.35}
 .own{display:grid;gap:8px;justify-items:start;padding:2px 0 4px 24px}
 .own .is{grid-column:auto;min-height:1.35em}

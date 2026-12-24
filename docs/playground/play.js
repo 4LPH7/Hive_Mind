@@ -4,6 +4,7 @@ const $ = id => document.getElementById(id);
 const scene = (name, light) => {
   const canvas = document.querySelector(`canvas[data-scene=${name}]`), sheet = new Sheet(canvas, { shown: name === "fade", light });
   addEventListener("resize", () => sheet.measure());
+  if (name === "trust") addEventListener("scroll", () => sheet.measure(), { passive: true }); // its result stays in view
   document.fonts.ready.then(() => sheet.measure());
   return sheet;
 };

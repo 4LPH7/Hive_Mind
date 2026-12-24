@@ -560,7 +560,7 @@ class Sheet {
     const side = b[along] < a[along] ? -1 : 1, start = a[along] + side * (a[length] / 2 - 15), end = b[along] - side * (b[length] / 2 - 15);
     const line = beside ? b.y : b.x + b.w * .3, inA = between(a[across] - a[breadth] / 2 + 34, line, a[across] + a[breadth] / 2 - 34);
     const go = between(0, (t - .16) / .5, 1), e = go * go * (3 - 2 * go), out = Math.sin(Math.PI * between(0, t, 1)), size = 30 + 14 * out, long = size * (1 + .3 * Math.sin(Math.PI * go));
-    const drop = { [along]: mix(start, end, e), [across]: mix(inA, line, e), [length]: long, [breadth]: size, radius: size / 2, there: 1, tint: [.52, .27, 1, .95], shine: 1.2, deep: 11 };
+    const drop = { [along]: mix(start, end, e), [across]: mix(inA, line, e), [length]: long, [breadth]: size, radius: size / 2, there: 1, tint: [.52, .27, 1, .95 * between(0, (out - .3) * 2.2, 1)], shine: 1.2, deep: 11 };
     return { panes: [a, b, drop], merge: 6 + 16 * out, frost: .8, shadow: .4 };
   }
   draw() {
