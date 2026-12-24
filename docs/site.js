@@ -6,6 +6,13 @@ const wide = () => innerWidth > 860;
 /** How far the page has moved past a section: 0 when its top reaches the top of the window, 1 when its end does. */
 const past = el => { const r = el.getBoundingClientRect(); return between(0, -r.top / Math.max(1, r.height - (el.classList.contains("pinned") ? innerHeight : 0)), 1); };
 const folder = document.querySelector(".folder"), top_ = document.getElementById("top");
+/** The beam of the first screen again, but it always meets the upper edge of the sheet; its foot slides along while the files open. */
+const onSheet = (W, H) => {
+  const sheet = document.getElementById("sheets");
+  if (!wide()) return { look: [.62, 1.05, 6, 0], areas: [] };
+  const p = folder.classList.contains("pinned") ? past(folder) : .4, w = 1333, h = 780, x = sheet.offsetLeft + sheet.offsetWidth * (.2 + p * .5) - w * .125, y = sheet.offsetTop + h * .06;
+  return { look: [.62, 1.05, 6, .95], view: [x, y, w, h], areas: [[x + w * .24, y - h * .14, w * .32, h * .56]] };
+};
 const scenes = Object.fromEntries([...document.querySelectorAll("canvas[data-scene]")].map(canvas => [canvas.dataset.scene, new Sheet(canvas, {
   shown: canvas.dataset.scene === "hero",
   arrive: true,
@@ -14,7 +21,8 @@ const scenes = Object.fromEntries([...document.querySelectorAll("canvas[data-sce
   // the beam turns while the page moves, and its flare slides along the edge of the glass
   light: (W, H) => ({
     hero: { look: [.62 + past(top_) * .7, 1.05, 6, .95], areas: wide() ? [[W * .8, H * .46, W * (W > 1100 ? .36 : .28), H * (W > 1100 ? .6 : .4)]] : [[W * .87, H * .4, W * .36, H * .35]] },
-    folder: { look: [folder.classList.contains("pinned") ? 1.6 + past(folder) * .62 : 2.2, 1, 6, .8], areas: wide() ? [[W * .84, H * .42, W * .34, H * .44]] : [] },
+    folder: onSheet(W, H),
+    end: { look: [1, 1, 6, 0], areas: [] },
     doubt: { look: [1.1, 1.3, 6, .6], areas: [] },
     install: { look: [.5, .9, 6, .8], areas: [[W * .98, H * (wide() ? .3 : .72), W * .3, H * (wide() ? .42 : .2)]] },
   })[canvas.dataset.scene],
@@ -37,8 +45,12 @@ addEventListener("resize", settle);
 {
   const shelf = folder.querySelector(".shelf");
   let open = -1;
-  const fits = () => wide() && innerWidth > 1100 && innerHeight >= 640 && shelf.scrollHeight <= innerHeight + 2 && !calm.matches;
-  const pin = () => { folder.classList.remove("pinned"); folder.classList.toggle("pinned", fits()); scenes.folder.measure(); };
+  const pin = () => {
+    const may = innerWidth > 1100 && innerHeight >= 560 && !calm.matches;
+    folder.classList.toggle("pinned", may);
+    if (may && shelf.offsetHeight > innerHeight + 2) folder.classList.remove("pinned"); // measured as it would stand there
+    scenes.folder.measure();
+  };
   const turn = () => {
     if (!folder.classList.contains("pinned")) return;
     const at = Math.min(files.length - 1, Math.floor(past(folder) * files.length));

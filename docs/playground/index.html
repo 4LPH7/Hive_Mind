@@ -15,6 +15,7 @@
 <a class="skip" href="#main">Skip to content</a>
 <nav class="bar" aria-label="Main"><a class="name" href="../">Hive Mind</a><a href="../#install">Install</a><a href="../#trust">Trust</a><a href="./" aria-current="page">Playground</a><a href="https://github.com/4LPH7/Hive_Mind">GitHub</a></nav>
 <header class="lead">
+  <canvas data-scene="lead" aria-hidden="true"></canvas>
   <h1>Try the two rules</h1>
   <p>Warnings fade, and a lesson has to earn trust. Both labs use the numbers from the code: <a href="https://github.com/4LPH7/Hive_Mind/blob/main/src/trace.rs">trace.rs</a> and <a href="https://github.com/4LPH7/Hive_Mind/blob/main/src/quorum.rs">quorum.rs</a>.</p>
 </header>
@@ -50,7 +51,7 @@
     <fieldset class="choice"><legend>The second session</legend><div data-session="b" data-glass="bar" data-lens></div></fieldset>
     <fieldset class="choice"><legend>The third session</legend><div data-session="c" data-glass="bar" data-lens></div></fieldset>
     <fieldset class="choice"><legend>The fourth session</legend><div data-session="d" data-glass="bar" data-lens></div></fieldset>
-    <fieldset class="choice"><legend>Does a trusted lesson say the opposite?</legend><p class="hint">If so, the new lesson has to beat its score by 1.00.</p><div data-rival data-glass="bar" data-lens></div></fieldset>
+    <fieldset class="choice"><legend>Does a trusted lesson say the opposite?</legend><p class="hint">If so, choose its score. The new lesson has to beat it by 1.00.</p><div data-rival data-glass="bar" data-lens></div></fieldset>
     <button class="act" data-glass="quiet" type="reset">Start over</button>
     <p class="now" id="now" aria-hidden="true"></p>
   </form>

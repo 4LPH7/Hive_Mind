@@ -25,14 +25,15 @@ vec3 ribbons(vec2 p, float t, float turn, float zoom, float band) {
 
 class Glass {
   static PANES = 12; // in one group
-  static SPOTS = 5; // flares at the same time
+  static SPOTS = 6; // flares at the same time
 
   static VERTEX = `#version 300 es
 in vec2 at; void main() { gl_Position = vec4(at, 0., 1.); }`;
 
   static LIGHT = `#version 300 es
 precision highp float;
-uniform vec2 size, view, pixels; // of the canvas in CSS pixels, of the part that the light is made for, and of this picture
+uniform vec2 size, pixels;       // of the canvas in CSS pixels, and of this picture
+uniform vec4 view;               // the middle and the size of what the light is made for
 uniform vec4 area[3];            // where light may be: centre and radius
 uniform vec4 look;               // turn, zoom, how sharp the bands are, how bright
 uniform vec2 lean;               // it follows the pointer a little
@@ -40,10 +41,10 @@ uniform float time;
 out vec4 color;
 ${RIBBONS}
 void main() {
-  vec2 p = vec2(gl_FragCoord.x, pixels.y - gl_FragCoord.y) / pixels * size, c = (p - view * .5) / min(view.x, view.y) * 2.;
+  vec2 p = vec2(gl_FragCoord.x, pixels.y - gl_FragCoord.y) / pixels * size, c = (p - view.xy) / min(view.z, view.w) * 2.;
   float here = 0.;
   for (int i = 0; i < 3; i++) if (area[i].z > 0.) here = max(here, 1. - smoothstep(.3, 1., length((p - area[i].xy) / area[i].zw)));
-  color = vec4(here > 0. ? ribbons(c + lean * .06, time, look.x, look.y, look.z) * look.w * here : vec3(0.), 1.);
+  color = vec4(here > 0. ? ribbons(c + lean * .1, time, look.x, look.y, look.z) * look.w * here : vec3(0.), 1.);
 }`;
 
   static BLUR = `#version 300 es
@@ -178,7 +179,7 @@ void main() {
   float slope = pow(max(1. - inside / (shape.y * .8), 0.), 2.2), luma = dot(body, LUMA);
   vec3 shine = mix(vec3(.62, .5, 1.), vec3(1.), pow(pole, 1.5));
   float bright = memory.z * there, near = 0.;
-  for (int i = 0; i < count2; i++) near += spot[i].z * exp(-length(p - spot[i].xy) / (70. * spot[i].w));
+  for (int i = 0; i < count2; i++) near += min(spot[i].z, 1.) * exp(-length(p - spot[i].xy) / (120. * spot[i].w));
   float line = clamp((ring * (.2 + .75 * pow(pole, .6)) + second * .1) * bright, 0., 1.);
   body += shine * slope * (.05 + .2 * pole) * bright + vec3(.5, .34, 1.) * press * .5 * there;
   line = clamp(line * (1. + near * 2.5) + ring * near * .35, 0., 1.);
@@ -261,11 +262,11 @@ void main() {
 }`;
 
   /** How bright the light is at a point: the same sum as in RIBBONS, for the places where a flare can sit. */
-  static at(x, y, [W, H], { time, lean, areas, look: [turn, zoom, band, bright] }) {
+  static at(x, y, [cx, cy, W, H], { time, lean, areas, look: [turn, zoom, band, bright] }) {
     let here = 0;
     for (const [ax, ay, rx, ry] of areas) here = Math.max(here, 1 - between(0, (Math.hypot((x - ax) / rx, (y - ay) / ry) - .3) / .7, 1));
     if (!here) return 0;
-    const m = Math.min(W, H) / 2, px = (x - W / 2) / m + lean[0] * .06, py = (y - H / 2) / m + lean[1] * .06, c = Math.cos(turn), s = Math.sin(turn);
+    const m = Math.min(W, H) / 2, px = (x - cx) / m + lean[0] * .1, py = (y - cy) / m + lean[1] * .1, c = Math.cos(turn), s = Math.sin(turn);
     let qx = (px * c - py * s) / zoom, qy = (px * s + py * c) / zoom, sum = 0;
     const d = .5 + .2 * (qx * qx + qy * qy);
     qx = qx / d + .2 * Math.cos(time) - 7.56;
@@ -373,7 +374,7 @@ void main() {
 
   /** `areas`: where the light is, [x, y, radius across, radius down] each. `look`: [turn, zoom, sharpness, brightness].
    * `groups`: panes that can melt together, { panes, merge, frost, disperse, shadow }, the lower ones first. */
-  draw({ time = 0, lean = [0, 0], areas = [], look = [1.4, 1, 6, 1], small = [1.4, 1, 6, .5], groups = [], spots = [], view = [this.W, this.H], middle = [0, 0], lamp = -2.36 }) {
+  draw({ time = 0, lean = [0, 0], areas = [], look = [1.4, 1, 6, 1], small = [1.4, 1, 6, .5], groups = [], spots = [], view = [this.W / 2, this.H / 2, this.W, this.H], middle = [0, 0], lamp = -2.36 }) {
     if (!this.alive || !this.W) return;
     const { gl, W, H, scale, pictures: { sharp, half, soft } } = this;
     gl.disable(gl.BLEND);
@@ -529,7 +530,8 @@ class Pane {
 const Loop = (() => {
   const FLOW = 4.6, scenes = [], pointer = { x: new Spring(26, 10), y: new Spring(26, 10) };
   const stir = new Spring(9, 6.5); // how much is going on: it makes flares brighter
-  let frame = 0, last = 0, left = FLOW, clock = 0, was = scrollY;
+  const hand = { x: new Spring(210, 25), y: new Spring(210, 25), on: new Spring(40, 12), rush: new Spring(14, 7.5) }; // a light that the pointer pulls along
+  let frame = 0, last = 0, left = FLOW, clock = 0, was = scrollY, idle = 9;
   function tick(now) {
     const dt = Math.min(.04, Math.max(.001, (now - last) / 1000)); // the first frame can carry an earlier time
     last = now;
@@ -538,6 +540,9 @@ const Loop = (() => {
     clock += dt * t * t * (3 - 2 * t); // it slows down before it rests
     let busy = left > 0;
     if (pointer.x.step(dt) + pointer.y.step(dt) + stir.step(dt) > .002) busy = true;
+    idle += dt;
+    if (idle > 2.2) hand.on.goal = 0; // it goes out when nobody moves
+    if (Object.values(hand).reduce((sum, s) => sum + s.step(dt), 0) > .01 || hand.on.goal) busy = true;
     for (const s of scenes) if (s.shown && s.step(dt)) busy = true;
     frame = busy && !document.hidden ? requestAnimationFrame(tick) : 0;
   }
@@ -551,9 +556,15 @@ const Loop = (() => {
   addEventListener("pointermove", e => {
     if (e.pointerType !== "mouse") return;
     [pointer.x.goal, pointer.y.goal] = [e.clientX / innerWidth * 2 - 1, e.clientY / innerHeight * 2 - 1];
+    hand.rush.x = Math.min(1, hand.rush.x + Math.hypot(e.movementX, e.movementY) / 900);
+    [hand.x.goal, hand.y.goal] = [e.clientX, e.clientY];
+    if (hand.on.x < .03) { hand.x.still(); hand.y.still(); } // it lights up where the pointer is
+    hand.on.goal = 1;
+    idle = 0;
     wake(3);
   }, { passive: true });
   addEventListener("scroll", () => { stir.x = Math.min(1, stir.x + Math.abs(scrollY - was) / 700); was = scrollY; wake(3); }, { passive: true });
+  document.documentElement.addEventListener("pointerleave", () => { hand.on.goal = 0; });
   addEventListener("keydown", () => wake(3), { passive: true });
   document.addEventListener("visibilitychange", () => wake());
   const watch = new IntersectionObserver(seen => {
@@ -568,6 +579,8 @@ const Loop = (() => {
     wake, pointer,
     /** It sways around one good picture: left to itself the light would drift out of sight. */
     get time() { return 2 + .5 * Math.sin(clock * .3); },
+    /** The light at the pointer, in the window: [x, y, how strong]. */
+    get hand() { return [hand.x.x, hand.y.x, Math.max(0, hand.on.x) * (.44 + Math.max(0, hand.rush.x) * .66)]; },
     get stir() { return Math.max(0, stir.x); },
     /** Where the lamp is: it turns towards the pointer. */
     get lamp() { return -2.36 + pointer.x.x * .5 + pointer.y.x * .25; },
@@ -651,7 +664,7 @@ class Sheet {
   pane(el) { return this.#panes.get(el); }
   #make(el, kind) {
     const { frost: _, shadow: __, ...options } = Sheet.KINDS[kind], first = !this.placed;
-    if (solid.matches) options.tint ??= [.03, .015, .07, .72]; // most of what is behind it is gone, its own light stays
+    if (solid.matches) options.tint ??= [.03, .015, .07, .34]; // less of what is behind it, but a beam must not end at its edge
     const pane = new (kind === "lens" ? Lens : Pane)(el, { ...options, from: +(el.dataset.from ?? 0), lit: +(el.dataset.lit ?? 0), there: first ? 1 : .5 });
     pane.there_.goal = 1;
     pane.kind = kind;
@@ -771,6 +784,12 @@ class Sheet {
     const e = 1 - (1 - t) ** 2.4, shine = Math.min(1, t / .1) * (1 - t) ** 1.3;
     return [pane.x + pane.w * (mix(from, to, e) - .5), pane.py + pane.h * (down - .5), power * shine * pane.there, size];
   }
+  #hand() {
+    const [x, y, power] = Loop.hand;
+    if (power < .02) return [];
+    const r = this.canvas.getBoundingClientRect();
+    return x < r.left - 60 || x > r.right + 60 || y < r.top - 60 || y > r.bottom + 60 ? [] : [[x - r.left, y - r.top, power, 1.1]];
+  }
   #tips() {
     const power = this.kick.x;
     if (power < .02) return [];
@@ -778,7 +797,7 @@ class Sheet {
   }
   /** The flare on the edge of a pane, at the point where the light behind it is brightest. It glides there. */
   #rim(light) {
-    const pane = this.pane(this.rim()), view = light.view ?? [this.glass.W, this.glass.H];
+    const pane = this.pane(this.rim()), view = light.view ?? [this.glass.W / 2, this.glass.H / 2, this.glass.W, this.glass.H];
     if (!pane || pane.there < .3 || this.bright.x < .02) { this.hit = null; return []; }
     const l = pane.x - pane.w / 2, t = pane.py - pane.h / 2, r = Math.min(pane.radius, 40), points = [];
     for (let i = 0; i <= 28; i++) points.push([l + r + (pane.w - 2 * r) * i / 28, t]);
@@ -808,7 +827,7 @@ class Sheet {
       for (let i = 0; i < panes.length; i += Glass.PANES) groups.push({ panes: panes.slice(i, i + Glass.PANES), frost, shadow });
     }
     const light = { time: Loop.time, lean: [Loop.pointer.x.x, -Loop.pointer.y.x], areas: [], ...this.light(glass.W, glass.H) }, look = [...light.look.slice(0, 3), light.look[3] * this.bright.x];
-    const spots = [...this.#flares.filter(f => f.t > 0).map(f => this.#spot(f)), ...this.#rim({ ...light, look }), ...this.#tips()];
+    const spots = [...this.#hand(), ...this.#flares.filter(f => f.t > 0).map(f => this.#spot(f)), ...this.#rim({ ...light, look }), ...this.#tips()];
     const frame = spots.length && this.canvas.getBoundingClientRect(), middle = frame ? [innerWidth / 2 - frame.left, innerHeight / 2 - frame.top] : [0, 0]; // the eye is in front of the window
     glass.draw({ middle, lamp: Loop.lamp, small: [2.9, 1, 6, .5], ...light, look, spots, groups: [...groups.filter(g => g.merge), ...groups.filter(g => !g.merge)] });
   }

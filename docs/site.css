@@ -43,8 +43,8 @@ a:not(.act):focus-visible{border-radius:4px}
 .skip{position:absolute;left:-9999px}
 .skip:focus{left:16px;top:12px;z-index:9;background:var(--violet);color:#fff;padding:12px 16px}
 .small{font-size:16px;color:var(--dim)}
-.hero,.shelf,.doubt,.install,.lab{position:relative;isolation:isolate}
-canvas{position:absolute;inset:0;width:100%;height:100%;z-index:-1;pointer-events:none;mask-image:linear-gradient(#0000,#000 110px,#000 calc(100% - 110px),#0000)} /* the light ends softly where a section ends */
+.hero,.shelf,.doubt,.install,.lab,.lead,footer{position:relative;isolation:isolate}
+canvas{position:absolute;inset:0;width:100%;height:100%;z-index:-1;pointer-events:none;mask-image:linear-gradient(#0000,#000 80px,#000 calc(100% - 80px),#0000)} /* the light ends softly where a section ends */
 .hero canvas{mask-image:linear-gradient(#000 calc(100% - 110px),#0000)}
 
 /* ---------------------------------------------------------------- the bar: glass over the page itself */
@@ -89,7 +89,9 @@ main>section[id]{scroll-margin-top:calc(var(--mid,0px) - var(--space))}
 .say p{max-width:46ch}
 .folder h2{max-width:11ch}
 .folder.pinned{height:300vh}
+.pinned canvas{mask-image:linear-gradient(#000 calc(100% - 80px),#0000)}
 .pinned .shelf{position:sticky;top:0;min-height:100vh;align-content:center;padding-block:96px 40px} /* the picture and its words stay together */
+@media(max-height:760px){.pinned .shelf{padding-block:92px 14px}.pinned h2{font-size:clamp(36px,8.4vh,56px)}.pinned .say>*+*{margin-top:14px}.pinned .tree{line-height:1.7;padding-top:18px}.pinned .paper pre{padding:20px 28px 22px}.pinned .paper figcaption{margin-top:8px}}
 .tree{color:var(--dim);white-space:pre;line-height:1.85;padding-top:27px}
 .tree b{font-weight:400}
 .tree button{background:none;border:0;margin:0 0 0 -10px;vertical-align:baseline;padding:4px 10px;border-radius:15px;font:inherit;line-height:22px;color:var(--white);cursor:pointer;text-decoration:underline var(--violet) 2px;text-underline-offset:6px}
