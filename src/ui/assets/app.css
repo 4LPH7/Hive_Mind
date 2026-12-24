@@ -180,6 +180,7 @@ p code{white-space:nowrap}
 @media(max-width:860px){
   #s-agents,#s-setup{display:block}
   .panel{margin-top:28px}
+  .hosts .panel{margin:0 0 6px}
   .hosts label::after{rotate:135deg;right:25px;margin-top:-6px}
   .health{grid-template-columns:repeat(2,minmax(0,1fr));row-gap:16px}
 }

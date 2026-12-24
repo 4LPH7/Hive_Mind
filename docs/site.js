@@ -20,7 +20,7 @@ const scenes = Object.fromEntries([...document.querySelectorAll("canvas[data-sce
   bright: ["hero", "install"].includes(canvas.dataset.scene) ? 0 : 1, // the light arrives: on the first screen at once, below when the command is copied
   // the beam turns while the page moves, and its flare slides along the edge of the glass
   light: (W, H) => ({
-    hero: { look: [.62 + past(top_) * .7, 1.05, 6, .95], areas: wide() ? [[W * .8, H * .46, W * (W > 1100 ? .36 : .28), H * (W > 1100 ? .6 : .4)]] : [[W * .87, H * .4, W * .36, H * .35]] },
+    hero: { look: [.62 + past(top_) * .7, 1.05, 6, .95], areas: wide() ? [[W * .8, H * .46, W * (W > 1100 ? .36 : .28), H * (W > 1100 ? .6 : .4)]] : [[W * .87, H * .4, W * .33, H * .33]] },
     folder: onSheet(W, H),
     end: { look: [1, 1, 6, 0], areas: [] },
     doubt: { look: [1.1, 1.3, 6, .6], areas: [] },

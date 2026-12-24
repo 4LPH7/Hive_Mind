@@ -137,6 +137,7 @@ function agentList() {
   if (!list.some(a => a.id === chosen)) chosen = (data.agents.find(a => !HOLDS.includes(a.link)) ?? list[0]).id;
   const box = byId("hosts"), old = [...box.querySelectorAll("label")];
   if (old.length !== list.length || old.some((l, i) => l.dataset.id !== list[i].id)) {
+    byId("s-agents").append(byId("detail")); // it can be inside the list
     box.replaceChildren(box.querySelector("legend"), ...list.map(a => el("label", { "data-id": a.id, "data-glass": "row" },
       el("input", { type: "radio", name: "agent", value: a.id }), el("span", { class: "word" }, a.name), el("span", { class: "is" }))));
   }
@@ -274,10 +275,17 @@ function together({ done, missed }) {
 }
 /** Every arm is an agent that has this memory. */
 const hold = (strike = null) => Scene.pose(byId("detail"), data.agents.filter(a => HOLDS.includes(a.link)).map(a => row(a.id)), { strike: strike && row(strike), wait: running ? .05 : undefined }); // while several are connected, the list stays where it is
+/** In a narrow window the panel opens under the row it belongs to. */
+const panel = byId("detail"), narrow = matchMedia("(max-width: 860px)");
+function place() {
+  const under = narrow.matches && !batch && row(chosen);
+  if (under) { if (under.nextElementSibling !== panel) under.after(panel); } else if (panel.parentElement !== byId("s-agents")) byId("s-agents").append(panel);
+}
 /** List and panel as things are now. */
 function show(strike = null) {
   agentList();
   detail();
+  place();
   hold(strike);
 }
 const ask = (kind, id) => call("POST", "/api/" + kind, { agent: id }).then(take);
@@ -436,6 +444,7 @@ async function load() {
   if (data.broken) { gate("Hive cannot open your notes", data.broken.replace(/^hive: /, "")); return false; }
   agentList();
   detail();
+  place();
   projects();
   folders();
   return true;
@@ -447,11 +456,12 @@ document.addEventListener("click", e => {
   if (button?.dataset.do) click(button);
   if (button?.dataset.show) call("POST", "/api/open", { place: button.dataset.show, project: button.dataset.project ?? "", agent: button.dataset.agent ?? "" }).catch(tell);
 });
+narrow.addEventListener("change", () => { if (data && !data.setup && screen === "agents") show(); });
 byId("hosts").addEventListener("change", e => {
+  if (e.target.name !== "agent") return; // the panel can stand in the list and has fields of its own
   if (working) { row(chosen).querySelector("input").checked = true; return; }
   [chosen, note, wrong, batch] = [e.target.value, "", false, null];
   show();
-  if (innerWidth <= 860) byId("detail").scrollIntoView({ block: "nearest", behavior: calm.matches ? "auto" : "smooth" }); // there it lies under the list
 });
 byId("everyone").addEventListener("click", everyone);
 byId("install").addEventListener("click", e => install(e.target));
