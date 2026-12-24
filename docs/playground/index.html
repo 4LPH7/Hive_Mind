@@ -13,7 +13,7 @@
 <body>
 <a class="skip" href="#main">Skip to content</a>
 <header class="lead">
-  <nav aria-label="Main"><a class="name" href="../">Hive Mind</a><a href="../#install">Install</a><a href="../#doubt">Rules</a><a href="./" aria-current="page">Playground</a><a href="https://github.com/4LPH7/Hive_Mind">GitHub</a></nav>
+  <nav aria-label="Main"><a class="name" href="../">Hive Mind</a><a href="../#install">Install</a><a href="../#doubt">Doubt</a><a href="./" aria-current="page">Playground</a><a href="https://github.com/4LPH7/Hive_Mind">GitHub</a></nav>
   <h1>Try the two rules</h1>
   <p>Warnings fade, and a lesson has to earn trust. Both labs use the numbers from the code: <a href="https://github.com/4LPH7/Hive_Mind/blob/main/src/trace.rs">trace.rs</a> and <a href="https://github.com/4LPH7/Hive_Mind/blob/main/src/quorum.rs">quorum.rs</a>.</p>
 </header>
@@ -27,7 +27,7 @@
   </div>
   <div class="hang" id="hang">
     <canvas aria-hidden="true"></canvas>
-    <p class="least"><span>hidden above<br>0.15</span></p>
+    <p class="least"><span>Hidden under 0.15</span></p>
     <ul>
       <li data-half="12"><code>HOT_FILE</code> A file with many edits <strong></strong> <span></span></li>
       <li data-half="24"><code>DEAD_END</code> Something that failed <strong></strong> <span></span></li>
@@ -36,21 +36,23 @@
   </div>
 </section>
 <section class="lab" aria-labelledby="trust-title">
-  <form class="say" id="trust">
+  <div class="say">
     <h2 id="trust-title">Trust is earned</h2>
     <p>One agent writes a lesson down. Then other sessions have to back it: at least 2 of them, worth 1.50 together. Each session counts once.</p>
+  </div>
+  <div class="tank" id="tank">
+    <canvas aria-hidden="true"></canvas>
+    <pre id="lesson">Never send mail while auth.rs holds the session lock: queue it and send it after the lock is gone.</pre>
+    <p class="verdict" id="verdict" role="status"><strong></strong><span></span></p>
+    <p class="gate" id="gate"><span></span></p>
+  </div>
+  <form id="trust">
     <fieldset class="choice"><legend>The second session</legend><div data-session="b"></div></fieldset>
     <fieldset class="choice"><legend>The third session</legend><div data-session="c"></div></fieldset>
     <fieldset class="choice"><legend>The fourth session</legend><div data-session="d"></div></fieldset>
-    <fieldset class="choice"><legend>A trusted lesson says the opposite, with a score of</legend><div data-rival></div></fieldset>
+    <fieldset class="choice"><legend>A trusted lesson says the opposite, with a score of</legend><div class="short" data-rival></div></fieldset>
     <button class="act quiet" type="reset">Start over</button>
   </form>
-  <div class="tank" id="tank">
-    <canvas aria-hidden="true"></canvas>
-    <pre id="lesson">Never send mail while `auth.rs` holds the session lock: queue it and send it after the lock is gone.</pre>
-    <p class="verdict" id="verdict" role="status"></p>
-    <p class="gate" id="gate"><span></span></p>
-  </div>
 </section>
 </main>
 <footer class="tail"><p>Runs in this page. Nothing is sent anywhere.</p></footer>

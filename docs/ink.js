@@ -1,7 +1,7 @@
 "use strict";
 // Black liquid on a black page: only the light on it is drawn. Limbs melt into each other, a lamp up on the left and violet
 // light from behind reflect in them, and lightning lights them. One WebGL2 pass, no picture files, no library.
-// The website and the Hive app both use this file; keep the two copies the same.
+// The website and the window of the Hive program both use this file.
 
 class Ink {
   static LIMBS = 48; // near one tile
@@ -22,14 +22,13 @@ uniform vec4 seg[${Ink.LIMBS}];     // a limb from xy to zw
 uniform vec2 rad[${Ink.LIMBS}];     // how thick it is at both ends
 uniform vec4 box;                   // where the note is: centre, half size
 uniform int texts;
-uniform vec4 quiet[${Ink.TEXTS}];   // text over the ink: the surface is flat there, so no light falls on it
+uniform vec4 quiet[${Ink.TEXTS}];   // words over the ink: the surface is flat there, and no line of light comes near them
 uniform sampler2D grain;            // 256 x 256 random numbers
 uniform float flood, roof;          // ink from below this line, and above this one
 uniform int sparks;
 uniform vec4 spark[${Ink.SPARKS}];  // pieces of a flash, from xy to zw
 uniform float power[${Ink.SPARKS}]; // how strong each piece is
 uniform float charge;               // how bright it is
-uniform vec3 pulse;                 // light that travels inside the ink: where, how bright
 out vec4 color;
 
 const vec3 VIOLET = vec3(.427, .157, 1.), LILAC = vec3(.8, .7, 1.);
@@ -41,7 +40,7 @@ float noise(vec2 p) {
 }
 // Distance to the ink (negative inside) and how far off the middle of its limb a point is, which gives the round normal.
 float ink(vec2 p, out vec2 way) {
-  p += (vec2(noise(p * .012 + vec2(0., time * .21)), noise(p * .012 + vec2(9., -time * .17))) - .5) * 22.;
+  p += (vec2(noise(p * .012 + vec2(0., time * .21)), noise(p * .012 + vec2(9., -time * .17))) - .5) * 16.;
   float sum = 0., far, w;
   way = vec2(0.);
   for (int i = 0; i < count; i++) {
@@ -55,25 +54,25 @@ float ink(vec2 p, out vec2 way) {
   vec2 c = p - box.xy, q = abs(c) - box.zw + ROUND;
   float inside = min(max(q.x, q.y), 0.);
   far = length(max(q, 0.)) + inside - ROUND;
-  w = exp(-far / MELT);
+  w = exp(min(-far / MELT, 60.)); // more than 88 does not fit into a float
   vec2 g = inside < 0. ? (q.x > q.y ? vec2(1, 0) : vec2(0, 1)) : normalize(max(q, 1e-3));
   sum += w;
   way += w * g * sign(c) * clamp(FLAT + far, 0., FLAT);
   far = flood - p.y;
-  w = exp(-far / MELT);
+  w = exp(min(-far / MELT, 60.));
   sum += w;
   way += w * vec2(0, -1) * clamp(FLAT + far, 0., FLAT);
   far = p.y - roof;
-  w = exp(-far / MELT);
+  w = exp(min(-far / MELT, 60.));
   sum += w;
   way += w * vec2(0, 1) * clamp(FLAT + far, 0., FLAT);
   way /= sum;
   return -MELT * log(sum);
 }
-// 0 on the text, 1 away from it
-float clear(vec2 p, vec4 r) {
-  vec2 d = max(r.xy - p, p - r.zw);
-  return smoothstep(0., clamp((r.w - r.y) * .34, 14., 40.), length(max(d * vec2(.55, 1.), 0.)));
+// How far from a word: x, where the surface may begin to curve, and y, where light may be seen. 0 on it, 1 away from it.
+vec2 clear(vec2 p, vec4 r) {
+  float far = length(max(max(r.xy - p, p - r.zw), 0.));
+  return vec2(smoothstep(0., clamp((r.w - r.y) * .4, 16., 44.), far), smoothstep(3., 13., far));
 }
 // A lamp with straight sides, seen in the direction r.
 float lamp(vec3 r, vec3 at, vec3 side, vec2 half_, float soft) {
@@ -98,19 +97,20 @@ void main() {
     core = max(core, smoothstep(w + .9, w - .6, far) * min(1., 3. * charge));
     halo_ = max(halo_, power[i] * exp(-far / (5. + 9. * power[i])));
   }
+  vec2 free = vec2(1.);
+  for (int i = 0; i < texts; i++) free = min(free, clear(p, quiet[i]));
   if (body > 0.) {
-    float plain = 1., end = smoothstep(0., 26., min(p.y, size.y - p.y)), flash = charge * exp(-bolt / 80.);
+    float end = smoothstep(0., 26., min(p.y, size.y - p.y)), flash = charge * exp(-bolt / 80.);
     float off = length(way), wide = off + max(-d, 0.), px = 2.6 * aa / max(wide, 1.);
-    for (int i = 0; i < texts; i++) plain = min(plain, clear(p, quiet[i]));
     // the skin is never quite even
     way /= max(wide, 1e-3);
     float round_ = min(length(way), .999), rim = 1. - sqrt(1. - round_ * round_);
-    way *= plain;
+    way *= free.x;
     vec2 k = p * .019 + vec2(time * .1, -time * .07);
     float n0 = noise(k), m = noise(k * 2.6 + 40.), e = .5;
     vec2 bump = vec2(noise(k + vec2(e, 0.)) - n0, noise(k + vec2(0., e)) - n0) * .7
               + vec2(noise(k * 2.6 + vec2(40. + e, 40.)) - m, noise(k * 2.6 + vec2(40., 40. + e)) - m) * .22;
-    vec2 t = way + bump * smoothstep(3., 46., wide) * (1. - .55 * smoothstep(70., 170., wide)) * plain;
+    vec2 t = way + bump * smoothstep(3., 46., wide) * (1. - .95 * smoothstep(30., 80., wide)) * free.x;
     float tt = min(dot(t, t), .998);
     vec3 n = vec3(t * sqrt(tt / max(dot(t, t), 1e-4)), sqrt(1. - tt)), r = vec3(2. * n.z * n.xy, 2. * n.z * n.z - 1.);
     float edge = 1. - n.z, side = dot(n.xy, vec2(.62, .5)) + .1;
@@ -120,19 +120,17 @@ void main() {
     float strip = lamp(r, tube, up, vec2(.055, .9), .03 + px) + lamp(r, normalize(tube + vec3(0., 0., .34)), up, vec2(.03, .7), .03 + px) * .45;
     vec3 light = vec3(.96, .94, 1.) * window + VIOLET * halo * .2;
     light += mix(VIOLET, LILAC, .3) * strip;
-    light += VIOLET * (pow(rim, 3.4) * (.9 + .8 * smoothstep(-.3, .7, side)) * mix(.6, 1., plain) + edge * edge * .07);
+    light += VIOLET * (pow(rim, 3.4) * (.9 + .8 * smoothstep(-.3, .7, side)) + edge * edge * .07);
     light += LILAC * flash * (.05 + 1.5 * edge * edge + .8 * halo);
-    // the light inside
-    float vein = pow(1. - abs(2. * noise(p * .034 + vec2(time * .5, 3.)) - 1.), 9.), glow = pulse.z * exp(-dot(p - pulse.xy, p - pulse.xy) / 4200.);
-    col = body * end * (light + (VIOLET * .5 + LILAC * vein * 1.2) * glow * mix(.3, 1., plain));
+    col = body * end * free.y * light;
   }
   // the flash itself only adds light
-  col += mix(VIOLET, vec3(1.), smoothstep(.1, .7, charge)) * core + charge * (mix(VIOLET, LILAC, .5) * halo_ * .8 + VIOLET * exp(-bolt / 38.) * .4);
+  col += (mix(VIOLET, vec3(1.), smoothstep(.1, .7, charge)) * core + charge * (mix(VIOLET, LILAC, .5) * halo_ * .8 + VIOLET * exp(-bolt / 38.) * .4)) * mix(.25, 1., free.y);
   // almost black is black: an OLED pixel that is nearly off smears when it moves
   color = vec4(clamp((col - .022) * 1.0225, 0., 1.), body);
 }`;
 
-  static #UNIFORMS = ["size", "look", "scale", "time", "count", "seg", "rad", "box", "texts", "quiet", "flood", "roof", "sparks", "spark", "power", "charge", "pulse"];
+  static #UNIFORMS = ["size", "look", "scale", "time", "count", "seg", "rad", "box", "texts", "quiet", "flood", "roof", "sparks", "spark", "power", "charge"];
 
   /** `changed` is called when it can draw (`alive`) or cannot (`dead`): at the start, and when the graphics card takes the
    * picture away or gives it back. */
@@ -192,7 +190,7 @@ void main() {
   }
 
   /** Tile by tile, each with only the limbs near it: most of the page costs nothing. */
-  draw({ limbs, box = [-9e3, -9e3, 0, 0], quiet = [], flood = 9e3, roof = -9e3, time = 0, look = [0, 0], sparks = [], charge = 0, pulse = [0, 0, 0] }) {
+  draw({ limbs, box = [-9e3, -9e3, 0, 0], quiet = [], flood = 9e3, roof = -9e3, time = 0, look = [0, 0], sparks = [], charge = 0 }) {
     const { gl, u, W, H } = this;
     if (!this.alive || !W) return;
     const s = this.canvas.width / W, near = Ink.REACH;
@@ -208,7 +206,6 @@ void main() {
     gl.uniform4fv(u.box, box);
     gl.uniform1f(u.flood, flood);
     gl.uniform1f(u.roof, roof);
-    gl.uniform3fv(u.pulse, pulse);
     const flash = charge > .01 ? sparks.slice(0, Ink.SPARKS) : [];
     gl.uniform1i(u.sparks, flash.length);
     gl.uniform1f(u.charge, flash.length ? charge : 0);
@@ -224,7 +221,7 @@ void main() {
       }
       const [bx, by, bw, bh] = box, noted = !apart(bx - bw - near, by - bh - near, bx + bw + near, by + bh + near, x, y, r, b);
       if (!n && !noted && b < flood - near && y > roof + near && !flash.some(f => !away(f, 120))) continue;
-      const said = quiet.filter(q => !apart(q.l - 74, q.t - 42, q.r + 74, q.b + 42, x, y, r, b)) // as far as `clear` reaches
+      const said = quiet.filter(q => !apart(q.l - 44, q.t - 44, q.r + 44, q.b + 44, x, y, r, b)) // as far as `clear` reaches
         .slice(0, Ink.TEXTS);
       gl.uniform1i(u.texts, said.length);
       if (said.length) gl.uniform4fv(u.quiet, said.flatMap(q => [q.l, q.t, q.r, q.b]));
@@ -260,8 +257,8 @@ void main() {
     const main = split(a, b, 4, wild * 1.6).map(p => [...p, 1]), out = [];
     main.forEach((p, i) => {
       out.push(p);
-      if (![3, 7, 11].includes(i)) return;
-      const [x, y] = [p[2], p[3]], turn = (i % 2 ? .75 : -.75) * (Math.random() < .5 ? 1 : -1), long = .24 + Math.random() * .16, dx = (b[0] - a[0]) * long, dy = (b[1] - a[1]) * long;
+      if (![5, 10].includes(i)) return; // two side branches, short enough to belong to it
+      const [x, y] = [p[2], p[3]], turn = (i % 2 ? .75 : -.75) * (Math.random() < .5 ? 1 : -1), long = .14 + Math.random() * .1, dx = (b[0] - a[0]) * long, dy = (b[1] - a[1]) * long;
       split([x, y], [x + dx * Math.cos(turn) - dy * Math.sin(turn), y + dx * Math.sin(turn) + dy * Math.cos(turn)], 2, wild * 2).forEach((q, k) => out.push([...q, .62 - k * .13]));
     });
     return out;

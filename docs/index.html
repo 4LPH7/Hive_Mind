@@ -14,7 +14,7 @@
 <a class="skip" href="#main">Skip to content</a>
 <header class="hero">
   <canvas id="creature" aria-hidden="true"></canvas>
-  <nav aria-label="Main"><span class="name">Hive Mind</span><a href="#install">Install</a><a href="#doubt">Rules</a><a href="playground/">Playground</a><a href="https://github.com/4LPH7/Hive_Mind">GitHub</a></nav>
+  <nav aria-label="Main"><span class="name">Hive Mind</span><a href="#install">Install</a><a href="#doubt">Doubt</a><a href="playground/">Playground</a><a href="https://github.com/4LPH7/Hive_Mind">GitHub</a></nav>
   <h1><span>Codex already knows what Claude learned</span></h1>
   <div class="pitch">
     <p>Hive Mind gives your coding agents one shared memory: plain notes in a folder on your PC. Each agent reads it first and adds what it finds out.</p>
@@ -22,7 +22,7 @@
     <p class="small">6&nbsp;MB. No account, no administrator rights.</p>
   </div>
   <fieldset class="hosts" id="hosts">
-    <legend>Open any agent</legend>
+    <legend>Pick an agent</legend>
     <label><input type="radio" name="host" value="claude"><span>Claude Code</span></label>
     <label><input type="radio" name="host" value="codex" checked><span>Codex</span></label>
     <label><input type="radio" name="host" value="antigravity"><span>Antigravity</span></label>
@@ -33,6 +33,7 @@
   <figure class="carry">
     <figcaption aria-live="polite"><span id="who">Codex</span> gets this before it starts</figcaption>
     <pre>DEAD_END src/pool.rs (claude, w=1.00): A bigger connection pool does not stop the login timeout. auth.rs keeps the lock while it sends the mail.</pre>
+    <p class="small">A dead end that Claude Code hit today. It still counts in full.</p>
   </figure>
 </header>
 
@@ -40,7 +41,7 @@
 <section class="folder" aria-labelledby="folder-title">
   <div class="say">
     <h2 id="folder-title">The memory is a folder you own</h2>
-    <p>Every note is a Markdown file. Read it in Obsidian or any editor, keep it in git, and delete what is wrong. Through Hive, agents can leave a proposal in the inbox. They cannot change or delete a note.</p>
+    <p>Every note is a Markdown file. Read it in Obsidian or any editor, keep it in git, and delete what is wrong. Through Hive, an agent leaves what it finds out as a proposal in the inbox, and you decide where to file it. It cannot change or delete a note.</p>
     <p>Hive itself never goes online. Your agent does: it sends what it reads to its model, as it does with your code.</p>
   </div>
   <pre class="tree" role="group" aria-label="The folders of a vault, with four notes to open">vault
@@ -110,14 +111,14 @@ One backup to keep. Moving to a second server needs a new decision.</pre>
   </div>
   <div class="say">
     <h2 id="doubt-title">It doubts what agents tell it</h2>
-    <p>A dead end loses half its weight every day. After three days no agent sees it any more, so an old warning cannot block a fix that works by now.</p>
+    <p>When something fails, an agent leaves a warning: a dead end. It counts half as much every day, and after three days no agent sees it any more. So an old warning cannot block a fix that works by now.</p>
   </div>
   <div class="backing">
     <h3>A lesson needs backing from other sessions</h3>
     <p>The first agent to write it down proves nothing yet. This is what Hive shows for one lesson, session by session.</p>
     <p><a href="playground/">Try both rules yourself</a></p>
     <div class="proof">
-      <pre>Never send mail while `auth.rs` holds the session lock: queue it and send it after the lock is gone.</pre>
+      <pre>Never send mail while auth.rs holds the session lock: queue it and send it after the lock is gone.</pre>
       <dl>
         <div><dt>Claude Code writes it down</dt><dd><code>UNVERIFIED</code></dd></div>
         <div><dt>Codex finds the same</dt><dd><code>UNVERIFIED</code></dd></div>
@@ -140,10 +141,10 @@ One backup to keep. Moving to a second server needs a new decision.</pre>
   </div>
   <form id="builder">
     <h3>Or build one command</h3>
-    <p>For PowerShell, with Node.js installed. An empty field keeps your current setting or the default.</p>
-    <label>Install folder<input type="text" name="install-dir" placeholder="~\.local\share\hive\bin" spellcheck="false" autocomplete="off" aria-describedby="wrong-1"></label><p class="wrong" id="wrong-1"></p>
-    <label>Notes folder<input type="text" name="vault" placeholder="~\Documents\Vault" spellcheck="false" autocomplete="off" aria-describedby="wrong-2"></label><p class="wrong" id="wrong-2"></p>
-    <label>Projects folder<input type="text" name="projects" placeholder="~\Projects" spellcheck="false" autocomplete="off" aria-describedby="wrong-3"></label><p class="wrong" id="wrong-3"></p>
+    <p>For PowerShell, with Node.js installed. An empty field keeps your current setting or the folder shown in it.</p>
+    <label>Install folder<input type="text" name="install-dir" placeholder="C:\Users\you\.local\share\hive\bin" spellcheck="false" autocomplete="off" aria-describedby="wrong-1"></label><p class="wrong" id="wrong-1"></p>
+    <label>Notes folder<input type="text" name="vault" placeholder="C:\Users\you\Documents\Vault" spellcheck="false" autocomplete="off" aria-describedby="wrong-2"></label><p class="wrong" id="wrong-2"></p>
+    <label>Projects folder<input type="text" name="projects" placeholder="C:\Users\you\Projects" spellcheck="false" autocomplete="off" aria-describedby="wrong-3"></label><p class="wrong" id="wrong-3"></p>
     <fieldset><legend>Write a guide for these agents</legend><div class="picks" id="clients"></div></fieldset>
     <label class="tick"><input type="checkbox" id="demo"><span>Add a demo note</span></label>
     <pre id="command" role="group" tabindex="0" aria-label="Your install command"></pre>
@@ -157,9 +158,9 @@ One backup to keep. Moving to a second server needs a new decision.</pre>
 <footer>
   <h2>What it cannot do</h2>
   <ul>
-    <li>Run on Linux or macOS out of the box. The code builds there, and <a href="https://github.com/4LPH7/Hive_Mind/blob/main/docs/setup.md#linux-and-macos">contributors are welcome</a>.</li>
-    <li>Stop a program that runs with your rights, or a model that follows a planted instruction anyway.</li>
-    <li>Recognise every secret. Keep keys out of your notes.</li>
+    <li>It has no downloads for Linux or macOS. The code builds there, and <a href="https://github.com/4LPH7/Hive_Mind/blob/main/docs/setup.md#linux-and-macos">contributors are welcome</a>.</li>
+    <li>It cannot stop a program that runs with your rights, or a model that follows a planted instruction anyway.</li>
+    <li>It cannot recognise every secret, so keep keys out of your notes.</li>
   </ul>
   <nav aria-label="More"><a href="https://github.com/4LPH7/Hive_Mind/blob/main/docs/setup.md">Setup guide</a><a href="https://github.com/4LPH7/Hive_Mind/blob/main/docs/commands.md">Tools and commands</a><a href="https://github.com/4LPH7/Hive_Mind/blob/main/SECURITY.md">Security</a><a href="https://github.com/4LPH7/Hive_Mind/releases">Releases</a><a href="https://github.com/4LPH7/Hive_Mind/blob/main/docs/setup.md#uninstall">Uninstall</a><a href="https://github.com/4LPH7/Hive_Mind">GitHub</a></nav>
   <p>Hive Mind is an independent, source-available project. It is not affiliated with or endorsed by Anthropic, OpenAI, Google, Microsoft, Anysphere, Zed Industries or Obsidian. Product names belong to their owners.</p>
@@ -187,7 +188,9 @@ function update(){
  const agents=new FormData(builder).getAll('agent');
  if(agents.length)args.push('--agents',agents.join(','));
  if(byId('demo').checked)args.push('--demo');
- command.textContent='npx --yes https://github.com/4LPH7/Hive_Mind/releases/download/v3.0.0/hive-setup.tgz'+(args.length?' install '+args.join(' '):'');
+ const text='npx --yes https://github.com/4LPH7/Hive_Mind/releases/download/v3.0.0/hive-setup.tgz'+(args.length?' install '+args.join(' '):'');
+ // a line may end after a slash, never inside a name
+ command.replaceChildren(...text.split(/(?<=[\\/])/).flatMap((part,i)=>i?[document.createElement('wbr'),part]:[part]));
 }
 // the files in the tree open in the sheet beside it
 const sheets=byId('sheets');
