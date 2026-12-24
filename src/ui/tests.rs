@@ -148,9 +148,9 @@ fn test_the_page_keeps_to_its_own_policy() {
     }
     let js = concat!(
         include_str!("assets/app.js"),
-        include_str!("assets/creature.js"),
+        include_str!("assets/scene.js"),
         include_str!("assets/setup.js"),
-        include_str!("../../docs/ink.js")
+        include_str!("../../docs/glass.js")
     );
     for word in [
         "innerHTML",

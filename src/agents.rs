@@ -123,9 +123,9 @@ pub fn how(home: &Path, id: &str) -> How {
     }
 }
 
-/// `installed` as it stands in settings: forward slashes, in quotes.
+/// `program` as it stands in settings: forward slashes, in quotes.
 fn quoted(home: &Path) -> String {
-    Value::from(installed(home).display().to_string().replace('\\', "/")).to_string()
+    Value::from(program(home).display().to_string().replace('\\', "/")).to_string()
 }
 
 pub fn detect_all(seen: &BTreeMap<String, String>) -> Vec<AgentState> {
@@ -169,18 +169,19 @@ pub fn others() -> Vec<Other> {
         .collect()
 }
 
-/// The program agents should start: the installed one, and this one only when none is. A copy that was started from
-/// Downloads would be gone after a clean-up.
-pub fn installed(home: &Path) -> PathBuf {
+/// The installed program, the only one that may go into settings: a copy in Downloads lies beside files from anywhere, and is
+/// gone after a clean-up.
+pub fn installed(home: &Path) -> Option<PathBuf> {
     let share = home.join(".local").join("share").join("hive");
-    let folder = std::fs::read_to_string(share.join("install-dir.txt"));
-    let folder = folder.map_or_else(|_| share.join("bin"), PathBuf::from);
+    let folder = crate::install::recorded(&share.join("install-dir.txt"));
+    let folder = folder.unwrap_or_else(|| share.join("bin"));
     let program = folder.join(format!("hive{}", std::env::consts::EXE_SUFFIX));
-    if program.is_file() {
-        program
-    } else {
-        std::env::current_exe().unwrap_or_default()
-    }
+    program.is_file().then_some(program)
+}
+
+/// The same to show it, and this program when none is installed.
+pub fn program(home: &Path) -> PathBuf {
+    installed(home).unwrap_or_else(|| std::env::current_exe().unwrap_or_default())
 }
 
 /// Claude Code's own command. Never one that lies beside hive: a download folder can hold anything.
@@ -190,14 +191,10 @@ pub fn claude_program(home: &Path) -> Option<PathBuf> {
     } else {
         &["claude"]
     };
-    let own = [std::env::current_exe().unwrap_or_default(), installed(home)];
-    let path = std::env::var_os("PATH").unwrap_or_default();
     let usual = [".local/bin", "AppData/Roaming/npm"].map(|d| home.join(d));
-    std::env::split_paths(&path)
-        .chain(usual)
-        .filter(|dir| dir.is_absolute() && own.iter().all(|p| p.parent() != Some(dir)))
-        .flat_map(|dir| names.iter().map(move |name| dir.join(name)))
-        .find(|p| p.is_file())
+    let program = program(home);
+    let own: Vec<&Path> = program.parent().into_iter().collect();
+    crate::programs::find(names, &usual, &own)
 }
 
 fn link(file: &Path, folder: &Path) -> Link {

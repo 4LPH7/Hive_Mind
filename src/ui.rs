@@ -69,21 +69,16 @@ const JS: &str = "text/javascript; charset=utf-8";
 const SVG: &str = "image/svg+xml";
 const WOFF: &str = "font/woff";
 const TEXT: &str = "text/plain; charset=utf-8";
-/// The page. It shares the liquid and the fonts with the website.
-const FILES: [(&str, &str, &[u8]); 13] = [
+/// The page. It shares the glass and the fonts with the website.
+const FILES: [(&str, &str, &[u8]); 12] = [
     ("/", HTML, include_bytes!("ui/assets/index.html")),
     ("/app.css", CSS, include_bytes!("ui/assets/app.css")),
-    ("/ink.js", JS, include_bytes!("../docs/ink.js")),
-    ("/creature.js", JS, include_bytes!("ui/assets/creature.js")),
+    ("/glass.js", JS, include_bytes!("../docs/glass.js")),
+    ("/scene.js", JS, include_bytes!("ui/assets/scene.js")),
     ("/setup.js", JS, include_bytes!("ui/assets/setup.js")),
     ("/app.js", JS, include_bytes!("ui/assets/app.js")),
     ("/icon.svg", SVG, include_bytes!("../docs/favicon.svg")),
     ("/down.svg", SVG, include_bytes!("ui/assets/down.svg")),
-    (
-        "/erica-one.woff",
-        WOFF,
-        include_bytes!("../docs/fonts/erica-one.woff"),
-    ),
     (
         "/national-park.woff",
         WOFF,
@@ -94,11 +89,11 @@ const FILES: [(&str, &str, &[u8]); 13] = [
         WOFF,
         include_bytes!("../docs/fonts/national-park-bold.woff"),
     ),
-    // the license of a font travels with it
+    // the licenses travel with what they are for
     (
-        "/erica-one.txt",
+        "/licenses.txt",
         TEXT,
-        include_bytes!("../docs/fonts/EricaOne-OFL.txt"),
+        include_bytes!("../docs/licenses.txt"),
     ),
     (
         "/national-park.txt",
@@ -177,7 +172,7 @@ impl App {
             }
             ("POST", "/api/setup") => {
                 let _one = lock(&self.work);
-                answered(set_up(wish).map(|next| serde_json::json!({ "next": next })))
+                answered(set_up(self.folders(wish)).map(|next| serde_json::json!({ "next": next })))
             }
             ("POST", "/api/calm") => answered(
                 home::keep_calm(wish.calm).map(|()| serde_json::json!({ "calm": wish.calm })),
@@ -206,6 +201,18 @@ impl App {
         }
         let idx = slot.as_mut().expect("opened above");
         Response::json(200, &home::view(&self.cfg, idx))
+    }
+
+    /// Without a choice on the page, the folders of this run stay: it can have been started with `--vault`.
+    fn folders(&self, wish: Wish) -> Wish {
+        if wish.vault.is_some() || !matches!(self.vault, Vault::Fine) {
+            return wish;
+        }
+        Wish {
+            vault: Some(self.cfg.vault.clone()),
+            projects: Some(self.cfg.projects.clone()),
+            ..wish
+        }
     }
 
     /// A folder or file that the page names by its role. It can never send a path of its own.

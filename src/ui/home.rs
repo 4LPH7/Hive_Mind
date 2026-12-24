@@ -55,6 +55,8 @@ pub struct Folders {
     pub program: String,
     /// This is that program, not a copy in Downloads or a newer one that is not installed yet.
     pub installed: bool,
+    /// Some version is installed, so agents can be connected.
+    pub ready: bool,
     /// The config file in use, empty when there is none.
     pub config: String,
 }
@@ -89,7 +91,8 @@ pub fn before_setup() -> Home {
 }
 
 fn folders(cfg: &HiveConfig) -> Folders {
-    let program = agents::installed(&agents::home());
+    let ready = agents::installed(&agents::home()).is_some();
+    let program = agents::program(&agents::home());
     let same = |a: &std::path::Path, b: &std::path::Path| {
         a == b
             || a.canonicalize()
@@ -102,6 +105,7 @@ fn folders(cfg: &HiveConfig) -> Folders {
     Folders {
         projects: cfg.projects.display().to_string(),
         installed: same(&here, &place),
+        ready,
         program: program.display().to_string(),
         config: config.map(|p| p.display().to_string()).unwrap_or_default(),
     }

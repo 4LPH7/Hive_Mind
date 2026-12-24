@@ -17,7 +17,10 @@ use std::time::Duration;
 type Entry<'a> = Option<&'a str>;
 
 pub fn connect(home: &Path, id: &str) -> Result<(), String> {
-    let program = agents::installed(home).display().to_string();
+    let program = agents::installed(home).ok_or(
+        "Install Hive first. Otherwise the agent would start a file in your download folder.",
+    )?;
+    let program = program.display().to_string();
     change(home, id, Some(&program.replace('\\', "/")))
 }
 
@@ -65,7 +68,13 @@ fn with_file(home: &Path, id: &str, file: &Path, entry: Entry, link: Link) -> Re
     } else {
         edit_json(&text, entry, link)?
     };
-    keep(home, id, &file, old.as_deref(), new.as_bytes())?;
+    keep(
+        home,
+        id,
+        &file,
+        old.is_some().then_some(text),
+        new.as_bytes(),
+    )?;
     write(&file, old.as_deref(), new.as_bytes())
 }
 
@@ -187,7 +196,17 @@ fn with_command(home: &Path, file: &Path, entry: Entry) -> Result<(), String> {
     let text = text.unwrap_or_default();
     let all: Value = serde_json::from_str(text.trim_start_matches('\u{feff}')).unwrap_or_default();
     let old = all.pointer("/mcpServers/hive").cloned();
-    if old.is_some() {
+    if let Some(old) = &old {
+        // such values can be keys, and a command line is no place for them: other programs and logs can read it
+        if entry.is_some() && has_more(old) {
+            return Err(unchanged(
+                "The hive entry of Claude Code has values of its own, such as env, and Hive cannot move them safely. \
+                 Change only its command, in ~/.claude.json."
+                    .into(),
+            ));
+        }
+        let copy = shelf(home).join("claude.entry.json");
+        put(&copy, old.to_string().as_bytes()).map_err(unchanged)?;
         let remove = ["mcp", "remove", "--scope", "user", "hive"];
         run(home, &claude, &remove).map_err(unchanged)?;
     }
@@ -208,9 +227,18 @@ fn with_command(home: &Path, file: &Path, entry: Entry) -> Result<(), String> {
     match run(home, &claude, &back) {
         Ok(()) => Err(format!("{why} The entry it had is back.")),
         Err(_) => Err(format!(
-            "{why} The old entry is gone too: connect Claude Code again."
+            "{why} The old entry is gone too. A copy is in ~/.local/state/hive/backups/claude.entry.json."
         )),
     }
+}
+
+/// More than how to start the program.
+fn has_more(entry: &Value) -> bool {
+    let empty = |v: &Value| v.is_null() || v.as_object().is_some_and(|o| o.is_empty());
+    let known = |k: &str| matches!(k, "type" | "command" | "args");
+    entry
+        .as_object()
+        .is_some_and(|e| e.iter().any(|(k, v)| !known(k) && !empty(v)))
 }
 
 fn run(home: &Path, program: &Path, args: &[&str]) -> Result<(), String> {
@@ -262,6 +290,9 @@ fn write(file: &Path, old: Option<&[u8]>, new: &[u8]) -> Result<(), String> {
     let part = folder.join(format!(".{name}.hive-{}", std::process::id()));
     let done = (|| {
         let mut out = fs::File::create_new(&part).map_err(say)?;
+        #[cfg(unix)]
+        out.set_permissions(std::os::unix::fs::PermissionsExt::from_mode(0o600))
+            .map_err(say)?;
         out.write_all(new)
             .and_then(|()| out.sync_all())
             .map_err(say)?;
@@ -272,12 +303,52 @@ fn write(file: &Path, old: Option<&[u8]>, new: &[u8]) -> Result<(), String> {
         if read(file)?.as_deref() != old {
             return Err("The file changed in the meantime. Look again, then retry.".into());
         }
-        fs::rename(&part, file).map_err(say)
+        swap(&part, file).map_err(say)
     })();
     if done.is_err() {
         let _ = fs::remove_file(&part);
     }
     done
+}
+
+/// Whatever is there, whole or not at all.
+fn put(file: &Path, new: &[u8]) -> Result<(), String> {
+    write(file, read(file)?.as_deref(), new)
+}
+
+/// `part` becomes `file`. Windows gives a renamed file the access rights of its folder, so there it takes over the place
+/// and the rights of the old one: somebody may have closed it to other users of the PC.
+#[cfg(windows)]
+fn swap(part: &Path, file: &Path) -> io::Result<()> {
+    use std::os::windows::ffi::OsStrExt;
+    #[link(name = "kernel32")]
+    extern "system" {
+        fn ReplaceFileW(
+            file: *const u16,
+            part: *const u16,
+            backup: *const u16,
+            flags: u32,
+            _: *const u16,
+            _: *const u16,
+        ) -> i32;
+    }
+    if !file.exists() {
+        return fs::rename(part, file);
+    }
+    let wide = |p: &Path| -> Vec<u16> { p.as_os_str().encode_wide().chain([0]).collect() };
+    let (to, from) = (wide(file), wide(part));
+    let null = std::ptr::null;
+    // SAFETY: both names end with a zero and live until the call returns; the other pointers may be null.
+    let done = unsafe { ReplaceFileW(to.as_ptr(), from.as_ptr(), null(), 0, null(), null()) };
+    if done == 0 {
+        return Err(io::Error::last_os_error());
+    }
+    Ok(())
+}
+
+#[cfg(not(windows))]
+fn swap(part: &Path, file: &Path) -> io::Result<()> {
+    fs::rename(part, file)
 }
 
 // ---------------------------------------------------------------- undo: only the last change of each agent
@@ -287,8 +358,8 @@ struct Kept {
     file: PathBuf,
     /// sha256 of what hive wrote. A file that is anything else by now belongs to somebody's later work.
     after: String,
-    /// There was a file before.
-    existed: bool,
+    /// The file as it was, in the same record, so that the two always belong together. None: there was none.
+    before: Option<String>,
 }
 
 /// Settings of agents can hold keys, so the copy stays in the user's own folder, never in the vault.
@@ -296,21 +367,15 @@ fn shelf(home: &Path) -> PathBuf {
     home.join(".local/state/hive/backups")
 }
 
-fn keep(home: &Path, id: &str, file: &Path, old: Option<&[u8]>, new: &[u8]) -> Result<(), String> {
-    let say = |e: io::Error| format!("No copy of the file could be kept: {e}.");
-    let shelf = shelf(home);
-    fs::create_dir_all(&shelf).map_err(say)?;
+fn keep(home: &Path, id: &str, file: &Path, old: Option<String>, new: &[u8]) -> Result<(), String> {
     let kept = Kept {
         file: file.into(),
         after: sha256(new),
-        existed: old.is_some(),
+        before: old,
     };
-    let copy = shelf.join(format!("{id}.before"));
-    fs::write(&copy, old.unwrap_or_default()).map_err(say)?;
-    #[cfg(unix)]
-    fs::set_permissions(&copy, std::os::unix::fs::PermissionsExt::from_mode(0o600)).map_err(say)?;
     let record = serde_json::to_vec(&kept).map_err(|e| e.to_string())?;
-    fs::write(shelf.join(format!("{id}.json")), record).map_err(say)
+    put(&shelf(home).join(format!("{id}.json")), &record)
+        .map_err(|e| format!("No copy of the file could be kept: {e}"))
 }
 
 fn kept(home: &Path, id: &str) -> Option<(Kept, Vec<u8>)> {
@@ -323,26 +388,20 @@ fn kept(home: &Path, id: &str) -> Option<(Kept, Vec<u8>)> {
 /// The state that `undo` brings back. None: there is nothing to undo any more.
 pub fn undo_leads_to(home: &Path, id: &str) -> Option<Link> {
     let (kept, _) = kept(home, id)?;
-    if !kept.existed {
+    let Some(old) = kept.before else {
         return Some(Link::Off);
-    }
-    let old = fs::read_to_string(shelf(home).join(format!("{id}.before"))).ok()?;
+    };
     Some(agents::link_in(&old, &kept.file))
 }
 
 pub fn undo(home: &Path, id: &str) -> Result<(), String> {
     let (kept, now) =
         kept(home, id).ok_or("The file changed since then, so Hive does not touch it.")?;
-    let copy = shelf(home).join(format!("{id}.before"));
-    if kept.existed {
-        let old = fs::read(&copy).map_err(|e| format!("The copy cannot be read: {e}."))?;
-        write(&kept.file, Some(&now), &old)?;
-    } else {
-        fs::remove_file(&kept.file).map_err(|e| e.to_string())?;
+    match kept.before {
+        Some(old) => write(&kept.file, Some(&now), old.as_bytes())?,
+        None => fs::remove_file(&kept.file).map_err(|e| e.to_string())?,
     }
-    for name in [format!("{id}.json"), format!("{id}.before")] {
-        let _ = fs::remove_file(shelf(home).join(name));
-    }
+    let _ = fs::remove_file(shelf(home).join(format!("{id}.json")));
     Ok(())
 }
 

@@ -188,7 +188,7 @@ pub fn pre_commit(cfg: HiveConfig) -> Done {
         return Ok(());
     }
     println!("=== [2/2] Running Rust test suite ===");
-    let status = std::process::Command::new("cargo")
+    let status = ai_hive::programs::command("cargo")
         .args(["test", "--quiet"])
         .status();
     // ADR 0011: a real test run in a Rust repo is this session's outcome signal

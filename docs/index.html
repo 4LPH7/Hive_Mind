@@ -7,21 +7,22 @@
 <meta name="description" content="Claude Code, Codex, Antigravity, Cursor and other coding agents share one memory: plain Markdown notes in a folder on your Windows PC.">
 <meta name="theme-color" content="#000000">
 <link rel="icon" href="favicon.svg">
-<link rel="preload" href="fonts/erica-one.woff" as="font" type="font/woff" crossorigin>
+<link rel="preload" href="fonts/national-park-bold.woff" as="font" type="font/woff" crossorigin>
 <link rel="stylesheet" href="site.css">
 </head>
 <body>
 <a class="skip" href="#main">Skip to content</a>
-<header class="hero">
-  <canvas id="creature" aria-hidden="true"></canvas>
-  <nav aria-label="Main"><span class="name">Hive Mind</span><a href="#install">Install</a><a href="#doubt">Doubt</a><a href="playground/">Playground</a><a href="https://github.com/4LPH7/Hive_Mind">GitHub</a></nav>
-  <h1><span>Codex already knows what Claude learned</span></h1>
+<nav class="bar" aria-label="Main"><a class="name" href="#top">Hive Mind</a><a href="#install">Install</a><a href="#doubt">Doubt</a><a href="playground/">Playground</a><a href="https://github.com/4LPH7/Hive_Mind">GitHub</a></nav>
+<header class="hero" id="top">
+  <canvas data-scene="hero" aria-hidden="true"></canvas>
+  <h1 aria-label="Codex already knows what Claude learned"><span>Codex</span> <span>already</span> <span>knows</span> <span>what</span> <span>Claude</span> <span>learned</span></h1>
   <div class="pitch">
     <p>Hive Mind gives your coding agents one shared memory: plain notes in a folder on your PC. Each agent reads it first and adds what it finds out.</p>
-    <a class="get" href="https://github.com/4LPH7/Hive_Mind/releases/download/v3.0.0/hive-3.0.0-x86_64-pc-windows-msvc.exe">Download for Windows</a>
+    <a class="act" data-glass="main" href="https://github.com/4LPH7/Hive_Mind/releases/download/v3.0.0/hive-3.0.0-x86_64-pc-windows-msvc.exe">Download for Windows</a>
     <p class="small">6&nbsp;MB. No account, no administrator rights.</p>
   </div>
-  <fieldset class="hosts" id="hosts">
+  <div class="pick" data-glass="panel">
+  <fieldset class="hosts" id="hosts" data-lens>
     <legend>Pick an agent</legend>
     <label><input type="radio" name="host" value="claude"><span>Claude Code</span></label>
     <label><input type="radio" name="host" value="codex" checked><span>Codex</span></label>
@@ -30,21 +31,23 @@
     <label><input type="radio" name="host" value="vscode"><span>VS Code</span></label>
     <label><input type="radio" name="host" value="zed"><span>Zed</span></label>
   </fieldset>
-  <figure class="carry">
+  <figure>
     <figcaption aria-live="polite"><span id="who">Codex</span> gets this before it starts</figcaption>
     <pre>DEAD_END src/pool.rs (claude, w=1.00): A bigger connection pool does not stop the login timeout. auth.rs keeps the lock while it sends the mail.</pre>
     <p class="small">A dead end that Claude Code hit today. It still counts in full.</p>
   </figure>
+  </div>
 </header>
 
 <main id="main">
 <section class="folder" aria-labelledby="folder-title">
+  <canvas data-scene="folder" aria-hidden="true"></canvas>
   <div class="say">
     <h2 id="folder-title">The memory is a folder you own</h2>
     <p>Every note is a Markdown file. Read it in Obsidian or any editor, keep it in git, and delete what is wrong. Through Hive, an agent leaves what it finds out as a proposal in the inbox, and you decide where to file it. It cannot change or delete a note.</p>
     <p>Hive itself never goes online. Your agent does: it sends what it reads to its model, as it does with your code.</p>
   </div>
-  <pre class="tree" role="group" aria-label="The folders of a vault, with four notes to open">vault
+  <pre class="tree" data-lens role="group" aria-label="The folders of a vault, with four notes to open">vault
   _meta
   inbox
   journal
@@ -56,7 +59,7 @@
       adrs
         <b data-note="adr">0001-postgres.md</b></pre>
   <figure class="paper">
-    <div id="sheets"><pre class="open" data-note="memory"># shop - project memory
+    <div id="sheets" data-glass="panel"><pre class="open" data-note="memory"># shop - project memory
 
 ## What it is
 Web shop for a bike store. Rust API, Postgres, one server.
@@ -100,35 +103,34 @@ One backup to keep. Moving to a second server needs a new decision.</pre>
 </section>
 
 <section class="doubt" id="doubt" aria-labelledby="doubt-title">
-  <div class="fade">
-    <canvas aria-hidden="true"></canvas>
-    <ol aria-label="How much a dead end still counts, by age">
-      <li data-weight="1" style="--w:1"><b>New</b> counts 1.00</li>
-      <li data-weight="0.5" style="--w:.5"><b>1 day old</b> counts 0.50</li>
-      <li data-weight="0.25" style="--w:.25"><b>2 days old</b> counts 0.25</li>
-      <li data-weight="0" style="--w:0"><b>3 days old</b> gone</li>
-    </ol>
-  </div>
+  <canvas data-scene="doubt" aria-hidden="true"></canvas>
   <div class="say">
     <h2 id="doubt-title">It doubts what agents tell it</h2>
     <p>When something fails, an agent leaves a warning: a dead end. It counts half as much every day, and after three days no agent sees it any more. So an old warning cannot block a fix that works by now.</p>
   </div>
-  <div class="backing">
+  <ol class="fade" aria-label="How much a dead end still counts, by age">
+    <li data-glass="row" data-from=".42" data-lit="1"><b>New</b> counts 1.00</li>
+    <li data-glass="row" data-from=".42" data-lit=".5"><b>1 day old</b> counts 0.50</li>
+    <li data-glass="row" data-from=".42" data-lit=".25"><b>2 days old</b> counts 0.25</li>
+    <li data-glass="row" data-from=".42" data-lit="0"><b>3 days old</b> gone</li>
+  </ol>
+  <div class="say">
     <h3>A lesson needs backing from other sessions</h3>
     <p>The first agent to write it down proves nothing yet. This is what Hive shows for one lesson, session by session.</p>
     <p><a href="playground/">Try both rules yourself</a></p>
-    <div class="proof">
-      <pre>Never send mail while auth.rs holds the session lock: queue it and send it after the lock is gone.</pre>
-      <dl>
-        <div><dt>Claude Code writes it down</dt><dd><code>UNVERIFIED</code></dd></div>
-        <div><dt>Codex finds the same</dt><dd><code>UNVERIFIED</code></dd></div>
-        <div><dt>Antigravity finds the same</dt><dd>The label is gone, and every agent sees it first.</dd></div>
-      </dl>
-    </div>
+  </div>
+  <div class="proof">
+    <pre>Never send mail while auth.rs holds the session lock: queue it and send it after the lock is gone.</pre>
+    <dl>
+      <div data-glass="row"><dt>Claude Code writes it down</dt><dd><code>UNVERIFIED</code></dd></div>
+      <div data-glass="row"><dt>Codex finds the same</dt><dd><code>UNVERIFIED</code></dd></div>
+      <div data-glass="row" data-lit="1" data-from=".62"><dt>Antigravity finds the same</dt><dd>The label is gone, and every agent sees it first.</dd></div>
+    </dl>
   </div>
 </section>
 
 <section class="install" id="install" aria-labelledby="install-title">
+  <canvas data-scene="install" aria-hidden="true"></canvas>
   <div class="steps">
     <h2 id="install-title">Install Hive Mind</h2>
     <ol>
@@ -136,10 +138,10 @@ One backup to keep. Moving to a second server needs a new decision.</pre>
       <li>Copy the entry Hive shows you into your agent’s settings.</li>
       <li>Restart the agent and ask it to call <code>hive_status</code>.</li>
     </ol>
-    <a class="get" href="https://github.com/4LPH7/Hive_Mind/releases/download/v3.0.0/hive-3.0.0-x86_64-pc-windows-msvc.exe">Download for Windows</a>
+    <a class="act" data-glass="main" href="https://github.com/4LPH7/Hive_Mind/releases/download/v3.0.0/hive-3.0.0-x86_64-pc-windows-msvc.exe">Download for Windows</a>
     <p>Windows may warn you, because the file has no Microsoft certificate. <a href="https://github.com/4LPH7/Hive_Mind/blob/main/docs/setup.md#verify-a-download">Check where it comes from</a> first. For help with one agent, see the <a href="https://github.com/4LPH7/Hive_Mind/blob/main/docs/setup.md#agent-profiles">setup guide</a>.</p>
   </div>
-  <form id="builder">
+  <form id="builder" data-glass="panel">
     <h3>Or build one command</h3>
     <p>For PowerShell, with Node.js installed. An empty field keeps your current setting or the folder shown in it.</p>
     <label>Install folder<input type="text" name="install-dir" placeholder="C:\Users\you\.local\share\hive\bin" spellcheck="false" autocomplete="off" aria-describedby="wrong-1"></label><p class="wrong" id="wrong-1"></p>
@@ -148,10 +150,9 @@ One backup to keep. Moving to a second server needs a new decision.</pre>
     <fieldset><legend>Write a guide for these agents</legend><div class="picks" id="clients"></div></fieldset>
     <label class="tick"><input type="checkbox" id="demo"><span>Add a demo note</span></label>
     <pre id="command" role="group" tabindex="0" aria-label="Your install command"></pre>
-    <button class="act quiet" type="button" id="copy">Copy command</button>
+    <button class="act" data-glass="quiet" type="button" id="copy">Copy command</button>
     <p id="feedback" role="status"></p>
   </form>
-  <canvas id="floor" aria-hidden="true"></canvas>
 </section>
 </main>
 
@@ -163,7 +164,7 @@ One backup to keep. Moving to a second server needs a new decision.</pre>
     <li>It cannot recognise every secret, so keep keys out of your notes.</li>
   </ul>
   <nav aria-label="More"><a href="https://github.com/4LPH7/Hive_Mind/blob/main/docs/setup.md">Setup guide</a><a href="https://github.com/4LPH7/Hive_Mind/blob/main/docs/commands.md">Tools and commands</a><a href="https://github.com/4LPH7/Hive_Mind/blob/main/SECURITY.md">Security</a><a href="https://github.com/4LPH7/Hive_Mind/releases">Releases</a><a href="https://github.com/4LPH7/Hive_Mind/blob/main/docs/setup.md#uninstall">Uninstall</a><a href="https://github.com/4LPH7/Hive_Mind">GitHub</a></nav>
-  <p>Hive Mind is an independent, source-available project. It is not affiliated with or endorsed by Anthropic, OpenAI, Google, Microsoft, Anysphere, Zed Industries or Obsidian. Product names belong to their owners.</p>
+  <p>Hive Mind is an independent, source-available project. It is not affiliated with or endorsed by Anthropic, OpenAI, Google, Microsoft, Anysphere, Zed Industries or Obsidian. Product names belong to their owners. <a href="licenses.txt">Licenses</a> of components on this page.</p>
 </footer>
 
 <script>
@@ -197,15 +198,16 @@ const sheets=byId('sheets');
 sheets.append(byId('notes').content);
 const files=[...document.querySelectorAll('.tree b')].map(b=>{const f=document.createElement('button');f.type='button';f.textContent=b.textContent;f.dataset.note=b.dataset.note;f.setAttribute('aria-controls','sheets');b.replaceWith(f);return f});
 function show(file){for(const f of files)f.setAttribute('aria-pressed',f===file);for(const pre of sheets.children)pre.classList.toggle('open',pre.dataset.note===file.dataset.note)}
-for(const f of files)f.onclick=()=>show(f);
+for(const f of files)f.onclick=()=>{show(f);scenes.folder.measure(true)};
 show(files.find(f=>f.dataset.note==='memory'));
 sheets.setAttribute('aria-live','polite');
 builder.oninput=update;
 builder.onsubmit=e=>e.preventDefault();
-copy.onclick=async()=>{try{await navigator.clipboard.writeText(command.textContent);feedback.textContent='Copied. Paste it into PowerShell.'}catch{feedback.textContent='Select the command and copy it yourself.'}};
+copy.onclick=async()=>{try{await navigator.clipboard.writeText(command.textContent);command.classList.add('swept');setTimeout(()=>command.classList.remove('swept'),1900);feedback.textContent='Copied. Paste it into PowerShell.'}catch{feedback.textContent='Select the command and copy it yourself.'}};
 update();
 </script>
-<script src="ink.js"></script>
-<script src="creature.js"></script>
+<script src="glass.js"></script>
+<script src="bar.js"></script>
+<script src="site.js"></script>
 </body>
 </html>

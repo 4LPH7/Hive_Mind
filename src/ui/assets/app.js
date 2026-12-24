@@ -55,8 +55,8 @@ function gate(title, ...text) {
   byId("gate").hidden = false;
   byId("gate-title").textContent = title;
   byId("gate-text").replaceChildren(...text);
-  Creature.busy();
-  Creature.pose(null);
+  Scene.busy();
+  Scene.pose(null);
 }
 const again = () => ["Open Hive Mind again from the Start menu, or run ", el("code", {}, "hive ui"), "."];
 const ended = () => gate("Hive is not running", ...again());
@@ -128,7 +128,7 @@ function agentList() {
   if (!list.some(a => a.id === chosen)) chosen = (data.agents.find(a => !HOLDS.includes(a.link)) ?? list[0]).id;
   const box = byId("hosts"), old = [...box.querySelectorAll("label")];
   if (old.length !== list.length || old.some((l, i) => l.dataset.id !== list[i].id)) {
-    box.replaceChildren(box.querySelector("legend"), ...list.map(a => el("label", { "data-id": a.id, "data-quiet": true },
+    box.replaceChildren(box.querySelector("legend"), ...list.map(a => el("label", { "data-id": a.id, "data-glass": "row", "data-from": ".5" },
       el("input", { type: "radio", name: "agent", value: a.id }), el("span", { class: "word" }, a.name), el("span", { class: "is" }))));
   }
   for (const a of list) {
@@ -140,15 +140,47 @@ function agentList() {
   byId("lead").textContent = headline();
   byId("newer").hidden = data.folders.installed;
   if (running) return;
-  byId("everyone").hidden = free().length < 2;
+  byId("everyone").hidden = free().length < 2 || !data.folders.ready;
   if (free().length > 1) byId("everyone").textContent = everyoneSays();
 }
 
-const act = (kind, label, quiet = false) => el("button", { class: `act${quiet ? " quiet" : ""}`, type: "button", "data-do": kind }, label);
+const act = (kind, label, quiet = false) => el("button", { class: "act", "data-glass": quiet ? "quiet" : "main", type: "button", "data-do": kind }, label);
+/** The text is selected with a sweep and the button says Copied, so it can be seen what was copied (after "Copy Button" of
+ * Nexus UI, (c) Nexus UI Labs, MIT). */
 function copyRow(text, ...before) {
-  const said = el("span", { role: "status" });
-  const copy = () => navigator.clipboard.writeText(text()).then(() => { said.textContent = "Copied"; }, () => { said.textContent = "Select the text and copy it"; });
-  return el("div", { class: "row" }, before, el("button", { class: "act quiet", type: "button", onclick: copy }, "Copy entry"), said);
+  const said = el("span", { class: "skip", role: "status" }), button = el("button", { class: "act", "data-glass": "quiet", type: "button" }, "Copy entry");
+  button.onclick = async () => {
+    const pre = byId("detail").querySelector("pre");
+    const ok = await navigator.clipboard.writeText(text()).then(() => true, () => false);
+    if (!ok) getSelection().selectAllChildren(pre);
+    pre.classList.toggle("swept", ok);
+    roll(button, ok ? "Copied" : "Press Ctrl+C", ok);
+    said.textContent = ok ? "Copied" : "The entry is selected. Press Ctrl and C to copy it.";
+    setTimeout(() => { pre.classList.remove("swept"); if (button.isConnected) roll(button, "Copy entry"); }, 1900);
+  };
+  return el("div", { class: "row" }, before, button, said);
+}
+const CHECK = "M3.4 8.4 6.6 11.4 12.8 4.8";
+/** The label of a button rolls to the next one; a check is drawn when something worked. */
+function roll(button, text, done = false) {
+  const span = el("span", { class: "roll" });
+  if (done) {
+    const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg"), path = document.createElementNS(svg.namespaceURI, "path");
+    svg.setAttribute("viewBox", "0 0 16 16");
+    svg.setAttribute("aria-hidden", "true");
+    path.setAttribute("d", CHECK);
+    path.setAttribute("pathLength", "1");
+    svg.append(path);
+    span.append(svg);
+  }
+  span.append(text);
+  button.replaceChildren(span);
+  Scene.measure();
+}
+/** At work: the button cannot be pressed again, and light runs over it. */
+function busy(button, text) {
+  button.setAttribute("aria-disabled", "true");
+  roll(button, text);
 }
 const title = text => el("h2", { tabindex: "-1" }, text);
 const entry = (text, label = "What Hive adds") => el("pre", { tabindex: "0", role: "group", "aria-label": label }, text);
@@ -160,7 +192,7 @@ function detail() {
   byId("detail").replaceChildren(...(batch ? together(batch) : a ? one(a) : another()).flat().filter(Boolean));
 }
 function another() {
-  const pick = el("select", { "aria-label": "Agent", onchange: () => { show(); Creature.measure(); } }, data.others.map(o => el("option", { value: o.id }, o.name)));
+  const pick = el("select", { "aria-label": "Agent", onchange: () => { show(); Scene.measure(); } }, data.others.map(o => el("option", { value: o.id }, o.name)));
   const where = el("p"), text = entry("", "Entry for this agent");
   const show = () => {
     const o = data.others.find(x => x.id === pick.value);
@@ -179,6 +211,8 @@ function one(a) {
   if (note) parts.push(el("p", wrong ? { class: "wrong", role: "alert" } : {}, note));
   else if (a.link === "connected" && !a.seen && !running) parts.push(el("p", {}, "It has not used Hive yet. ", restart(a.name)));
   if (running) return parts;
+  // an agent must not start a file in the download folder
+  if (action && !data.folders.ready && a.how !== "copy") return [...parts, el("p", {}, "Install Hive first, so that the agent starts the installed program.")];
   if (a.link === "unreadable") parts.push(copyRow(() => adds, act("again", "Check again")));
   else if (action && a.how === "copy") parts.push(copyRow(() => adds));
   else if (action) parts.push(el("div", { class: "row" }, act("connect", wrong ? "Try again" : action, quiet), back));
@@ -193,15 +227,12 @@ function together({ done, missed }) {
     done.length && el("div", { class: "row" }, act("part", done.length > 2 ? `Disconnect all ${done.length}` : done.length > 1 ? "Disconnect both" : "Disconnect", true))];
 }
 /** Every arm is an agent that has this memory. */
-const hold = (strike = null) => Creature.pose(byId("detail"), data.agents.filter(a => HOLDS.includes(a.link)).map(a => [a.id, row(a.id)]), { strike });
-/** List and panel as things are now. What stood above the list may be gone: then the list slides up to its place. */
+const hold = (strike = null) => Scene.pose(byId("detail"), data.agents.filter(a => HOLDS.includes(a.link)).map(a => row(a.id)), { strike: strike && row(strike) });
+/** List and panel as things are now. */
 function show(strike = null) {
-  const list = byId("hosts"), before = list.getBoundingClientRect().top;
   agentList();
   detail();
   hold(strike);
-  const by = before - list.getBoundingClientRect().top;
-  if (by && !document.documentElement.classList.contains("calm")) list.animate([{ transform: `translateY(${by}px)` }, { transform: "none" }], { duration: 240, easing: "cubic-bezier(.2,0,0,1)" });
 }
 const ask = (kind, id) => call("POST", "/api/" + kind, { agent: id }).then(take);
 const refresh = () => call("GET", "/api/home").then(take);
@@ -212,9 +243,9 @@ async function click(button) {
   const kind = button.dataset.do, a = agent(chosen);
   if (working) return;
   working = true;
-  for (const b of [button, byId("everyone")]) b.setAttribute("aria-disabled", "true");
-  button.textContent = kind === "undo" && a.undo === "off" ? SAYS.disconnect : SAYS[kind];
-  if (kind === "connect") Creature.busy([row(a.id)]);
+  byId("everyone").setAttribute("aria-disabled", "true");
+  busy(button, kind === "undo" && a.undo === "off" ? SAYS.disconnect : SAYS[kind]);
+  if (kind === "connect") Scene.busy([row(a.id)]);
   note = "";
   wrong = false;
   try {
@@ -233,7 +264,7 @@ async function click(button) {
     working = false;
     byId("everyone").removeAttribute("aria-disabled");
   }
-  Creature.busy();
+  Scene.busy();
   show(kind === "connect" && !wrong && a && agent(a.id)?.link === "connected" ? a.id : null);
   look();
 }
@@ -243,21 +274,20 @@ async function everyone() {
   if (working) return;
   const button = byId("everyone"), open = free(), done = [], missed = [];
   working = running = true;
-  button.setAttribute("aria-disabled", "true");
   note = "";
   wrong = false;
   batch = null;
   try {
     for (const [i, { id, name }] of open.entries()) {
       chosen = id;
-      button.textContent = `Connecting ${name}, ${i + 1} of ${open.length}…`;
+      busy(button, `Connecting ${name}, ${i + 1} of ${open.length}…`);
       show();
-      Creature.busy([row(id)]);
+      Scene.busy([row(id)]);
       try { await ask("connect", id); done.push(id); } catch (e) {
         if (!e.status || e.status === 401) throw e;
         missed.push(`${name}: ${e.message}`);
       }
-      Creature.busy();
+      Scene.busy();
       show(done.includes(id) ? id : null);
       await new Promise(next => setTimeout(next, calm.matches ? 0 : 560));
     }
@@ -272,12 +302,12 @@ async function everyone() {
 }
 async function install(button) {
   if (button.getAttribute("aria-disabled")) return;
-  button.setAttribute("aria-disabled", "true");
-  button.textContent = "Installing…";
+  busy(button, "Installing…");
   try { location.replace((await call("POST", "/api/setup", {})).next); } catch (e) {
     button.removeAttribute("aria-disabled");
     button.textContent = "Try again";
     byId("newer-why").textContent = e.message;
+    Scene.measure();
   }
 }
 
@@ -324,13 +354,13 @@ function go(name, strike = null) {
   for (const s of SCREENS) byId("s-" + s).hidden = s !== name;
   for (const b of byId("nav").children) b.dataset.go === name ? b.setAttribute("aria-current", "page") : b.removeAttribute("aria-current");
   scrollTo(0, 0);
-  if (name === "agents") hold(strike); else Creature.pose(null);
+  if (name === "agents") hold(strike); else Scene.pose(null);
 }
 function take(home) {
   data = home;
   data.agents = data.agents.filter(a => a.link !== "absent").map(a => ({ ...a, word: LINKS[a.link][0] }));
   byId("fx").checked = !(data.calm || calm.matches);
-  Creature.calm(data.calm);
+  Scene.calm(data.calm);
 }
 /** Ask hive for everything and fill the screens. False: there is no memory to show yet. */
 async function load() {
@@ -360,26 +390,26 @@ byId("hosts").addEventListener("change", e => {
 });
 byId("everyone").addEventListener("click", everyone);
 byId("install").addEventListener("click", e => install(e.target));
-byId("more").addEventListener("click", () => { all = true; projects(); Creature.pose(null); byId("rows").querySelectorAll("a,button")[FEW]?.focus(); });
+byId("more").addEventListener("click", () => { all = true; projects(); Scene.pose(null); byId("rows").querySelectorAll("a,button")[FEW]?.focus(); });
 byId("quit").addEventListener("click", async () => {
   await call("POST", "/api/quit").catch(() => {});
   gate("Hive is closed", "Your agents keep their memory. You can close this window.");
   close();
 });
 byId("fx").addEventListener("change", () => {
-  Creature.calm(!byId("fx").checked);
+  Scene.calm(!byId("fx").checked);
   call("POST", "/api/calm", { calm: !byId("fx").checked }).catch(tell);
 });
 // back from Obsidian or an editor: show what is true now, on the same screen and at the same place
 document.addEventListener("visibilitychange", async () => {
   if (document.hidden || working || !data || data.broken || !byId("gate").hidden || document.querySelector("[aria-disabled=true]")) return;
-  try { if (await load()) screen === "agents" ? hold() : Creature.measure(); } catch (e) { failed(e); }
+  try { if (await load()) screen === "agents" ? hold() : Scene.measure(); } catch (e) { failed(e); }
 });
 
 (async () => {
   const wanted = location.hash.slice(1);
   await document.fonts.ready;
-  Creature.pose(null);
+  Scene.pose(null);
   try {
     byId("fresh").hidden = !await signIn();
     stay();

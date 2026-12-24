@@ -328,7 +328,7 @@ const CONFIG_AND_DISCOVERY_ENV: [&str; 3] = [
 /// `git -C <dir>` with the repo-selecting, config-injecting and discovery variables removed (and
 /// GIT_CONFIG_COUNT forced to 0), so the repo that answers is the one at `dir`, under its own config.
 pub(crate) fn git_command(dir: &Path) -> std::process::Command {
-    let mut cmd = std::process::Command::new("git");
+    let mut cmd = crate::programs::command("git");
     cmd.arg("-C").arg(dir);
     for var in REPO_SELECTING_ENV.iter().chain(&CONFIG_AND_DISCOVERY_ENV) {
         cmd.env_remove(var);

@@ -100,6 +100,8 @@ mod windows {
         let file = PathBuf::from(env::var("OUT_DIR").unwrap()).join("hive.res");
         fs::write(&file, out).unwrap();
         println!("cargo:rustc-link-arg-bins={}", file.display());
+        // libraries come from System32 only, never from the folder that hive.exe was downloaded to
+        println!("cargo:rustc-link-arg-bins=/DEPENDENTLOADFLAG:0x800");
     }
 
     fn pad(out: &mut Vec<u8>) {

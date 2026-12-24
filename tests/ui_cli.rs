@@ -353,3 +353,14 @@ fn test_hive_ends_with_its_window() {
     assert!(page.child.wait().unwrap().success());
     let _ = fs::remove_dir_all(&root);
 }
+
+/// Windows takes a library from the folder of the program first, and that can be a download folder.
+#[cfg(all(windows, target_env = "msvc"))]
+#[test]
+fn test_the_program_needs_no_library_beside_it() {
+    let exe = fs::read(env!("CARGO_BIN_EXE_hive")).unwrap();
+    let text = String::from_utf8_lossy(&exe).to_ascii_uppercase();
+    for library in ["VCRUNTIME140", "MSVCP140.DLL", "API-MS-WIN-CRT"] {
+        assert!(!text.contains(library), "{library}");
+    }
+}

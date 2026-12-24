@@ -34,25 +34,46 @@ fn record() -> Result<PathBuf, String> {
     Ok(home.join(".local/share/hive/install-dir.txt"))
 }
 
+/// The folder in that record. A cut-off or empty one counts as none.
+pub fn recorded(record: &Path) -> Option<PathBuf> {
+    let dir = PathBuf::from(fs::read_to_string(record).ok()?);
+    dir.is_absolute().then_some(dir)
+}
+
 /// Where the program is, or will be.
 pub fn destination() -> Result<PathBuf, String> {
     let record = record()?;
-    let folder = match fs::read_to_string(&record) {
-        Ok(dir) => PathBuf::from(dir),
-        Err(e) if e.kind() == io::ErrorKind::NotFound => record.parent().unwrap().join("bin"),
-        Err(e) => return Err(e.to_string()),
-    };
+    let folder = recorded(&record).unwrap_or_else(|| record.parent().unwrap().join("bin"));
     quoted(&folder)?;
     Ok(folder.join(format!("hive{}", std::env::consts::EXE_SUFFIX)))
 }
 
-fn new_file(path: &Path, contents: &str) -> io::Result<()> {
+/// The whole file or nothing: half a config file would count as a choice.
+fn put(path: &Path, contents: &str) -> io::Result<()> {
     fs::create_dir_all(path.parent().unwrap())?;
-    match fs::File::create_new(path) {
-        Ok(mut file) => file.write_all(contents.as_bytes()),
-        Err(e) if e.kind() == io::ErrorKind::AlreadyExists && path.is_file() => Ok(()),
-        Err(e) => Err(e),
+    let part = path.with_extension(format!("{}.part", std::process::id()));
+    let done = (|| {
+        let mut file = fs::File::create(&part)?;
+        file.write_all(contents.as_bytes())?;
+        file.sync_all()?;
+        drop(file);
+        fs::rename(&part, path)
+    })();
+    if done.is_err() {
+        let _ = fs::remove_file(&part);
     }
+    done
+}
+
+/// What is there already stays.
+fn new_file(path: &Path, contents: &str) -> io::Result<()> {
+    if path.is_file() {
+        return Ok(());
+    }
+    if path.try_exists()? {
+        return Err(io::ErrorKind::AlreadyExists.into());
+    }
+    put(path, contents)
 }
 
 /// Windows locks a program that runs, and agents keep hive running, but it lets one be renamed. So a new version moves the
@@ -149,9 +170,10 @@ pub fn install(plan: Plan) -> Result<Installed, String> {
     }
     // Checked above: at the place it named until now is no program any more.
     let (record, folder) = (record()?, dest.parent().unwrap());
-    fs::create_dir_all(record.parent().unwrap())
-        .and_then(|()| fs::write(&record, folder.to_str().unwrap()))
-        .map_err(|e| format!("Cannot write {}: {e}", record.display()))?;
+    if recorded(&record).as_deref() != Some(folder) {
+        put(&record, folder.to_str().unwrap())
+            .map_err(|e| format!("Cannot write {}: {e}", record.display()))?;
+    }
     copy_binary(&dest).map_err(|e| {
         format!(
             "Cannot install {}: {e}. Close running Hive clients and retry.",

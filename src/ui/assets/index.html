@@ -10,10 +10,10 @@
 </head>
 <body>
 <a class="skip" href="#main">Skip to content</a>
-<canvas id="creature" aria-hidden="true"></canvas>
+<canvas id="stage" aria-hidden="true"></canvas>
 <header>
-  <span class="name" data-quiet>Hive Mind</span>
-  <nav id="nav" aria-label="Screens" data-quiet hidden><button type="button" data-go="agents">Agents</button><button type="button" data-go="projects">Projects</button><button type="button" data-go="folders">Folders</button></nav>
+  <span class="name">Hive Mind</span>
+  <nav id="nav" aria-label="Screens" data-glass="bar" data-lens hidden><button type="button" data-go="agents">Agents</button><button type="button" data-go="projects">Projects</button><button type="button" data-go="folders">Folders</button></nav>
 </header>
 <main id="main" tabindex="-1">
   <section id="gate" aria-live="polite"><h1 id="gate-title">Reading your notes</h1><p id="gate-text">The first time can take a minute.</p></section>
@@ -21,40 +21,40 @@
   <section id="s-setup" hidden></section>
 
   <section id="s-agents" hidden>
-    <p id="fresh" role="status" data-quiet hidden></p>
-    <div class="row" id="newer" data-quiet hidden><p id="newer-why">This Hive runs from a download. Install it, so that your agents start this version.</p><button class="act quiet" type="button" id="install">Install this version</button></div>
+    <p id="fresh" role="status" hidden></p>
+    <div class="row" id="newer" hidden><p id="newer-why">This Hive runs from a download. Install it, so that your agents start this version.</p><button class="act" data-glass="quiet" type="button" id="install">Install this version</button></div>
     <h1 id="lead"></h1>
     <div>
-      <button class="act" type="button" id="everyone" data-quiet hidden></button>
+      <button class="act" data-glass="main" type="button" id="everyone" hidden></button>
       <fieldset class="hosts" id="hosts"><legend class="skip">Agents on this PC</legend></fieldset>
     </div>
-    <div class="carry" id="detail" aria-live="polite" data-quiet></div>
+    <div class="panel" data-glass="panel" id="detail" aria-live="polite"></div>
   </section>
 
   <section id="s-projects" hidden>
     <h1>Projects</h1>
-    <dl class="health" id="health"></dl>
+    <dl class="health" data-glass="panel" id="health"></dl>
     <p id="trouble" role="status"></p>
     <div class="wrap"><table>
       <thead><tr><th>Project</th><th>Memory</th><th>Code graph</th><th><span class="skip">Action</span></th></tr></thead>
       <tbody id="rows"></tbody>
     </table></div>
-    <button class="act quiet" type="button" id="more" hidden></button>
+    <button class="act" data-glass="quiet" type="button" id="more" hidden></button>
     <p class="dim" id="no-graphs" hidden>A code graph shows agents how your code hangs together. To make one, install <a href="https://docs.graphify.com" target="_blank" rel="noopener">graphify</a> and run <code>graphify extract . --code-only</code> in a project.</p>
     <p class="tell wrong" role="status"></p>
   </section>
 
   <section id="s-folders" hidden>
     <h1>Folders</h1>
-    <dl class="paths" id="paths"></dl>
-    <label class="tick"><input type="checkbox" id="fx" checked><span>Lightning and motion</span></label>
-    <button class="act quiet" type="button" id="quit">Close Hive</button>
+    <dl class="paths" data-glass="panel" id="paths"></dl>
+    <label class="tick"><input type="checkbox" id="fx" checked><span>Moving light</span></label>
+    <button class="act" data-glass="quiet" type="button" id="quit">Close Hive</button>
     <p class="tell wrong" role="status"></p>
-    <p class="dim">To remove Hive, run <code>hive uninstall</code>. Your notes and settings stay.<br>The fonts are <a href="/erica-one.txt" target="_blank" rel="noopener">Erica One</a> and <a href="/national-park.txt" target="_blank" rel="noopener">National Park</a>, both under the SIL Open Font License.</p>
+    <p class="dim">To remove Hive, run <code>hive uninstall</code>. Your notes and settings stay.<br>Licenses: <a href="/licenses.txt" target="_blank" rel="noopener">components of this window</a> and <a href="/national-park.txt" target="_blank" rel="noopener">its font</a>.</p>
   </section>
 </main>
-<script src="/ink.js"></script>
-<script src="/creature.js"></script>
+<script src="/glass.js"></script>
+<script src="/scene.js"></script>
 <script src="/setup.js"></script>
 <script src="/app.js"></script>
 </body>
