@@ -45,7 +45,7 @@ canvas{position:absolute;inset:0;width:100%;height:100%;z-index:-1;pointer-event
 .hero canvas{mask-image:linear-gradient(#000 calc(100% - 110px),#0000)}
 
 /* ---------------------------------------------------------------- the bar: glass over the page itself */
-body::before{content:"";position:fixed;z-index:4;inset:0 0 auto;height:104px;background:linear-gradient(#000 30%,#000000d9 62%,#0000);pointer-events:none;opacity:0;transition:opacity .2s var(--out)} /* the page goes dark before it reaches the bar */
+body::before{content:"";position:fixed;z-index:4;inset:0 0 auto;height:104px;background:linear-gradient(#000 70px,#0000);pointer-events:none;opacity:0;transition:opacity .2s var(--out)} /* the page goes dark before it reaches the bar */
 .moved body::before{opacity:1}
 .bar{position:fixed;z-index:5;top:14px;left:50%;translate:-50%;display:flex;align-items:center;gap:0 4px;width:max-content;max-width:calc(100vw - 20px);padding:5px 8px;border-radius:29px;background:#0000008c;backdrop-filter:blur(14px) saturate(1.5)}
 .bar::before{content:"";position:absolute;inset:0;border-radius:inherit;padding:1px;background:linear-gradient(135deg,#f5f1ffd9,#6d28ff8c 28%,#6d28ff59 62%,#c4b0ffcc);mask:linear-gradient(#000 0 0) content-box exclude,linear-gradient(#000 0 0);pointer-events:none}
@@ -60,33 +60,34 @@ body::before{content:"";position:fixed;z-index:4;inset:0 0 auto;height:104px;bac
 /* ---------------------------------------------------------------- the first screen */
 .hero{display:grid;grid-template-columns:minmax(300px,5fr) minmax(0,7fr);grid-template-rows:auto 1fr;column-gap:var(--gap);align-items:start;padding:clamp(112px,15vh,168px) var(--edge) 64px;min-height:min(100svh,1040px)}
 .hero h1{grid-column:1/-1;margin-bottom:clamp(30px,4.4vw,68px)}
-.hero h1 span{display:inline-block;animation:clear .7s var(--out) backwards}
-.hero h1 span:nth-child(2){animation-delay:.05s}.hero h1 span:nth-child(3){animation-delay:.1s}.hero h1 span:nth-child(4){animation-delay:.15s}.hero h1 span:nth-child(5){animation-delay:.2s}.hero h1 span:nth-child(6){animation-delay:.25s}
-@keyframes clear{from{opacity:.01;filter:blur(12px);translate:0 14px}} /* words come into focus: "Blur Text" of React Bits */
+.hero h1 span{display:inline-block;animation:clear .5s var(--out) backwards}
+.hero h1 span:nth-child(2){animation-delay:.03s}.hero h1 span:nth-child(3){animation-delay:.06s}.hero h1 span:nth-child(4){animation-delay:.09s}.hero h1 span:nth-child(5){animation-delay:.12s}.hero h1 span:nth-child(6){animation-delay:.15s}
+@keyframes clear{from{opacity:.6;filter:blur(5px);translate:0 6px}} /* words come into focus: "Blur Text" of React Bits */
 .pitch{max-width:36ch}
 .pitch .act{margin:28px 0 14px}
 .pick{display:grid;grid-template-columns:minmax(200px,4fr) minmax(0,7fr);gap:12px clamp(24px,3vw,48px);padding:26px 34px 30px 26px;border-radius:38px}
 .hosts legend,.pick figcaption{font-weight:700;margin-bottom:10px;padding-left:16px}
 .pick figcaption{padding:0}
-.hosts label{display:flex;align-items:center;gap:14px;font-weight:700;font-size:20px;line-height:24px;padding:11px 18px 11px 16px;border-radius:23px;color:var(--dim);cursor:pointer;transition:color .15s var(--out),background-color .15s var(--out)}
+.hosts label{display:flex;align-items:center;gap:14px;font-weight:700;font-size:20px;line-height:24px;padding:11px 18px 11px 16px;border-radius:23px;color:var(--dim);cursor:pointer;transition:background-color .15s var(--out)}
 .hosts label:has(:checked){color:#fff}
+.pick pre{margin-top:8px}
 .pick .small{margin-top:14px}
 /* a choice: a ring, and the chosen one is filled */
 input[type=radio]{appearance:none;flex:none;width:18px;height:18px;margin:0;border:2px solid var(--violet);border-radius:50%;background:var(--black);cursor:pointer;display:grid;place-content:center}
-input[type=radio]::before{content:"";width:8px;height:8px;border-radius:50%;background:#fff;scale:0;transition:scale .22s cubic-bezier(.3,1.7,.5,1)}
+input[type=radio]::before{content:"";width:8px;height:8px;border-radius:50%;background:#fff;scale:0;transition:scale .12s var(--out)}
 input[type=radio]:checked{background:var(--violet)}
 input[type=radio]:checked::before{scale:1}
 input[type=radio]:focus-visible{outline:0}
 label:has([type=radio]:focus-visible){outline:3px solid var(--lilac);outline-offset:2px}
 
 /* ---------------------------------------------------------------- the folder */
-.folder{display:grid;grid-template-columns:minmax(0,5fr) minmax(0,2.6fr) minmax(0,4.4fr);column-gap:var(--gap);align-items:center;padding:var(--space) var(--edge)}
+.folder{display:grid;grid-template-columns:calc((100% - var(--gap))*5/12) minmax(0,2.5fr) minmax(0,4.4fr);column-gap:var(--gap);align-items:start;padding:var(--space) var(--edge)}
 .say>*+*{margin-top:22px}
 .say p{max-width:46ch}
 .folder h2{max-width:11ch}
-.tree{color:var(--dim);white-space:pre;line-height:1.85}
+.tree{color:var(--dim);white-space:pre;line-height:1.85;padding-top:27px}
 .tree b{font-weight:400}
-.tree button{background:none;border:0;margin:0 0 0 -10px;padding:4px 10px;border-radius:15px;font:inherit;line-height:22px;color:var(--white);cursor:pointer;text-decoration:underline var(--violet) 2px;text-underline-offset:6px}
+.tree button{background:none;border:0;margin:0 0 0 -10px;vertical-align:baseline;padding:4px 10px;border-radius:15px;font:inherit;line-height:22px;color:var(--white);cursor:pointer;text-decoration:underline var(--violet) 2px;text-underline-offset:6px}
 .tree button[aria-pressed=true]{text-decoration-color:transparent}
 #sheets{display:grid;border-radius:32px}
 .paper pre{grid-area:1/1;visibility:hidden;padding:30px 32px 34px} /* all in one place, so the sheet keeps its height */
@@ -98,23 +99,22 @@ label:has([type=radio]:focus-visible){outline:3px solid var(--lilac);outline-off
 .doubt h2{max-width:13ch}
 .doubt .say>*+*{margin-top:18px}
 .fade{display:grid;gap:12px}
-.fade li{display:flex;align-items:baseline;gap:12px;padding:19px 28px 20px;border-radius:32px;font-variant-numeric:tabular-nums}
+.fade li{display:flex;align-items:baseline;gap:12px;padding:19px 28px 20px;border-radius:18px;font-variant-numeric:tabular-nums}
 .fade b{font-size:21px;min-width:7.2em}
 .proof pre{font-size:clamp(18px,1.6vw,24px);line-height:1.45;margin:0 0 26px}
 .proof dl{display:grid;gap:12px}
-.proof dl div{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);align-items:center;gap:4px 24px;padding:16px 26px;border-radius:26px}
+.proof dl div{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);align-items:center;gap:4px 24px;padding:16px 26px;border-radius:18px}
 .proof dt{font-weight:700}
 
 /* ---------------------------------------------------------------- install */
 .install{display:grid;grid-template-columns:minmax(0,5fr) minmax(0,7fr);column-gap:var(--gap);align-items:start;padding:var(--space) var(--edge)}
-.steps ol{counter-reset:step;display:grid;gap:22px;margin:clamp(28px,3vw,44px) 0 36px}
+.steps ol{counter-reset:step;display:grid;grid-template-columns:minmax(0,1fr);gap:22px;margin:clamp(28px,3vw,44px) 0 36px}
 .steps li{counter-increment:step;position:relative;min-height:34px;padding:3px 0 0 52px;max-width:46ch}
 .steps li::before{content:counter(step);position:absolute;left:0;top:0;width:34px;height:34px;display:grid;place-content:center;border-radius:50%;background:var(--violet);color:#fff;font-weight:700;font-variant-numeric:tabular-nums}
-.steps .act{margin-bottom:18px}
-.steps p{max-width:46ch}
+.steps .act{display:block;width:max-content;margin:18px 0 12px}
 form[data-glass]{padding:34px 36px 32px;border-radius:38px}
 form h3{margin-bottom:8px}
-summary{display:flex;align-items:center;gap:12px;width:max-content;max-width:100%;min-height:44px;margin-top:8px;font-weight:700;cursor:pointer;list-style:none;text-decoration:underline var(--violet) 2px;text-underline-offset:.3em}
+summary{display:flex;align-items:center;gap:12px;width:max-content;max-width:100%;min-height:44px;margin-top:14px;font-weight:700;cursor:pointer;list-style:none;text-decoration:underline var(--violet) 2px;text-underline-offset:.3em}
 summary::-webkit-details-marker{display:none}
 summary::before{content:"";width:10px;height:10px;border:solid var(--lilac);border-width:0 3px 3px 0;border-radius:1px;rotate:-45deg;transition:rotate .2s var(--out)}
 [open]>summary::before{rotate:45deg;translate:0 -3px}
@@ -169,23 +169,27 @@ form legend{font-weight:700;margin-bottom:6px}
 .tube i{position:absolute;left:4px;top:4px;height:26px;border-radius:13px;width:max(26px,calc((100% - 8px)*var(--full,0)))}
 .tube i.none{visibility:hidden}
 .tube::after{content:"";position:absolute;top:-5px;bottom:-5px;left:calc(4px + (100% - 8px)*var(--line));width:2px;background:var(--white)}
+.means{display:grid;grid-template-columns:auto 1fr;gap:4px 14px}
+.means dt{font-weight:700}
 .hint{margin-top:-4px;margin-bottom:12px;font-size:16px;color:var(--dim)}
 .now{display:none}
 .choice{margin-top:26px}
 .choice legend{font-weight:700;margin-bottom:9px}
 .choice div{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));padding:5px;border-radius:30px}
-.choice label{display:flex;align-items:center;justify-content:center;gap:8px;min-height:50px;padding:5px 6px;border-radius:25px;color:var(--dim);cursor:pointer;transition:color .15s var(--out)}
+.choice label{display:flex;align-items:center;gap:9px;min-height:50px;padding:5px 6px 5px 14px;border-radius:25px;color:var(--dim);cursor:pointer}
 .choice label:has(:checked){color:#fff}
-.choice span{font-size:16px;line-height:1.2;text-align:center;font-variant-numeric:tabular-nums}
+.choice span{font-size:16px;line-height:1.2;font-variant-numeric:tabular-nums}
 .lab .act{margin-top:30px}
 .verdict{position:sticky;top:96px;align-self:start;grid-column:2;grid-row:1/3;padding:38px 40px 40px;border-radius:40px}
 .verdict pre{font-size:clamp(18px,1.5vw,22px);line-height:1.45}
 .verdict h3{font-size:44px;line-height:1.1;letter-spacing:-.03em;margin:28px 0 8px}
 .verdict p{min-height:4.5em;max-width:52ch;font-variant-numeric:tabular-nums}
-.score{display:grid;grid-template-columns:1fr auto;align-items:baseline;margin-top:18px}
-.score .small{grid-column:1/-1}
+.score{position:relative;display:grid;grid-template-columns:1fr auto;align-items:baseline;margin-top:18px;padding-bottom:26px}
+.score b{font-weight:700}
+.score .least{left:calc(4px + (100% - 8px)*var(--line,.3));bottom:0;white-space:nowrap}
 #trust{grid-column:1}
 .tail{display:block;padding:48px var(--edge)}
+.tail nav{display:flex;flex-wrap:wrap;gap:4px 30px;margin-bottom:14px}
 .tail p{font-size:16px;color:var(--dim)}
 .lost main{min-height:100svh;display:grid;align-content:center;gap:20px;padding:0 var(--edge)}
 
@@ -225,7 +229,8 @@ footer>p{grid-column:1/-1;font-size:16px;color:var(--dim);max-width:96ch}
 }
 @media(max-width:860px){
   .hero{min-height:0;padding-bottom:40px}
-  .pitch{max-width:none}
+  .pitch{max-width:38ch} /* the light passes beside it */
+  .pitch .small{max-width:26ch}
   .doubt,.install,.lab,footer{grid-template-columns:minmax(0,1fr)}
   .doubt h2{max-width:none}
   .doubt{row-gap:44px}
@@ -245,7 +250,9 @@ footer>p{grid-column:1/-1;font-size:16px;color:var(--dim);max-width:96ch}
   .pick figure{padding-inline:8px}
   .folder{display:block}
   .folder>*+*{margin-top:40px}
+  .tree{line-height:44px;padding-top:0}
   .tree button{padding:11px 10px;border-radius:22px}
+  footer h2{max-width:none}
   .paper pre{padding:24px 22px 28px}
   .paper figcaption{margin-left:22px}
   .fade li{padding:17px 22px 18px}
@@ -255,10 +262,14 @@ footer>p{grid-column:1/-1;font-size:16px;color:var(--dim);max-width:96ch}
   .kinds li{padding:20px 22px 22px}
   .verdict{padding:28px 22px 30px;border-radius:32px}
   .choice span{font-size:15px}
-  .choice label{flex-direction:column;justify-content:flex-start;gap:6px;min-height:80px;padding-top:11px}
+  .choice label{flex-direction:column;gap:6px;min-height:80px;padding:11px 4px 5px}
+  .choice span{text-align:center}
+  .kinds b{grid-column:1/-1}
+  .kinds .heavy{grid-row:2}
+  .kinds .heavy strong{font-size:32px}
   .least{left:calc(26px + (100% - 52px)*.075);bottom:22px}
 }
-@media(max-width:360px){.bar a{padding:12px 7px;font-size:14px}.bar .name{font-size:15px}}
+@media(max-width:360px){.steps .act{font-size:17px;padding-inline:14px}.bar a{padding:12px 7px;font-size:14px}.bar .name{font-size:15px}}
 @media(prefers-reduced-motion:reduce){html:not(:has(:focus-visible)){scroll-behavior:auto}*,*::before,*::after{animation:none!important;transition-duration:.01ms!important}::view-transition-group(*),::view-transition-old(*),::view-transition-new(*){animation:none!important}}
 @media(forced-colors:active){
   canvas{display:none}

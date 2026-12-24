@@ -34,8 +34,10 @@
   </fieldset>
   <figure>
     <figcaption aria-live="polite"><span id="who">Codex</span> gets this before it starts</figcaption>
-    <pre>DEAD_END src/pool.rs (claude, w=1.00): A bigger connection pool does not stop the login timeout. auth.rs keeps the lock while it sends the mail.</pre>
-    <p class="small">Claude Code tried this today and it failed. <span id="warned">Codex</span> is warned before it tries the same.</p>
+    <p>Claude Code tried this today, and it failed:</p>
+    <pre>DEAD_END src/pool.rs (claude, w=1.00):
+A bigger connection pool does not stop the login timeout. auth.rs keeps the lock while it sends the mail.</pre>
+    <p class="small">1.00 is the weight of the warning. It counts in full today, and less every day.</p>
   </figure>
   </div>
 </header>
@@ -118,7 +120,7 @@ One backup to keep. Moving to a second server needs a new decision.</pre>
   </ol>
   <div class="say">
     <h3>A lesson needs backing from other sessions</h3>
-    <p>The first agent to write it down proves nothing yet. This is what Hive shows for one lesson, session by session. When the label is gone, every agent sees it first.</p>
+    <p>The first agent to write it down proves nothing yet. This is how Hive labels one lesson, session by session. A trusted lesson has no label, and every agent sees it first.</p>
     <p><a href="playground/">Try both rules yourself</a></p>
   </div>
   <div class="proof">
@@ -126,7 +128,7 @@ One backup to keep. Moving to a second server needs a new decision.</pre>
     <dl>
       <div data-glass="row"><dt>Claude Code writes it down</dt><dd><code>UNVERIFIED</code></dd></div>
       <div data-glass="row"><dt>Codex finds the same</dt><dd><code>UNVERIFIED</code></dd></div>
-      <div data-glass="row" data-lit="1"><dt>Antigravity finds the same</dt><dd>The label is gone</dd></div>
+      <div data-glass="row" data-lit="1"><dt>Antigravity finds the same</dt><dd>Trusted</dd></div>
     </dl>
   </div>
 </section>
@@ -136,16 +138,20 @@ One backup to keep. Moving to a second server needs a new decision.</pre>
   <div class="steps">
     <h2 id="install-title">Install Hive Mind</h2>
     <ol>
-      <li>Download it and double-click it. Choose a folder for your notes and the folder your code is in.</li>
+      <li>Download Hive Mind and double-click it. Choose a folder for your notes and the folder your code is in.
+        <a class="act" data-glass="main" href="https://github.com/4LPH7/Hive_Mind/releases/download/v3.0.0/hive-3.0.0-x86_64-pc-windows-msvc.exe">Download for Windows</a>
+        <p class="small">Windows may warn you, because the file has no Microsoft certificate. <a href="https://github.com/4LPH7/Hive_Mind/blob/main/docs/setup.md#verify-a-download">Check where it comes from</a> first.</p></li>
       <li>Copy the entry Hive shows you into your agent’s settings.</li>
       <li>Restart the agent and ask it to call <code>hive_status</code>.</li>
     </ol>
-    <a class="act" data-glass="main" href="https://github.com/4LPH7/Hive_Mind/releases/download/v3.0.0/hive-3.0.0-x86_64-pc-windows-msvc.exe">Download for Windows</a>
-    <p>Windows may warn you, because the file has no Microsoft certificate. <a href="https://github.com/4LPH7/Hive_Mind/blob/main/docs/setup.md#verify-a-download">Check where it comes from</a> first. For help with one agent, see the <a href="https://github.com/4LPH7/Hive_Mind/blob/main/docs/setup.md#agent-profiles">setup guide</a>.</p>
+    <p>For help with one agent, see the <a href="https://github.com/4LPH7/Hive_Mind/blob/main/docs/setup.md#agent-profiles">setup guide</a>.</p>
   </div>
   <form id="builder" data-glass="panel">
     <h3>Or install with one command</h3>
     <p>For PowerShell, with Node.js installed.</p>
+    <pre id="command" role="group" tabindex="0" aria-label="Your install command"></pre>
+    <button class="act" data-glass="quiet" type="button" id="copy">Copy command</button>
+    <p id="feedback" role="status"></p>
     <details>
     <summary>Choose folders and agents</summary>
     <p>Leave a field empty to keep your current folder. On a first install, Hive uses the folder shown.</p>
@@ -155,9 +161,6 @@ One backup to keep. Moving to a second server needs a new decision.</pre>
     <fieldset><legend>Save setup steps for these agents</legend><div class="picks" id="clients"></div></fieldset>
     <label class="tick"><input type="checkbox" id="demo"><span>Add a demo note</span></label>
     </details>
-    <pre id="command" role="group" tabindex="0" aria-label="Your install command"></pre>
-    <button class="act" data-glass="quiet" type="button" id="copy">Copy command</button>
-    <p id="feedback" role="status"></p>
   </form>
 </section>
 </main>
@@ -166,7 +169,8 @@ One backup to keep. Moving to a second server needs a new decision.</pre>
   <h2>What it cannot do</h2>
   <ul>
     <li>It has no downloads for Linux or macOS. The code builds there, and <a href="https://github.com/4LPH7/Hive_Mind/blob/main/docs/setup.md#linux-and-macos">contributors are welcome</a>.</li>
-    <li>It cannot stop a program that runs with your rights, or a model that follows a planted instruction anyway.</li>
+    <li>It cannot stop other programs that you run from changing your notes.</li>
+    <li>It cannot stop a model from following a harmful instruction that is hidden in a note.</li>
     <li>It cannot recognise every secret, so keep keys out of your notes.</li>
   </ul>
   <nav aria-label="More"><a href="https://github.com/4LPH7/Hive_Mind/blob/main/docs/setup.md">Setup guide</a><a href="https://github.com/4LPH7/Hive_Mind/blob/main/docs/commands.md">Tools and commands</a><a href="https://github.com/4LPH7/Hive_Mind/blob/main/SECURITY.md">Security</a><a href="https://github.com/4LPH7/Hive_Mind/releases">Releases</a><a href="https://github.com/4LPH7/Hive_Mind/blob/main/docs/setup.md#uninstall">Uninstall</a><a href="https://github.com/4LPH7/Hive_Mind">GitHub</a></nav>
@@ -210,7 +214,7 @@ sheets.setAttribute('aria-live','polite');
 builder.oninput=update;
 builder.querySelector('details').addEventListener('toggle',()=>scenes.install.measure(true));
 builder.onsubmit=e=>e.preventDefault();
-copy.onclick=async()=>{try{await navigator.clipboard.writeText(command.textContent);command.classList.add('swept');setTimeout(()=>command.classList.remove('swept'),1900);feedback.textContent='Copied. Paste it into PowerShell.'}catch{feedback.textContent='Select the command and copy it yourself.'}};
+copy.onclick=async()=>{try{await navigator.clipboard.writeText(command.textContent);command.classList.add('swept');setTimeout(()=>command.classList.remove('swept'),1900);feedback.textContent='Copied. Paste it into PowerShell.';scenes.install.bright.goal=1;Loop.wake()}catch{feedback.textContent='Select the command and copy it yourself.'}};
 update();
 </script>
 <script src="glass.js"></script>

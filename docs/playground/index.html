@@ -38,24 +38,24 @@
   <div class="say">
     <h2 id="trust-title">Trust is earned</h2>
     <p>One agent writes a lesson down. Then other sessions have to back it: at least 2 of them, worth 1.50 together. Each session counts once.</p>
-    <p>Helpful: an agent used the lesson and it helped. Agrees: it says the same or its tests passed. Proved it: another agent checked the lesson and left evidence.</p>
+    <dl class="means"><dt>Helpful</dt><dd>An agent used the lesson, and it helped.</dd><dt>Agrees</dt><dd>An agent found the same, or its tests passed with it.</dd><dt>Proved it</dt><dd>Another agent checked it and left evidence.</dd></dl>
   </div>
   <div class="verdict" id="lesson" data-glass="panel" data-from=".5">
     <pre>Never send mail while auth.rs holds the session lock: queue it and send it after the lock is gone.</pre>
     <div role="status"><h3 id="verdict"></h3><p id="why"></p></div>
-    <div class="score"><span class="small" id="need"></span><div class="tube" id="score" data-glass="bar"><i data-glass="main"></i></div></div>
+    <div class="score" id="scale"><b>Backing</b> <strong id="worth"></strong><div class="tube" id="score" data-glass="bar"><i data-glass="main"></i></div><span class="least" id="need"></span></div>
   </div>
   <form id="trust">
     <fieldset class="choice"><legend>The second session</legend><div data-session="b" data-glass="bar" data-lens></div></fieldset>
     <fieldset class="choice"><legend>The third session</legend><div data-session="c" data-glass="bar" data-lens></div></fieldset>
     <fieldset class="choice"><legend>The fourth session</legend><div data-session="d" data-glass="bar" data-lens></div></fieldset>
-    <fieldset class="choice"><legend>Score of a trusted lesson that says the opposite</legend><p class="hint">The new lesson then has to beat it by 1.00.</p><div data-rival data-glass="bar" data-lens></div></fieldset>
+    <fieldset class="choice"><legend>Does a trusted lesson say the opposite?</legend><p class="hint">If so, the new lesson has to beat its score by 1.00.</p><div data-rival data-glass="bar" data-lens></div></fieldset>
     <button class="act" data-glass="quiet" type="reset">Start over</button>
     <p class="now" id="now" aria-hidden="true"></p>
   </form>
 </section>
 </main>
-<footer class="tail"><p>Runs in this page. Nothing is sent anywhere.</p></footer>
+<footer class="tail"><nav aria-label="More"><a href="https://github.com/4LPH7/Hive_Mind/releases/download/v3.0.0/hive-3.0.0-x86_64-pc-windows-msvc.exe">Download for Windows</a><a href="../">What Hive Mind is</a><a href="https://github.com/4LPH7/Hive_Mind/blob/main/docs/setup.md">Setup guide</a><a href="https://github.com/4LPH7/Hive_Mind">GitHub</a></nav><p>Runs in this page. Nothing is sent anywhere.</p></footer>
 <script src="../glass.js"></script>
 <script src="../bar.js"></script>
 <script src="play.js"></script>

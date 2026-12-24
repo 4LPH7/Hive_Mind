@@ -5,12 +5,12 @@
 
 const Scene = (() => {
   const canvas = document.getElementById("stage");
-  let working = [], turn = 0;
+  let deep = false, working = [], turn = 0; // deep: the pane at the right is a tall one
   const sheet = new Sheet(canvas, {
     root: document.body, shown: true,
     light: (W, H) => ({
       look: [.6, W > 860 ? 1 : .8, 6, .78],
-      areas: [W > 860 ? [W * .92, H * .3, W * .34, H * .5] : [W * .98, H * .05, W * .36, H * .18]], // the same on every screen: it falls into the pane at the right
+      areas: [W > 860 ? [W * .92, H * (deep ? .3 : .15), W * .34, H * (deep ? .5 : .27)] : [W * .98, H * .05, W * .36, H * .18]], // the same on every screen: it falls into the pane at the right
     }),
   });
   /** The edge of a row that hive works on glows and fades, slowly. Its light comes only when it is connected. */
@@ -26,10 +26,12 @@ const Scene = (() => {
   addEventListener("resize", () => sheet.measure());
 
   return {
-    measure: () => { sheet.measure(true); Loop.wake(1); },
+    /** `changed`: a button whose words are new; it is there at once, everything else glides. */
+    measure: (changed = null) => { sheet.measure(true, changed); Loop.wake(1); },
     /** `at`: the open panel, or null. `held`: the rows that have the light. `strike`: the one that gets it just now, after
      * `wait` seconds. */
     pose(at, held = [], { strike = null, wait } = {}) {
+      deep = Boolean(at);
       for (const el of document.querySelectorAll("[data-glass=row]")) el.dataset.lit = held.includes(el) ? 1 : 0;
       sheet.measure(true);
       if (strike) sheet.drop(at, strike, { wait });
