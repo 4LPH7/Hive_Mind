@@ -9,7 +9,7 @@ const env = {...process.env};
 for (const key of Object.keys(env)) if (/^(HIVE_|XDG_)/i.test(key)) delete env[key];
 const exe = path.resolve(process.argv[2] || 'target/debug/hive.exe');
 const vault = path.join(root, 'My notes');
-Object.assign(env, {USERPROFILE:root, HOME:root, APPDATA:root, LOCALAPPDATA:root});
+Object.assign(env, {USERPROFILE:root, HOME:root, APPDATA:root, LOCALAPPDATA:root, HIVE_UPDATE:'off'}); // a release build would go online
 const run = (cmd,args) => execFileSync(cmd,args,{env,encoding:'utf8',timeout:60000});
 
 /** Start the app without a window: its address and a way to click in it. */

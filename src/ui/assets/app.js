@@ -150,6 +150,7 @@ function agentList() {
   byId("lead").textContent = headline();
   byId("newer").hidden = data.folders.installed;
   byId("none").hidden = data.agents.length > 0;
+  newer();
   if (running) return;
   byId("everyone").hidden = !offered();
   byId("everyone").dataset.glass = steps() ? "quiet" : "main";
@@ -230,8 +231,10 @@ function detail() {
   const a = agent(chosen);
   byId("detail").replaceChildren(...(batch ? together(batch) : a ? one(a) : another()).flat().filter(Boolean));
 }
+let other = ""; // the one that is picked there; it stays when the window changes its shape
 function another() {
-  const pick = el("select", { "aria-label": "Agent", onchange: () => { show(); Scene.measure(); } }, el("option", { value: "" }, "Choose your agent"), data.others.map(o => el("option", { value: o.id }, o.name)));
+  const pick = el("select", { "aria-label": "Agent", onchange: () => { other = pick.value; show(); Scene.measure(); } }, el("option", { value: "" }, "Choose your agent"), data.others.map(o => el("option", { value: o.id }, o.name)));
+  pick.value = other;
   const where = el("p"), text = entry("", "Entry for this agent");
   const settings = () => pretty(data.others.find(o => o.id === pick.value).settings);
   const copy = copyRow(settings, { main: !offered() });
@@ -382,6 +385,66 @@ async function install(button) {
   }
 }
 
+// ---------------------------------------------------------------- a newer hive
+const getIt = u => (u.ready ? `Open Hive ${u.version}` : `Install Hive ${u.version}`);
+function newer() {
+  const u = data.update;
+  byId("update").hidden = !u?.version;
+  if (!u?.version) return;
+  byId("update-says").className = "";
+  byId("update-says").textContent = u.ready ? `Hive ${u.version} is installed. Restart your agents to use it there.` : `Hive ${u.version} is available.`;
+  byId("update").querySelector("button").textContent = getIt(u);
+}
+const WHAT = {
+  auto: "Hive asks GitHub once a day. It installs a new version by itself, except one that needs a step from you. Agents use it after a restart.",
+  notify: "Hive asks GitHub once a day and tells you here and through your agents.",
+  off: "Hive never goes online by itself.",
+};
+function choice() {
+  const u = data.update;
+  for (const id of ["updates", "choice-says"]) byId(id).hidden = !u;
+  if (!u) return;
+  byId("choice").value = u.choice;
+  byId("choice-says").textContent = WHAT[u.choice];
+}
+/** Look for a newer version, or install it and go on in it. */
+async function update(button) {
+  if (working || button.getAttribute("aria-disabled")) return;
+  const look = button.dataset.update === "look", said = button.textContent;
+  working = true;
+  const plain = button.classList.contains("link"), says = look ? "Looking…" : data.update.ready ? "Opening…" : "Installing…";
+  // a link has no glass that could show that it works
+  if (plain) { button.setAttribute("aria-disabled", "true"); button.textContent = says; } else busy(button, says);
+  const rest = () => { if (plain) button.removeAttribute("aria-disabled"); else rested(button); };
+  try {
+    if (look) {
+      take(await call("POST", "/api/look-newer"));
+      working = false;
+      agentList();
+      folders();
+      byId("s-folders").querySelector(".tell").textContent = "";
+      const next = byId("paths").querySelector("[data-update]");
+      if (!data.update?.version) next.textContent = "This is the newest version";
+      Scene.measure();
+      next.focus();
+      return;
+    }
+    const { next } = await call("POST", "/api/update");
+    if (next) { location.replace(next); return; }
+    rest();
+    working = false;
+    await load();
+  } catch (e) {
+    working = false;
+    rest();
+    button.textContent = said;
+    if (e.status !== 409 || screen !== "agents") { tell(e); return; }
+    byId("update-says").className = "wrong";
+    byId("update-says").textContent = e.message;
+    Scene.measure();
+  }
+}
+
 // ---------------------------------------------------------------- projects and folders
 const FEW = 8, REST = 4; // a button for less than that would take more room than the rows
 let all = false; // every project, or the latest few
@@ -416,6 +479,9 @@ function folders() {
   const rows = [["Notes", local(data.vault), "notes"], ["Code", local(f.projects), "code"], ["Config file", local(f.config) || "None. Hive uses its defaults.", f.config && "settings"], ["Program", local(f.program)], ["Version", data.version]];
   byId("paths").replaceChildren(...rows.map(([name, text, place]) => el("div", {}, el("dt", {}, name), el("dd", {}, breaks(text)),
     place && el("dd", {}, el("button", { class: "link", type: "button", "data-show": place, "aria-label": `Open ${name.toLowerCase()}` }, "Open")))));
+  const u = data.update;
+  if (u) byId("paths").lastElementChild.append(el("dd", {}, el("button", { class: "link", type: "button", "data-update": u.version ? "install" : "look" }, u.version ? getIt(u) : "Look for a new one")));
+  choice();
 }
 /** A line under the screen for what could not be done there. */
 const tell = e => { if (e.status === 409) byId("s-" + screen).querySelector(".tell").textContent = e.message; else failed(e); };
@@ -454,6 +520,7 @@ document.addEventListener("click", e => {
   const button = e.target.closest("button");
   if (button?.dataset.go) go(button.dataset.go);
   if (button?.dataset.do) click(button);
+  if (button?.dataset.update) update(button);
   if (button?.dataset.show) call("POST", "/api/open", { place: button.dataset.show, project: button.dataset.project ?? "", agent: button.dataset.agent ?? "" }).catch(tell);
 });
 narrow.addEventListener("change", () => { if (data && !data.setup && screen === "agents") show(); });
@@ -469,6 +536,10 @@ byId("more").addEventListener("click", () => { all = true; projects(); Scene.pos
 byId("fx").addEventListener("change", () => {
   Scene.calm(!byId("fx").checked);
   call("POST", "/api/calm", { calm: !byId("fx").checked }).catch(tell);
+});
+byId("choice").addEventListener("change", async () => {
+  try { take(await call("POST", "/api/updates", { update: byId("choice").value })); } catch (e) { tell(e); }
+  choice();
 });
 // back from Obsidian or an editor: show what is true now, on the same screen and at the same place
 document.addEventListener("visibilitychange", async () => {

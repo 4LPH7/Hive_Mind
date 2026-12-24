@@ -46,4 +46,5 @@ pub mod snapshot;
 pub mod tokens;
 pub mod trace;
 pub mod ui;
+pub mod update;
 pub mod vault_files;

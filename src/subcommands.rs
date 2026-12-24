@@ -113,6 +113,15 @@ pub enum Commands {
     /// Remove the per-user executable and shortcut, keeping all notes and settings
     #[command(visible_alias = "remove")]
     Uninstall,
+    /// Install the newest version from GitHub
+    Update {
+        /// Only say whether there is one
+        #[arg(long)]
+        check: bool,
+        /// The daily look that hive starts by itself
+        #[arg(long, hide = true, conflicts_with = "check")]
+        auto: bool,
+    },
     /// Open Hive Mind in a window of its own, the same as `hive ui`
     Setup,
     /// Launch the MCP stdio server (default with piped input)

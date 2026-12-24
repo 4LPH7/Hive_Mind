@@ -37,6 +37,34 @@ pub fn hidden(command: &mut Command) -> &mut Command {
     command
 }
 
+/// For a program that goes on when hive ends. Without this it would hold the pipes that hive got from its agent, and the
+/// agent would wait for them to close.
+pub fn apart(command: &mut Command) -> &mut Command {
+    use std::process::Stdio;
+    #[cfg(windows)]
+    {
+        use std::os::windows::io::AsRawHandle;
+        #[link(name = "kernel32")]
+        extern "system" {
+            fn SetHandleInformation(handle: *mut std::ffi::c_void, mask: u32, flags: u32) -> i32;
+        }
+        const INHERIT: u32 = 1;
+        let own = [
+            std::io::stdin().as_raw_handle(),
+            std::io::stdout().as_raw_handle(),
+            std::io::stderr().as_raw_handle(),
+        ];
+        for handle in own {
+            // SAFETY: it takes any value, and fails for one that is no handle. Programs that shall inherit one get a copy.
+            unsafe { SetHandleInformation(handle, INHERIT, 0) };
+        }
+    }
+    hidden(command)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+}
+
 /// Windows' own PowerShell by its full path, to run `script`. Values go in as environment variables, never as code.
 pub fn powershell(script: &str) -> Result<Command, String> {
     let root = std::env::var_os("SystemRoot").ok_or("Missing SystemRoot")?;

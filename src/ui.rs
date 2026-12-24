@@ -8,7 +8,7 @@ mod window;
 
 use crate::common::HiveConfig;
 use crate::index::Index;
-use crate::{agents, connect, install, programs, scan};
+use crate::{agents, connect, install, programs, scan, update};
 use access::Access;
 use http::{Request, Response};
 use serde::Deserialize;
@@ -119,6 +119,8 @@ struct Wish {
     /// What to open: `notes`, `code`, `settings`, `memory` of `project`, or the settings of an `agent`.
     place: String,
     project: String,
+    /// What to do about newer versions.
+    update: Option<crate::common::Update>,
 }
 
 impl App {
@@ -174,6 +176,22 @@ impl App {
                 let _one = lock(&self.work);
                 answered(set_up(self.folders(wish)).map(|next| serde_json::json!({ "next": next })))
             }
+            ("POST", "/api/look-newer") => {
+                let _one = lock(&self.work);
+                self.after(update::look(&self.cfg).map(|_| ()))
+            }
+            ("POST", "/api/update") => {
+                let _one = lock(&self.work);
+                answered(
+                    self.update()
+                        .map(|next| serde_json::json!({ "next": next })),
+                )
+            }
+            ("POST", "/api/updates") => {
+                let _one = lock(&self.work);
+                let choice = wish.update.ok_or("Hive does not know this choice.".into());
+                self.after(choice.and_then(|c| update::choose(&self.cfg, c)))
+            }
             ("POST", "/api/calm") => answered(
                 home::keep_calm(wish.calm).map(|()| serde_json::json!({ "calm": wish.calm })),
             ),
@@ -201,6 +219,34 @@ impl App {
         }
         let idx = slot.as_mut().expect("opened above");
         Response::json(200, &home::view(&self.cfg, idx))
+    }
+
+    /// How things are after a change, or why there was none.
+    fn after(&self, change: Result<(), String>) -> Response {
+        match change {
+            Ok(()) => self.home(),
+            Err(why) => Response::error(409, &why),
+        }
+    }
+
+    /// Install the newest version, then go on in it with the folders of this run.
+    fn update(&self) -> Result<Option<String>, String> {
+        let ready = matches!(update::news(&self.cfg), Some(update::News::Installed(_)));
+        if !ready && update::by_hand(&self.cfg)?.is_none() {
+            return Ok(None);
+        }
+        let mut command = Command::new(install::destination()?);
+        for (flag, folder) in [
+            ("--vault", &self.cfg.vault),
+            ("--projects", &self.cfg.projects),
+            ("--db", &self.cfg.db),
+        ] {
+            command.arg(flag).arg(folder);
+        }
+        if let Some(config) = &self.cfg.config_source {
+            command.arg("--config").arg(config);
+        }
+        go_on(&mut command).map(Some)
     }
 
     /// Without a choice on the page, the folders of this run stay: it can have been started with `--vault`.
@@ -235,10 +281,7 @@ impl App {
     /// Change the settings of one agent, then show how things are.
     fn agent(&self, wish: &Wish, change: fn(&Path, &str) -> Result<(), String>) -> Response {
         let _one = lock(&self.work);
-        match change(&agents::home(), &wish.agent) {
-            Ok(()) => self.home(),
-            Err(why) => Response::error(409, &why),
-        }
+        self.after(change(&agents::home(), &wish.agent))
     }
 }
 
@@ -299,7 +342,12 @@ fn set_up(wish: Wish) -> Result<String, String> {
     if wish.shortcut {
         install::shortcut(&done.program)?;
     }
-    let mut child = programs::hidden(&mut Command::new(&done.program))
+    go_on(&mut Command::new(&done.program))
+}
+
+/// The page of the installed program.
+fn go_on(program: &mut Command) -> Result<String, String> {
+    let mut child = programs::hidden(program)
         .args(["ui", "--no-open"])
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
@@ -362,6 +410,7 @@ fn end(app: &App, why: &str) -> ! {
 pub fn run(cfg: HiveConfig, vault: Vault, open: bool) -> Result<(), String> {
     let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0))
         .map_err(|e| format!("hive ui: no free port on this PC: {e}"))?;
+    update::start_if_due(&cfg);
     let port = listener.local_addr().map_err(|e| e.to_string())?.port();
     let (access, code) = Access::new(port)?;
     let app = Arc::new(App::new(cfg, vault, access));

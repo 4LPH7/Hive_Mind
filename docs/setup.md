@@ -90,8 +90,31 @@ reports that it cannot start it.
 
 ### Upgrade
 
-Double-click the new download and choose **Install this version**. Your vault and settings stay. Agents that are running
-keep the old version until you restart them. Then ask one to call `hive_status` and compare the version and the path of the
+Since 3.2.0 Hive does this by itself. Once a day, when an agent or the window starts it, the installed program asks GitHub
+for the latest release. It installs a new version in the background, checked against its published SHA-256. A new major version
+can need a step from you, so Hive only recommends it: in the window, in `hive status` and through your agents. What it sends
+is an ordinary request for a public page, which shows GitHub your IP address and nothing about you or your notes.
+
+To update at once, choose **Install** in the window, or run:
+
+```powershell
+& "$HOME\.local\share\hive\bin\hive.exe" update          # --check only says whether there is a new version
+```
+
+Choose what Hive does by itself in the window under **Settings**, or in [your config file](#configure-the-vault):
+
+| `update =` | By itself, Hive |
+|---|---|
+| `"auto"` | looks once a day and installs (default) |
+| `"notify"` | looks once a day and only tells you |
+| `"off"` or any other word | never goes online. `hive update` still works |
+
+Hive uses the `curl.exe` that is part of Windows. Behind a proxy, set `HTTPS_PROXY`. To go back to an older version, set
+`update` to `"notify"` or `"off"` first.
+
+Coming from 3.1.2 or older, or without a connection, double-click the new download and choose **Install this version**.
+
+Your vault and settings stay. Agents that are running keep the old version until you restart them. Then ask one to call `hive_status` and compare the version and the path of the
 program. A client configured with an absolute path ignores changes to PATH.
 
 ## Linux and macOS
@@ -226,6 +249,7 @@ Set these environment variables when you prefer not to edit the config file:
 | `HIVE_ACE_DISABLE=1` | Disable the Claude/Codex stop checkpoint prompt |
 | `HIVE_SNAPSHOT=1` | Stop hook commits only the vault files the session wrote (secret check first) |
 | `HIVE_BIN` | Binary the Python launchers run |
+| `HIVE_UPDATE` | `auto`, `notify` or `off`, as [`update`](#upgrade) in `config.toml` |
 
 Without explicit paths, the vault defaults to `~/Documents/Vault`, projects to `~/Projects`, the index, hook state and artifact cache to `~/.cache/hive`, and the ledger to `~/.local/state/hive`. On Windows all of them are in `~\.local\state\hive`. `db = "..."` and `ledger = "..."` in `config.toml` override them. Keep them out of `%APPDATA%`/`%LOCALAPPDATA%`: the Claude desktop app redirects files it creates there to its private package store, which other clients cannot see.
 

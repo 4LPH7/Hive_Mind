@@ -311,6 +311,18 @@ fn write(file: &Path, old: Option<&[u8]>, new: &[u8]) -> Result<(), String> {
     done
 }
 
+/// `edit` turns the text of a file into its new text. A link stays a link, and a change by others in the meantime wins.
+pub(crate) fn rewrite(
+    file: &Path,
+    edit: impl FnOnce(&str) -> Result<String, String>,
+) -> Result<(), String> {
+    let file = real(file)?;
+    let old = read(&file)?;
+    let text = String::from_utf8(old.clone().unwrap_or_default())
+        .map_err(|_| "The file is not UTF-8 text.")?;
+    write(&file, old.as_deref(), edit(&text)?.as_bytes())
+}
+
 /// Whatever is there, whole or not at all.
 fn put(file: &Path, new: &[u8]) -> Result<(), String> {
     write(file, read(file)?.as_deref(), new)

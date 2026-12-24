@@ -28,6 +28,7 @@ pub struct Home {
     pub obsidian: bool,
     /// No lightning and no motion.
     pub calm: bool,
+    pub update: Option<crate::update::Shown>,
 }
 
 /// The page cannot remember this by itself: its address has another port every time.
@@ -99,18 +100,10 @@ pub fn before_setup() -> Home {
 fn folders(cfg: &HiveConfig) -> Folders {
     let ready = agents::installed(&agents::home()).is_some();
     let program = agents::program(&agents::home());
-    let same = |a: &std::path::Path, b: &std::path::Path| {
-        a == b
-            || a.canonicalize()
-                .ok()
-                .is_some_and(|a| b.canonicalize().is_ok_and(|b| a == b))
-    };
-    let here = std::env::current_exe().unwrap_or_default();
-    let place = crate::install::destination().unwrap_or_default();
     let config = cfg.config_source.as_ref();
     Folders {
         projects: cfg.projects.display().to_string(),
-        installed: same(&here, &place),
+        installed: crate::install::is_this(),
         ready,
         program: program.display().to_string(),
         config: config.map(|p| p.display().to_string()).unwrap_or_default(),
@@ -143,6 +136,7 @@ pub fn view(cfg: &HiveConfig, idx: &mut Index) -> Home {
         others: agents::others(),
         folders: folders(cfg),
         obsidian: crate::scan::obsidian_has(&cfg.vault),
+        update: crate::update::shown(cfg),
         calm: calm_file().exists(),
     }
 }
