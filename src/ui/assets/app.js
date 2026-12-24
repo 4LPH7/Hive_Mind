@@ -2,7 +2,7 @@
 // The screens. Everything that comes from the vault or from an agent is set as text, never as markup.
 
 const byId = id => document.getElementById(id);
-const KEY = "hive-token";
+const KEY = "hive-token", FRESH = ".new"; // FRESH: on the link that setup goes on with
 const store = {
   get token() { try { return sessionStorage.getItem(KEY); } catch { return null; } },
   set token(t) { try { sessionStorage.setItem(KEY, t); } catch { /* this window works until it is reloaded */ } this.now = t; },
@@ -28,15 +28,17 @@ async function call(method, path, data = null, headers = {}) {
   if (!res.ok) throw Object.assign(new Error(body.error || "Hive did not answer."), { status: res.status });
   return body;
 }
+/** Trade the code in the address for the token. True: this window comes straight from setup. */
 async function signIn() {
-  const code = location.hash.slice(1);
-  if (!/^[0-9a-f]{64}$/.test(code)) return;
+  const [, code, fresh] = /^#([0-9a-f]{64})(\.new)?$/.exec(location.hash) ?? [];
+  if (!code) return false;
   history.replaceState(null, "", "/");
   try {
     store.token = (await call("POST", "/api/session", null, { "X-Hive-Code": code })).token;
   } catch (e) {
     if (!store.token) throw e;
   }
+  return Boolean(fresh);
 }
 /** One request that stays open. Hive ends when it is gone, and this page says so when hive ends. */
 async function stay() {
@@ -44,8 +46,7 @@ async function stay() {
     const res = await fetch("/api/stay", { headers: { Authorization: "Bearer " + (store.now || store.token || "") } });
     if (res.ok) await res.body.getReader().read();
   } catch { /* gone */ }
-  if (!byId("gate").hidden || document.hidden) return;
-  gate("Hive is not running", "Open Hive Mind again from the Start menu, or run ", el("code", {}, "hive ui"), ".");
+  if (byId("gate").hidden && !document.hidden) ended();
 }
 const SCREENS = ["setup", "agents", "projects", "folders"];
 function gate(title, ...text) {
@@ -54,12 +55,21 @@ function gate(title, ...text) {
   byId("gate").hidden = false;
   byId("gate-title").textContent = title;
   byId("gate-text").replaceChildren(...text);
+  Creature.busy();
   Creature.pose(null);
+}
+const again = () => ["Open Hive Mind again from the Start menu, or run ", el("code", {}, "hive ui"), "."];
+const ended = () => gate("Hive is not running", ...again());
+function failed(e) {
+  if (e.status === 401) gate("This window is not signed in any more", ...again());
+  else if (e.status) gate("Something went wrong", e.message);
+  else ended();
 }
 
 // ---------------------------------------------------------------- words
-const NUMBERS = ["No", "One", "Two", "Three", "Four"];
+const NUMBERS = ["", "One", "Two", "Three", "Four"];
 const plural = (n, one, many = one + "s") => `${n.toLocaleString("en")} ${n === 1 ? one : many}`;
+const names = list => (list.length < 2 ? list.join("") : `${list.slice(0, -1).join(", ")} and ${list.at(-1)}`);
 /** Whole days since a date such as 2026-12-23 or a ledger time, by this PC's calendar. */
 function days(text) {
   const m = /^(\d{4})-(\d\d)-(\d\d)/.exec(text || "");
@@ -67,149 +77,199 @@ function days(text) {
   const now = new Date();
   return Math.round((Date.UTC(now.getFullYear(), now.getMonth(), now.getDate()) - Date.UTC(+m[1], m[2] - 1, +m[3])) / 864e5);
 }
+const ago = d => (d <= 0 ? "today" : d === 1 ? "yesterday" : `${d} days ago`);
 /** A path that wraps after a backslash, not in the middle of a name. */
 const breaks = path => path.split(/(?<=[\\/])/).flatMap((part, i) => (i ? [el("wbr"), part] : [part]));
 /** JSON on several lines, short lists on one; anything else as it is. */
 const pretty = text => { try { return JSON.stringify(JSON.parse(text), null, 2).replace(/\[\s+([^[\]{}]*?)\s+\]/g, (_, list) => `[${list.replace(/\s+/g, " ")}]`); } catch { return text; } };
-const ago = d => (d <= 0 ? "today" : d === 1 ? "yesterday" : `${d} days ago`);
-const HOLDS = ["connected", "launcher"];
-/** For each state of an agent's entry: the word in the list, then title, text and button beside it. */
+
+const HOLDS = ["connected", "launcher"], WRONG = ["broken", "other", "unreadable"];
+/** For each state of an agent's entry: the words in the list, then title, text and button beside it. */
 const LINKS = {
-  connected: ["Connected", a => [`${a.name} is connected`, "It starts Hive by itself and can read your notes."]],
-  launcher: ["Connected through Python", a => [`${a.name} uses the older launcher`, "It works, but it needs Python. The program alone is enough.", "Switch to the program"]],
-  broken: ["Cannot find Hive", a => [`${a.name} cannot find Hive`, "Its settings name a program that is not there any more.", "Repair"]],
-  other: ["Starts something else", a => [`${a.name} starts another program as hive`, `Look at the entry named hive in ~/${a.file} before you replace it.`, "Replace it"]],
+  connected: ["Connected", a => [`${a.name} is connected`, "It starts Hive by itself and reads your notes."]],
+  launcher: ["Connected through Python", a => [`${a.name} starts Hive through Python`, "That works. It can also start hive.exe directly, without Python.", "Use hive.exe"]],
+  broken: ["Its entry points to a missing program", a => [`${a.name} cannot find Hive`, "Its settings name a program that is not there any more.", "Repair"]],
+  other: ["Its hive entry starts another program", a => [`${a.name} starts another program as hive`, `Look at the entry named hive in ~/${a.file} before you replace it.`, "Replace it"]],
   off: ["Not connected", a => [`${a.name} does not have this memory yet`, null, `Connect ${a.name}`]],
-  unreadable: ["Settings cannot be read", a => [`The settings of ${a.name} cannot be read`, `Repair ~/${a.file} first. Hive does not touch a file it cannot read.`]],
+  unreadable: ["Its settings cannot be read", a => [`Hive cannot read the settings of ${a.name}`, `So it leaves ~/${a.file} alone. Correct the file in an editor, then check again.`]],
 };
 const HOW = {
-  file: a => `Hive adds this entry to ~/${a.file}. Everything else in that file stays, and a copy of it is kept.`,
-  command: a => `Hive runs the command of ${a.name} for this. Your other settings stay.`,
+  file: a => `Hive ${a.link === "off" ? "adds this entry to" : "replaces its entry in"} ~/${a.file}. Everything else in the file stays, and Hive keeps a copy of it.`,
+  command: a => `Hive ${a.link === "off" ? "" : "takes the old entry out and "}runs this ${a.name} command for you. Your other settings do not change.`,
   copy: a => `Hive cannot do this by itself here. Copy the entry into ~/${a.file}, next to what is there.`,
 };
+/** Clients that read their entry from a file with somebody else's name on it. */
+const SHARED = { vscode: "VS Code reads it for Copilot, together with GitHub Copilot CLI.", copilot: "VS Code reads the same file." };
 
 // ---------------------------------------------------------------- agents
-let data = null, chosen = null, all = false, note = "", wrong = false, screen = "agents"; // note: what the last click did, and whether it failed
-const FEW = 8;
+let data = null, chosen = null, screen = "agents";
+let note = "", wrong = false; // what the last click did, and whether it failed
+let running = false, batch = null; // several agents at once: at work, and after it { done, missed }
+const agent = id => data.agents.find(a => a.id === id);
+/** Agents that one click can connect. */
+const free = () => data.agents.filter(a => a.link === "off" && a.how !== "copy");
+const row = id => document.querySelector(`#hosts label[data-id="${id}"]`);
 
-function copyRow(text) {
-  const said = el("span", { role: "status" });
-  const copy = () => navigator.clipboard.writeText(text()).then(() => { said.textContent = "Copied"; }, () => { said.textContent = "Select the text and copy it"; });
-  return el("div", { class: "row" }, el("button", { class: "act quiet", type: "button", onclick: copy }, "Copy entry"), said);
+function headline() {
+  const held = data.agents.filter(a => HOLDS.includes(a.link)).length, n = data.agents.length;
+  if (!n) return "No known agent on this PC";
+  if (!held) return byId("fresh").hidden ? "No agent has this memory yet" : "Now connect your agents";
+  if (held < n) return `${NUMBERS[held]} of ${NUMBERS[n].toLowerCase()} agents ${held === 1 ? "has" : "have"} this memory`;
+  return n === 1 ? "Your agent has this memory" : n === 2 ? "Both agents share this memory" : `All ${NUMBERS[n].toLowerCase()} agents share this memory`;
+}
+function everyoneSays() {
+  const open = free();
+  if (open.length === 2) return `Connect ${names(open.map(a => a.name))}`;
+  return open.length === data.agents.length ? `Connect all ${open.length}` : `Connect the other ${open.length}`;
 }
 function agentList() {
   const list = [...data.agents, { id: "", name: "Another agent", word: "VS Code, Zed, Kiro and more" }];
   if (!list.some(a => a.id === chosen)) chosen = (data.agents.find(a => !HOLDS.includes(a.link)) ?? list[0]).id;
   const box = byId("hosts"), old = [...box.querySelectorAll("label")];
   if (old.length !== list.length || old.some((l, i) => l.dataset.id !== list[i].id)) {
-    box.replaceChildren(box.querySelector("legend"), ...list.map(a => el("label", { "data-id": a.id },
-      el("input", { type: "radio", name: "agent", value: a.id }), el("span", { class: "word", "data-quiet": "2" }, a.name), el("span", { class: "is", "data-quiet": "2" }))));
+    box.replaceChildren(box.querySelector("legend"), ...list.map(a => el("label", { "data-id": a.id, "data-quiet": true },
+      el("input", { type: "radio", name: "agent", value: a.id }), el("span", { class: "word" }, a.name), el("span", { class: "is" }))));
   }
-  for (const [i, label] of [...box.querySelectorAll("label")].entries()) {
-    const a = list[i], d = days(a.seen);
-    label.classList.toggle("bad", ["broken", "other", "unreadable"].includes(a.link));
+  for (const a of list) {
+    const label = row(a.id), is = label.querySelector(".is"), d = days(a.seen);
     label.querySelector("input").checked = a.id === chosen;
-    label.querySelector(".is").textContent = a.link ? a.word + (HOLDS.includes(a.link) && d != null ? `, last seen ${ago(d)}` : "") : a.word;
+    is.textContent = a.word + (HOLDS.includes(a.link) && d != null ? `, last seen ${ago(d)}` : "");
+    is.className = `is${HOLDS.includes(a.link) ? " yes" : WRONG.includes(a.link) ? " no" : ""}`;
   }
-  const held = data.agents.filter(a => HOLDS.includes(a.link)).length, n = data.agents.length;
-  byId("lead").textContent = !n ? "No known agent on this PC"
-    : held === n ? (n === 1 ? "Your agent has this memory" : `All ${NUMBERS[n].toLowerCase()} agents share this memory`)
-    : held ? `${NUMBERS[held]} of ${NUMBERS[n].toLowerCase()} agents ${held === 1 ? "has" : "have"} this memory`
-    : "No agent has this memory yet";
-  byId("everyone").hidden = free().length < 2;
-  byId("everyone").textContent = everyoneSays();
+  byId("lead").textContent = headline();
   byId("newer").hidden = data.folders.installed;
+  if (running) return;
+  byId("everyone").hidden = free().length < 2;
+  if (free().length > 1) byId("everyone").textContent = everyoneSays();
 }
-/** Agents that one click can connect. */
-const everyoneSays = () => (free().length === 2 ? "Connect both" : `Connect all ${free().length}`);
-const free = () => data.agents.filter(a => a.link === "off" && a.how !== "copy");
+
+const act = (kind, label, quiet = false) => el("button", { class: `act${quiet ? " quiet" : ""}`, type: "button", "data-do": kind }, label);
+function copyRow(text, ...before) {
+  const said = el("span", { role: "status" });
+  const copy = () => navigator.clipboard.writeText(text()).then(() => { said.textContent = "Copied"; }, () => { said.textContent = "Select the text and copy it"; });
+  return el("div", { class: "row" }, before, el("button", { class: "act quiet", type: "button", onclick: copy }, "Copy entry"), said);
+}
+const title = text => el("h2", { tabindex: "-1" }, text);
+const entry = (text, label = "What Hive adds") => el("pre", { tabindex: "0", role: "group", "aria-label": label }, text);
+const restart = (who, whom = "it") => ["Restart ", who, `, then ask ${whom} to call `, el("code", {}, "hive_status"), "."];
+
+/** The panel beside the list: any other client, several agents at once, or the one that is chosen. */
 function detail() {
-  const box = byId("detail"), a = data.agents.find(x => x.id === chosen);
-  if (!a) {
-    const pick = el("select", { "aria-label": "Agent", onchange: () => show() }, data.others.map(o => el("option", { value: o.id }, o.name)));
-    const where = el("p"), entry = el("pre", { tabindex: "0", role: "group", "aria-label": "Entry for this agent" });
-    const show = () => { const o = data.others.find(x => x.id === pick.value); where.textContent = `The entry goes into: ${o.place}`; entry.textContent = pretty(o.settings); Creature.measure(); };
-    box.replaceChildren(el("h2", {}, "Any agent that speaks MCP can join"), pick, where, entry, copyRow(() => entry.textContent));
-    show();
-    return;
-  }
-  const [title, text, action] = LINKS[a.link][1](a), act = (kind, label, quiet) => el("button", { class: "act" + (quiet ? " quiet" : ""), type: "button", "data-do": kind }, label);
-  const parts = [el("h2", {}, title), text && el("p", {}, text)];
-  if (action && a.link !== "off") parts.push(el("p", { class: "dim" }, HOW[a.how](a)));
-  if (action && a.link === "off") parts.push(el("p", {}, HOW[a.how](a)));
-  if (action || a.link === "unreadable") parts.push(el("pre", { tabindex: "0", role: "group", "aria-label": "What Hive adds" }, a.how === "command" ? a.command : pretty(a.settings)));
-  if (a.link === "connected" && !a.seen && !note) parts.push(el("p", {}, `Not used yet. Restart ${a.name} and ask it to call `, el("code", {}, "hive_status"), "."));
-  parts.push(note && el("p", wrong ? { class: "wrong", role: "alert" } : {}, note));
-  if (action && a.how !== "copy") parts.push(el("div", { class: "row" }, act("connect", action), a.undo && act("undo", "Undo", true)));
-  else if (action || a.link === "unreadable") parts.push(copyRow(() => pretty(a.settings)));
-  else if (a.how !== "copy") parts.push(el("div", { class: "row" }, a.undo ? act("undo", "Undo", true) : act("disconnect", "Disconnect", true)));
-  box.replaceChildren(...parts.filter(Boolean));
+  const a = agent(chosen);
+  byId("detail").replaceChildren(...(batch ? together(batch) : a ? one(a) : another()).flat().filter(Boolean));
+}
+function another() {
+  const pick = el("select", { "aria-label": "Agent", onchange: () => { show(); Creature.measure(); } }, data.others.map(o => el("option", { value: o.id }, o.name)));
+  const where = el("p"), text = entry("", "Entry for this agent");
+  const show = () => {
+    const o = data.others.find(x => x.id === pick.value);
+    where.textContent = `The entry goes into ${o.place}. ${SHARED[o.id] ?? ""}`;
+    text.textContent = pretty(o.settings);
+  };
+  show();
+  return [title("Any agent that speaks MCP can join"), pick, where, text, copyRow(() => text.textContent)];
+}
+function one(a) {
+  const [head, text, action] = LINKS[a.link][1](a), quiet = free().length > 1; // then the button for all of them is the main one
+  const adds = a.how === "command" ? a.command : pretty(a.settings), back = a.undo && !["off", "connected"].includes(a.undo) && act("undo", "Put back the old entry", true);
+  const parts = [title(head), text && el("p", {}, text)];
+  if (action) parts.push(el("p", {}, HOW[a.how](a)));
+  if (action || a.link === "unreadable") parts.push(entry(adds));
+  if (note) parts.push(el("p", wrong ? { class: "wrong", role: "alert" } : {}, note));
+  else if (a.link === "connected" && !a.seen && !running) parts.push(el("p", {}, "It has not used Hive yet. ", restart(a.name)));
+  if (running) return parts;
+  if (a.link === "unreadable") parts.push(copyRow(() => adds, act("again", "Check again")));
+  else if (action && a.how === "copy") parts.push(copyRow(() => adds));
+  else if (action) parts.push(el("div", { class: "row" }, act("connect", wrong ? "Try again" : action, quiet), back));
+  else if (a.how !== "copy") parts.push(el("div", { class: "row" }, act(a.undo === "off" ? "undo" : "disconnect", "Disconnect", true), back));
+  return parts;
+}
+function together({ done, missed }) {
+  const all = done.length > 2 && done.length === data.agents.length;
+  const head = !done.length ? "No agent was connected" : all ? `All ${NUMBERS[done.length].toLowerCase()} agents are connected` : `${names(done.map(id => agent(id).name))} ${done.length > 1 ? "are" : "is"} connected`;
+  return [title(head), done.length && el("p", {}, done.length > 1 ? restart("them", "one of them") : restart("it")),
+    missed.map(text => el("p", { class: "wrong", role: "alert" }, text)),
+    done.length && el("div", { class: "row" }, act("part", done.length > 2 ? `Disconnect all ${done.length}` : done.length > 1 ? "Disconnect both" : "Disconnect", true))];
 }
 /** Every arm is an agent that has this memory. */
-function hold(strike = null) {
-  const word = id => document.querySelector(`#hosts label[data-id="${id}"] .word`);
-  Creature.pose(byId("detail"), data.agents.filter(a => HOLDS.includes(a.link)).map(a => [a.id, word(a.id)]), { strike });
+const hold = (strike = null) => Creature.pose(byId("detail"), data.agents.filter(a => HOLDS.includes(a.link)).map(a => [a.id, row(a.id)]), { strike });
+/** List and panel as things are now. What stood above the list may be gone: then the list slides up to its place. */
+function show(strike = null) {
+  const list = byId("hosts"), before = list.getBoundingClientRect().top;
+  agentList();
+  detail();
+  hold(strike);
+  const by = before - list.getBoundingClientRect().top;
+  if (by && !document.documentElement.classList.contains("calm")) list.animate([{ transform: `translateY(${by}px)` }, { transform: "none" }], { duration: 240, easing: "cubic-bezier(.2,0,0,1)" });
 }
-async function act(button) {
-  const kind = button.dataset.do, a = data.agents.find(x => x.id === chosen), before = a.link;
-  if (button.getAttribute("aria-disabled")) return;
+const ask = (kind, id) => call("POST", "/api/" + kind, { agent: id }).then(take);
+const refresh = () => call("GET", "/api/home").then(take);
+const look = () => byId("detail").querySelector("h2").focus({ focusVisible: false });
+const SAYS = { connect: "Connecting…", undo: "Putting it back…", disconnect: "Disconnecting…", part: "Disconnecting…", again: "Checking…" };
+
+async function click(button) {
+  const kind = button.dataset.do, a = agent(chosen);
+  if (running || button.getAttribute("aria-disabled")) return;
   button.setAttribute("aria-disabled", "true");
-  button.textContent = kind === "connect" ? "Connecting…" : kind === "undo" ? "Undoing…" : "Disconnecting…";
-  Creature.busy(true);
+  button.textContent = kind === "undo" && a.undo === "off" ? SAYS.disconnect : SAYS[kind];
+  if (kind === "connect") Creature.busy([row(a.id)]);
+  note = "";
+  wrong = false;
   try {
-    take(await call("POST", "/api/" + kind, { agent: a.id }));
-    const now = data.agents.find(x => x.id === a.id)?.link;
-    note = now === "connected" ? `Restart ${a.name}, then ask it to call hive_status.` : "";
-    wrong = false;
-    agentList();
-    detail();
-    hold(now === "connected" && before !== "connected" ? a.id : null);
-    byId("detail").querySelector("button")?.focus({ focusVisible: false });
+    if (kind === "again") await refresh();
+    else if (kind === "part") for (const id of batch.done) await ask(agent(id).undo === "off" ? "undo" : "disconnect", id);
+    else await ask(kind, a.id);
+    batch = null;
+    if (kind === "connect" && agent(a.id)?.link === "connected") note = `Restart ${a.name}, then ask it to call hive_status.`;
   } catch (e) {
     if (!e.status || e.status === 401) { failed(e); return; }
-    note = `${e.message} Nothing was changed.`;
-    wrong = true;
-    detail();
-    hold();
-  } finally { Creature.busy(false); }
+    try { await refresh(); } catch (gone) { failed(gone); return; }
+    batch = null;
+    // the panel says by itself that the settings cannot be read, and what to do then
+    if (agent(a?.id)?.link !== "unreadable") [note, wrong] = [e.message, true];
+  }
+  Creature.busy();
+  show(kind === "connect" && !wrong && a && agent(a.id)?.link === "connected" ? a.id : null);
+  look();
 }
 
 /** One after the other, so that each file is changed alone and each arm can be seen. */
 async function everyone() {
-  const all_ = byId("everyone");
-  if (all_.getAttribute("aria-disabled")) return;
-  all_.setAttribute("aria-disabled", "true");
-  Creature.busy(true);
+  if (running) return;
+  const button = byId("everyone"), open = free(), done = [], missed = [];
+  running = true;
+  button.setAttribute("aria-disabled", "true");
   note = "";
-  const missed = [];
+  wrong = false;
+  batch = null;
   try {
-    for (const a of free()) {
-      all_.textContent = `Connecting ${a.name}…`;
-      chosen = a.id;
-      try { take(await call("POST", "/api/connect", { agent: a.id })); } catch (e) {
-        if (!e.status || e.status === 401) { failed(e); return; }
-        missed.push(`${a.name}: ${e.message}`);
+    for (const [i, { id, name }] of open.entries()) {
+      chosen = id;
+      button.textContent = `Connecting ${name}, ${i + 1} of ${open.length}…`;
+      show();
+      Creature.busy([row(id)]);
+      try { await ask("connect", id); done.push(id); } catch (e) {
+        if (!e.status || e.status === 401) throw e;
+        missed.push(`${name}: ${e.message}`);
       }
-      note = missed.length ? missed.join(" ") : "Restart your agents, then ask one of them to call hive_status.";
-      wrong = missed.length > 0;
-      agentList();
-      detail();
-      hold(data.agents.find(x => x.id === a.id)?.link === "connected" ? a.id : null);
-      await new Promise(done => setTimeout(done, calm.matches ? 0 : 520));
+      Creature.busy();
+      show(done.includes(id) ? id : null);
+      await new Promise(next => setTimeout(next, calm.matches ? 0 : 560));
     }
-  } finally {
-    all_.removeAttribute("aria-disabled");
-    Creature.busy(false);
-    if (byId("gate").hidden) { agentList(); byId("detail").scrollIntoView({ block: "nearest" }); }
+    if (missed.length) await refresh();
+    batch = { done, missed };
+  } catch (e) { failed(e); return; } finally {
+    running = false;
+    button.removeAttribute("aria-disabled");
   }
+  show();
+  look();
 }
 async function install(button) {
   if (button.getAttribute("aria-disabled")) return;
   button.setAttribute("aria-disabled", "true");
   button.textContent = "Installing…";
-  Creature.busy(true);
   try { location.replace((await call("POST", "/api/setup", {})).next); } catch (e) {
-    Creature.busy(false);
     button.removeAttribute("aria-disabled");
     button.textContent = "Try again";
     byId("newer-why").textContent = e.message;
@@ -217,32 +277,40 @@ async function install(button) {
 }
 
 // ---------------------------------------------------------------- projects and folders
+const FEW = 8;
+let all = false; // every project, or the latest few
 function projects() {
-  const h = data.health, stale = data.projects.filter(p => p.graph === "stale").length;
-  const rows = [
-    ["Notes", h.unreadable.length ? `${plural(h.unreadable.length, "note")} cannot be read` : plural(h.notes, "note")],
+  const h = data.health, list = data.projects, graphs = list.filter(p => p.graph && p.graph !== "missing"), stale = graphs.filter(p => p.graph === "stale").length;
+  const cells = [
+    ["Notes", h.notes.toLocaleString("en") + (h.unreadable.length ? `, ${h.unreadable.length} cannot be read` : "")],
     ["Search", h.index_error ? "Not up to date" : "Up to date"],
-    ["Code graphs", stale ? `${stale} out of date` : "Up to date"],
+    ["Code graphs", !graphs.length ? "None yet" : `${graphs.length} of ${plural(list.length, "project")}${stale ? `, ${stale} out of date` : ""}`],
     ["Inbox", h.waiting ? `${plural(h.waiting, "note")} to file` : "Nothing waiting"],
   ];
-  byId("health").replaceChildren(...rows.map(([name, text]) => el("div", {}, el("dt", {}, name), el("dd", {}, text))));
+  byId("health").replaceChildren(...cells.map(([name, text]) => el("div", {}, el("dt", {}, name), el("dd", {}, text))));
   byId("trouble").textContent = h.index_error || (h.unreadable.length ? "Not UTF-8 text, so agents cannot find them: " + h.unreadable.join(", ") : "");
-  const graphs = { current: "Up to date", stale: "Out of date", missing: "None", unknown: "Unknown" }, list = data.projects;
+  byId("no-graphs").hidden = graphs.length > 0 || !list.some(p => p.graph);
+  const words = { current: "Up to date", stale: "Out of date", missing: "None yet", unknown: "Unknown" };
   const link = p => "obsidian://open?path=" + encodeURIComponent(`${data.vault}/${p.note}`.replaceAll("\\", "/"));
+  const open = p => (data.obsidian ? el("a", { href: link(p), "aria-label": `Open note of ${p.slug} in Obsidian` }, "Open note")
+    : el("button", { class: "link", type: "button", "data-show": "memory", "data-project": p.slug, "aria-label": `Open note of ${p.slug}` }, "Open note"));
   byId("rows").replaceChildren(...(all ? list : list.slice(0, FEW)).map(p => {
     const d = days(p.updated), age = d == null ? "No date" : d <= 0 ? "Written today" : `${plural(d, "day")} old`;
-    return el("tr", {}, el("td", {}, p.slug), el("td", {}, age + (p.newer ? `, ${plural(p.newer, "newer note")}` : "")), el("td", {}, `${graphs[p.graph] ?? "No repository"}`),
-      el("td", {}, el("a", { href: link(p), "aria-label": `Open note of ${p.slug} in Obsidian` }, "Open note")));
+    return el("tr", {}, el("td", {}, p.slug), el("td", {}, age + (p.newer ? `, ${plural(p.newer, "newer note")}` : "")), el("td", {}, words[p.graph] ?? "No repository"), el("td", {}, open(p)));
   }));
   if (!list.length) byId("rows").replaceChildren(el("tr", {}, el("td", { colspan: 4 }, "No project has a memory yet. An agent writes one at the end of its first session.")));
   byId("more").hidden = all || list.length <= FEW;
   byId("more").textContent = `Show all ${list.length}`;
 }
+const local = path => (/^[a-z]:/i.test(path) ? path.replaceAll("/", "\\") : path); // as Windows writes it
 function folders() {
-  const f = data.folders, local = p => (/^[a-z]:/i.test(p) ? p.replaceAll("/", "\\") : p); // as Windows writes it
-  const rows = [["Notes", local(data.vault)], ["Code", local(f.projects)], ["Program", local(f.program)], ["Settings", local(f.config) || "None. Hive uses its defaults."], ["Version", data.version]];
-  byId("paths").replaceChildren(...rows.map(([name, text]) => el("div", {}, el("dt", {}, name), el("dd", {}, breaks(text)))));
+  const f = data.folders;
+  const rows = [["Notes", local(data.vault), "notes"], ["Code", local(f.projects), "code"], ["Settings", local(f.config) || "None. Hive uses its defaults.", f.config && "settings"], ["Program", local(f.program)], ["Version", data.version]];
+  byId("paths").replaceChildren(...rows.map(([name, text, place]) => el("div", {}, el("dt", {}, name), el("dd", {}, breaks(text)),
+    place && el("dd", {}, el("button", { class: "link", type: "button", "data-show": place, "aria-label": `Open ${name.toLowerCase()}` }, "Open")))));
 }
+/** A line under the screen for what could not be done there. */
+const tell = e => { if (e.status === 409) byId("s-" + screen).querySelector(".tell").textContent = e.message; else failed(e); };
 
 // ---------------------------------------------------------------- moving between screens
 function go(name, strike = null) {
@@ -256,62 +324,62 @@ function go(name, strike = null) {
 function take(home) {
   data = home;
   data.agents = data.agents.filter(a => a.link !== "absent").map(a => ({ ...a, word: LINKS[a.link][0] }));
+  byId("fx").checked = !(data.calm || calm.matches);
+  Creature.calm(data.calm);
 }
+/** Ask hive for everything and fill the screens. False: there is no memory to show yet. */
 async function load() {
-  take(await call("GET", "/api/home"));
+  await refresh();
   byId("gate").hidden = true;
-  if (data.broken) {
-    byId("nav").hidden = true;
-    if (!data.setup) { gate("Hive cannot open your notes", data.broken.replace(/^hive: /, "")); return false; }
-    go("setup");
-    Setup.show(data.setup, data.broken);
-    return false;
-  }
-  byId("nav").hidden = false;
+  byId("nav").hidden = Boolean(data.broken);
+  if (data.setup) { go("setup"); Setup.show(data.setup); return false; }
+  if (data.broken) { gate("Hive cannot open your notes", data.broken.replace(/^hive: /, "")); return false; }
   agentList();
   detail();
   projects();
   folders();
   return true;
 }
-function failed(e) {
-  if (e.status === 401) gate("This window is not signed in any more", "Open Hive Mind again from the Start menu, or run ", el("code", {}, "hive ui"), ".");
-  else if (e.status) gate("Something went wrong", e.message);
-  else gate("Hive is not running", "Open Hive Mind again from the Start menu, or run ", el("code", {}, "hive ui"), ".");
-}
 
 document.addEventListener("click", e => {
   const button = e.target.closest("button");
   if (button?.dataset.go) go(button.dataset.go);
-  if (button?.dataset.do) act(button);
+  if (button?.dataset.do) click(button);
+  if (button?.dataset.show) call("POST", "/api/open", { place: button.dataset.show, project: button.dataset.project ?? "" }).catch(tell);
 });
-byId("hosts").addEventListener("change", e => { chosen = e.target.value; note = ""; wrong = false; detail(); hold(); });
+byId("hosts").addEventListener("change", e => {
+  if (running) { row(chosen).querySelector("input").checked = true; return; }
+  [chosen, note, wrong, batch] = [e.target.value, "", false, null];
+  detail();
+  hold();
+});
 byId("everyone").addEventListener("click", everyone);
 byId("install").addEventListener("click", e => install(e.target));
-byId("more").addEventListener("click", () => { all = true; projects(); byId("rows").querySelectorAll("a")[FEW]?.focus(); });
+byId("more").addEventListener("click", () => { all = true; projects(); Creature.pose(null); byId("rows").querySelectorAll("a,button")[FEW]?.focus(); });
 byId("quit").addEventListener("click", async () => {
   await call("POST", "/api/quit").catch(() => {});
   gate("Hive is closed", "Your agents keep their memory. You can close this window.");
   close();
 });
-byId("fx").addEventListener("change", () => { try { localStorage.setItem("hive-calm", byId("fx").checked ? "" : "1"); } catch { /* not remembered */ } Creature.calm(!byId("fx").checked); });
-// back from Obsidian or an editor: show what is true now, on the same screen
+byId("fx").addEventListener("change", () => {
+  Creature.calm(!byId("fx").checked);
+  call("POST", "/api/calm", { calm: !byId("fx").checked }).catch(tell);
+});
+// back from Obsidian or an editor: show what is true now, on the same screen and at the same place
 document.addEventListener("visibilitychange", async () => {
-  if (document.hidden || !data || data.broken || !byId("gate").hidden || document.querySelector("[aria-disabled=true]")) return;
-  try { if (await load()) go(screen); } catch (e) { failed(e); }
+  if (document.hidden || running || !data || data.broken || !byId("gate").hidden || document.querySelector("[aria-disabled=true]")) return;
+  try { if (await load()) screen === "agents" ? hold() : Creature.measure(); } catch (e) { failed(e); }
 });
 
 (async () => {
   const wanted = location.hash.slice(1);
-  let still = calm.matches;
-  try { still ||= localStorage.getItem("hive-calm") === "1"; } catch { /* default */ }
-  byId("fx").checked = !still;
-  Creature.calm(still);
   await document.fonts.ready;
   Creature.pose(null);
   try {
-    await signIn();
+    byId("fresh").hidden = !await signIn();
     stay();
-    if (await load()) go(["projects", "folders"].includes(wanted) ? wanted : "agents", data.agents.find(a => HOLDS.includes(a.link))?.id);
+    if (!await load()) return;
+    byId("fresh").replaceChildren("Hive Mind is set up. Your notes are in ", ...breaks(local(data.vault)), ".");
+    go(["projects", "folders"].includes(wanted) ? wanted : "agents", data.agents.find(a => HOLDS.includes(a.link))?.id);
   } catch (e) { failed(e); }
 })();

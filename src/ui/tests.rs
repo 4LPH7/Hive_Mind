@@ -41,6 +41,8 @@ fn test_only_the_static_page_answers_without_the_token() {
             ("POST", "/api/look"),
             ("POST", "/api/pick"),
             ("POST", "/api/setup"),
+            ("POST", "/api/open"),
+            ("POST", "/api/calm"),
             ("GET", "/api/x"),
         ] {
             assert_eq!(

@@ -42,10 +42,10 @@ SOFTWARE.
 The `model2vec-rs` crate (MIT) and the `tokenizers` crate (Apache-2.0) are linked only with
 the `semantic` feature; their licenses ship with their sources on crates.io.
 
-## Fonts of the website
+## Fonts of the website and the window
 
 `docs/fonts/` holds two fonts under the SIL Open Font License 1.1, cut down to the characters the pages use. The full
-license texts lie beside them.
+license texts lie beside them, and `hive.exe` carries both. Its window links to them under **Folders**.
 
 - Erica One: Copyright (c) 2011 by LatinoType Limitada (luciano@latinotype.com), with Reserved Font Names "Erica One"
 - National Park: Copyright 2025 The National Park Project Authors (https://github.com/benhoepner/National-Park)

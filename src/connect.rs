@@ -30,24 +30,12 @@ fn change(home: &Path, id: &str, entry: Entry) -> Result<(), String> {
     let file = home.join(agent.file);
     let link = agents::link_of(home, agent);
     if link == Link::Unreadable {
-        return Err(format!("~/{} cannot be read.", agent.file));
+        return Err(unchanged(format!("~/{} cannot be read.", agent.file)));
     }
     match agents::how(home, id) {
         How::Copy => return Err("Hive cannot do this by itself here.".into()),
         How::Command => with_command(home, &file, entry)?,
-        How::File => {
-            let file = real(&file)?;
-            let old = read(&file)?;
-            let text = String::from_utf8(old.clone().unwrap_or_default())
-                .map_err(|_| "The file is not UTF-8 text.")?;
-            let new = if file.extension().is_some_and(|e| e == "toml") {
-                edit_toml(&text, entry, link)?
-            } else {
-                edit_json(&text, entry, link)?
-            };
-            keep(home, id, &file, old.as_deref(), new.as_bytes())?;
-            write(&file, old.as_deref(), new.as_bytes())?;
-        }
+        How::File => with_file(home, id, &file, entry, link).map_err(unchanged)?,
     }
     let wanted = if entry.is_some() {
         Link::Connected
@@ -62,6 +50,25 @@ fn change(home: &Path, id: &str, entry: Entry) -> Result<(), String> {
     }
 }
 
+fn unchanged(why: String) -> String {
+    format!("{why} Nothing was changed.")
+}
+
+/// The file is written as a whole or not at all, so an error means that it still is what it was.
+fn with_file(home: &Path, id: &str, file: &Path, entry: Entry, link: Link) -> Result<(), String> {
+    let file = real(file)?;
+    let old = read(&file)?;
+    let text = String::from_utf8(old.clone().unwrap_or_default())
+        .map_err(|_| "The file is not UTF-8 text.")?;
+    let new = if file.extension().is_some_and(|e| e == "toml") {
+        edit_toml(&text, entry, link)?
+    } else {
+        edit_json(&text, entry, link)?
+    };
+    keep(home, id, &file, old.as_deref(), new.as_bytes())?;
+    write(&file, old.as_deref(), new.as_bytes())
+}
+
 // ---------------------------------------------------------------- the two formats
 
 fn edit_json(text: &str, entry: Entry, link: Link) -> Result<String, String> {
@@ -72,7 +79,8 @@ fn edit_json(text: &str, entry: Entry, link: Link) -> Result<String, String> {
     };
     let old = text.trim_start_matches('\u{feff}');
     let old = if old.trim().is_empty() { "{}\n" } else { old };
-    let root = CstRootNode::parse(old, &ParseOptions::default()).map_err(|e| e.to_string())?;
+    let root = CstRootNode::parse(old, &ParseOptions::default())
+        .map_err(|e| format!("The file is not valid JSON: {e}."))?;
     let top = root
         .object_value()
         .ok_or("The file does not hold a JSON object.")?;
@@ -112,7 +120,8 @@ fn edit_json(text: &str, entry: Entry, link: Link) -> Result<String, String> {
 
 /// Everything but hive's entry.
 fn others_json(text: &str) -> Result<Value, String> {
-    let mut all: Value = serde_json::from_str(text).map_err(|e| e.to_string())?;
+    let mut all: Value =
+        serde_json::from_str(text).map_err(|e| format!("The file is not plain JSON: {e}."))?;
     if all["mcpServers"].is_null() {
         all["mcpServers"] = Value::Object(Default::default());
     }
@@ -174,11 +183,13 @@ fn edit_toml(text: &str, entry: Entry, link: Link) -> Result<String, String> {
 /// Claude Code rewrites its settings while it runs, so only its own command may change them.
 fn with_command(home: &Path, file: &Path, entry: Entry) -> Result<(), String> {
     let claude = agents::claude_program(home).ok_or("The claude command is not on this PC.")?;
-    let text = crate::vault_files::read_optional(file)?.unwrap_or_default();
+    let text = crate::vault_files::read_optional(file).map_err(unchanged)?;
+    let text = text.unwrap_or_default();
     let all: Value = serde_json::from_str(text.trim_start_matches('\u{feff}')).unwrap_or_default();
     let old = all.pointer("/mcpServers/hive").cloned();
     if old.is_some() {
-        run(home, &claude, &["mcp", "remove", "--scope", "user", "hive"])?;
+        let remove = ["mcp", "remove", "--scope", "user", "hive"];
+        run(home, &claude, &remove).map_err(unchanged)?;
     }
     let Some(program) = entry else {
         return Ok(());
@@ -191,11 +202,11 @@ fn with_command(home: &Path, file: &Path, entry: Entry) -> Result<(), String> {
     };
     // the old entry worked or not, but it was theirs: put it back
     let Some(old) = old.map(|o| o.to_string()) else {
-        return Err(why);
+        return Err(unchanged(why));
     };
     let back = ["mcp", "add-json", "--scope", "user", "hive", old.as_str()];
     match run(home, &claude, &back) {
-        Ok(()) => Err(why),
+        Ok(()) => Err(format!("{why} The entry it had is back.")),
         Err(_) => Err(format!(
             "{why} The old entry is gone too: connect Claude Code again."
         )),
@@ -309,8 +320,14 @@ fn kept(home: &Path, id: &str) -> Option<(Kept, Vec<u8>)> {
     (sha256(&now) == kept.after).then_some((kept, now))
 }
 
-pub fn can_undo(home: &Path, id: &str) -> bool {
-    kept(home, id).is_some()
+/// The state that `undo` brings back. None: there is nothing to undo any more.
+pub fn undo_leads_to(home: &Path, id: &str) -> Option<Link> {
+    let (kept, _) = kept(home, id)?;
+    if !kept.existed {
+        return Some(Link::Off);
+    }
+    let old = fs::read_to_string(shelf(home).join(format!("{id}.before"))).ok()?;
+    Some(agents::link_in(&old, &kept.file))
 }
 
 pub fn undo(home: &Path, id: &str) -> Result<(), String> {

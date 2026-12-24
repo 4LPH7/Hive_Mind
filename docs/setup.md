@@ -287,7 +287,7 @@ project, use its folder name in lowercase, with hyphens for spaces. A second cli
 
 | Symptom | What to check |
 |---|---|
-| No window | Run the downloaded EXE with `setup` in PowerShell. If WPF is unavailable use `install` instead. |
+| No window | Run the EXE with `ui --no-open` in PowerShell. It prints a link for any browser, which works once. `install` needs no window at all. |
 | PowerShell cannot find the file | Run `Test-Path "$HOME\.local\share\hive\bin\hive.exe"`. Check the folder and enable file extensions in Explorer to catch `hive.exe.exe`. |
 | Vault does not exist | Create the directory named in the error or correct the configured path. Check `HIVE_VAULT` for an override. |
 | Search finds nothing | Save a Markdown file under the active vault, wait a few seconds and try `hive search SQLite demo` with the demo note. |

@@ -28,10 +28,24 @@ pub struct Scan {
 }
 
 pub fn scan(home: &Path) -> Scan {
+    scan_in(home, &obsidian_list(), &fixed_drives())
+}
+
+/// Obsidian's own file with its vaults, empty when there is none.
+fn obsidian_list() -> String {
     let roaming = std::env::var_os("APPDATA").map(PathBuf::from);
-    let obsidian = roaming.map(|dir| dir.join("obsidian/obsidian.json"));
-    let list = obsidian.and_then(|f| fs::read_to_string(f).ok());
-    scan_in(home, list.as_deref().unwrap_or_default(), &fixed_drives())
+    let file = roaming.map(|dir| dir.join("obsidian/obsidian.json"));
+    file.and_then(|f| fs::read_to_string(f).ok())
+        .unwrap_or_default()
+}
+
+/// Obsidian opens links into this vault.
+pub fn obsidian_has(vault: &Path) -> bool {
+    let Ok(vault) = vault.canonicalize() else {
+        return false;
+    };
+    let mut known = obsidian_vaults(&obsidian_list()).into_iter();
+    known.any(|v| v.canonicalize().is_ok_and(|v| v == vault))
 }
 
 fn scan_in(home: &Path, obsidian: &str, drives: &[PathBuf]) -> Scan {

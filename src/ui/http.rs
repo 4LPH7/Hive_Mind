@@ -25,10 +25,15 @@ pub struct Request {
 }
 
 impl Request {
-    /// What the page sent along, or nothing in particular. None: it cannot be read.
+    /// What the page sent along, an object, or nothing in particular. None: it cannot be read.
     pub fn wish<T: serde::de::DeserializeOwned + Default>(&self) -> Option<T> {
         match &self.data {
-            Some(data) => serde_json::from_slice(&percent_decoded(data)?).ok(),
+            Some(data) => {
+                let json = percent_decoded(data)?;
+                // serde also fills a struct from a list
+                json.starts_with(b"{")
+                    .then(|| serde_json::from_slice(&json).ok())?
+            }
             None => Some(T::default()),
         }
     }

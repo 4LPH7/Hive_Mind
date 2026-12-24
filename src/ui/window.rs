@@ -70,6 +70,29 @@ fn default_browser(_url: &str) -> bool {
     false
 }
 
+/// A folder in Explorer, or a note in the program that opens such files.
+#[cfg(windows)]
+pub fn show(path: &Path) -> Result<(), String> {
+    let root = std::env::var_os("SystemRoot").ok_or("Missing SystemRoot")?;
+    let mut command = Command::new(Path::new(&root).join("explorer.exe"));
+    std::os::windows::process::CommandExt::raw_arg(&mut command, argument(path));
+    let started = command.spawn();
+    started
+        .map(|_| ())
+        .map_err(|e| format!("Explorer does not start: {e}."))
+}
+
+/// Explorer takes a slash for an option and a comma for the next one, but not between quotes.
+#[cfg(any(windows, test))]
+fn argument(path: &Path) -> String {
+    format!("\"{}\"", path.display().to_string().replace('/', "\\"))
+}
+
+#[cfg(not(windows))]
+pub fn show(_path: &Path) -> Result<(), String> {
+    Err("Open it in your file manager.".into())
+}
+
 /// By a double-click or by typing `hive`, not by an agent, which always gives pipes. Explorer gives a console, or with the
 /// setting in hive.manifest (Windows 11 24H2 and later) nothing at all.
 #[cfg(windows)]
@@ -104,3 +127,18 @@ pub fn leave_own_console() {
 
 #[cfg(not(windows))]
 pub fn leave_own_console() {}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_a_path_stays_one_argument() {
+        for (path, wanted) in [
+            ("D:/My notes, all", "\"D:\\My notes, all\""),
+            ("D:\\a\\_memory.md", "\"D:\\a\\_memory.md\""),
+        ] {
+            assert_eq!(argument(Path::new(path)), wanted);
+        }
+    }
+}

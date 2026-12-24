@@ -68,8 +68,9 @@ const CSS: &str = "text/css; charset=utf-8";
 const JS: &str = "text/javascript; charset=utf-8";
 const SVG: &str = "image/svg+xml";
 const WOFF: &str = "font/woff";
+const TEXT: &str = "text/plain; charset=utf-8";
 /// The page. It shares the liquid and the fonts with the website.
-const FILES: [(&str, &str, &[u8]); 11] = [
+const FILES: [(&str, &str, &[u8]); 13] = [
     ("/", HTML, include_bytes!("ui/assets/index.html")),
     ("/app.css", CSS, include_bytes!("ui/assets/app.css")),
     ("/ink.js", JS, include_bytes!("../docs/ink.js")),
@@ -93,6 +94,17 @@ const FILES: [(&str, &str, &[u8]); 11] = [
         WOFF,
         include_bytes!("../docs/fonts/national-park-bold.woff"),
     ),
+    // the license of a font travels with it
+    (
+        "/erica-one.txt",
+        TEXT,
+        include_bytes!("../docs/fonts/EricaOne-OFL.txt"),
+    ),
+    (
+        "/national-park.txt",
+        TEXT,
+        include_bytes!("../docs/fonts/NationalPark-OFL.txt"),
+    ),
 ];
 
 /// What a click asks for.
@@ -107,6 +119,11 @@ struct Wish {
     /// Title of the folder dialog, and the folder it starts in.
     title: String,
     start: String,
+    /// No lightning and no motion.
+    calm: bool,
+    /// What to open: `notes`, `code`, `settings`, or `memory` of `project`.
+    place: String,
+    project: String,
 }
 
 impl App {
@@ -124,7 +141,7 @@ impl App {
     }
 
     fn respond(&self, req: &Request) -> Response {
-        if !self.access.from_here(req) {
+        if !self.access.is_our_page(req) {
             return Response::error(403, "This request did not come from the Hive window.");
         }
         if req.method == "GET" {
@@ -162,6 +179,13 @@ impl App {
                 let _one = lock(&self.work);
                 answered(set_up(wish).map(|next| serde_json::json!({ "next": next })))
             }
+            ("POST", "/api/calm") => answered(
+                home::keep_calm(wish.calm).map(|()| serde_json::json!({ "calm": wish.calm })),
+            ),
+            ("POST", "/api/open") => {
+                let opened = self.place(&wish).and_then(|path| window::show(&path));
+                answered(opened.map(|()| serde_json::json!({ "opened": true })))
+            }
             ("POST", "/api/quit") => Response::json(200, &serde_json::json!({ "closed": true })),
             _ => Response::error(404, "There is nothing here."),
         }
@@ -182,6 +206,22 @@ impl App {
         }
         let idx = slot.as_mut().expect("opened above");
         Response::json(200, &home::view(&self.cfg, idx))
+    }
+
+    /// A folder or file that the page names by its role. It can never send a path of its own.
+    fn place(&self, wish: &Wish) -> Result<PathBuf, String> {
+        let path = match wish.place.as_str() {
+            "notes" => Some(self.cfg.vault.clone()),
+            "code" => Some(self.cfg.projects.clone()),
+            "settings" => self.cfg.config_source.clone(),
+            "memory" if crate::common::is_safe_slug(&wish.project) => {
+                let project = self.cfg.vault.join("projects").join(&wish.project);
+                Some(project.join("_memory.md"))
+            }
+            _ => None,
+        };
+        path.filter(|p| p.exists())
+            .ok_or_else(|| "This is not there any more.".into())
     }
 
     /// Change the settings of one agent, then show how things are.
@@ -276,7 +316,7 @@ fn answer(app: &App, mut stream: TcpStream) {
             return;
         }
     };
-    if req.path == "/api/stay" && app.access.from_here(&req) && app.access.allows(&req) {
+    if req.path == "/api/stay" && app.access.is_our_page(&req) && app.access.allows(&req) {
         return stay(app, stream);
     }
     let res = app.respond(&req);

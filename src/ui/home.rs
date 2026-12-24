@@ -8,6 +8,8 @@ use crate::index::Index;
 use crate::scan::Scan;
 use serde::Serialize;
 use std::collections::BTreeMap;
+use std::fs;
+use std::path::PathBuf;
 
 #[derive(Serialize, Default)]
 pub struct Home {
@@ -22,6 +24,28 @@ pub struct Home {
     pub agents: Vec<AgentState>,
     pub others: Vec<agents::Other>,
     pub folders: Folders,
+    /// Obsidian has this vault in its list, so its links work.
+    pub obsidian: bool,
+    /// No lightning and no motion.
+    pub calm: bool,
+}
+
+/// The page cannot remember this by itself: its address has another port every time.
+fn calm_file() -> PathBuf {
+    agents::home().join(".local/state/hive/window-calm")
+}
+
+pub fn keep_calm(calm: bool) -> Result<(), String> {
+    let file = calm_file();
+    let done = if calm {
+        let folder = file.parent().map_or(Ok(()), fs::create_dir_all);
+        folder.and_then(|()| fs::write(&file, ""))
+    } else if file.exists() {
+        fs::remove_file(&file)
+    } else {
+        Ok(())
+    };
+    done.map_err(|e| format!("This choice cannot be kept: {e}."))
 }
 
 #[derive(Serialize, Default)]
@@ -51,6 +75,7 @@ pub fn without_vault(why: &str) -> Home {
     Home {
         broken: Some(why.into()),
         version: crate::VERSION,
+        calm: calm_file().exists(),
         ..Home::default()
     }
 }
@@ -107,6 +132,8 @@ pub fn view(cfg: &HiveConfig, idx: &mut Index) -> Home {
         agents: agents::detect_all(&last_seen(cfg)),
         others: agents::others(),
         folders: folders(cfg),
+        obsidian: crate::scan::obsidian_has(&cfg.vault),
+        calm: calm_file().exists(),
     }
 }
 

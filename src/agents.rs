@@ -45,8 +45,8 @@ pub struct AgentState {
     pub how: How,
     /// The command that `How::Command` runs.
     pub command: String,
-    /// The last change by hive can be taken back.
-    pub undo: bool,
+    /// What taking back the last change by hive leads to. None: that is not possible any more.
+    pub undo: Option<Link>,
     /// Where its settings are, from the home folder on.
     pub file: &'static str,
     /// Time of its last ledger row, empty when there is none.
@@ -144,7 +144,7 @@ fn detect_in(home: &Path, seen: &BTreeMap<String, String>) -> Vec<AgentState> {
         link: link_of(home, k),
         how: how(home, k.id),
         command: format!("claude mcp add --scope user hive -- {program} serve"),
-        undo: crate::connect::can_undo(home, k.id),
+        undo: crate::connect::undo_leads_to(home, k.id),
         file: k.file,
         seen: seen.get(k.id).cloned().unwrap_or_default(),
         settings: settings(k.id),
@@ -207,11 +207,16 @@ fn link(file: &Path, folder: &Path) -> Link {
         Ok(None) => return Link::Absent,
         Err(_) => return Link::Unreadable,
     };
+    link_in(&text, file)
+}
+
+/// What `text` says, which is the content of `file` or was that before.
+pub fn link_in(text: &str, file: &Path) -> Link {
     let toml = file.extension().is_some_and(|e| e == "toml");
     match if toml {
-        from_toml(&text)
+        from_toml(text)
     } else {
-        from_json(&text)
+        from_json(text)
     } {
         Err(()) => Link::Unreadable,
         Ok(None) => Link::Off,

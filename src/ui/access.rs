@@ -47,7 +47,7 @@ impl Access {
 
     /// The request was made by this page or by no page at all. A name that was pointed at 127.0.0.1 (DNS rebinding) shows
     /// in Host, another website in Origin.
-    pub fn from_here(&self, req: &Request) -> bool {
+    pub fn is_our_page(&self, req: &Request) -> bool {
         req.host == self.host
             && req
                 .origin

@@ -14,6 +14,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - **Agents:** connect Claude Code, Codex, Antigravity and Cursor with one click each or all at once. Hive shows the entry
     first, changes nothing else in the file, keeps a copy and can undo it. For other clients it shows the entry to copy.
   - **Projects:** the health of the vault, the index and the code graphs, and how old the memory of each project is.
+  - **Folders:** open your notes, your code and the settings of Hive, and turn its motion off.
 - `hive status` and `hive_status` name notes that no search finds because they are not UTF-8 text.
 - `hive.exe` has an icon, and Windows shows its name and version.
 

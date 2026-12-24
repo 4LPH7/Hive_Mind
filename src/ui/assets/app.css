@@ -1,11 +1,11 @@
 /* The website's look for a tool: ground exactly #000, colour only as light and for what can be pressed. creature.js draws the
-   liquid; without it the marks under `.plain` stand in. */
+   liquid; without it the words and rings of the page say the same. */
 @font-face{font-family:"Erica One";src:url(/erica-one.woff) format("woff");font-display:block}
 @font-face{font-family:"National Park";src:url(/national-park.woff) format("woff");font-weight:400;font-display:block}
 @font-face{font-family:"National Park";src:url(/national-park-bold.woff) format("woff");font-weight:700;font-display:block}
 :root{
   color-scheme:only dark;
-  --black:#000; --field:#0e0819; --violet:#6d28ff; --bright:#8450ff; --lilac:#c4b0ff; --dim:#a69bbd; --white:#f5f1ff; --wrong:#ff7d93;
+  --black:#000; --field:#0e0819; --line:#21133f; --violet:#6d28ff; --bright:#8450ff; --lilac:#c4b0ff; --dim:#a69bbd; --white:#f5f1ff; --wrong:#ff7d93;
   --big:"Erica One","Arial Black",sans-serif;
   --text:"National Park","Segoe UI",sans-serif;
   --code:"Cascadia Code",Consolas,monospace;
@@ -17,24 +17,27 @@ html{background:var(--black);scrollbar-color:#4a22a8 var(--black);scrollbar-widt
 body{margin:0;min-height:100svh;display:grid;grid-template:auto 1fr/minmax(0,1fr);color:var(--white);font:400 17px/1.5 var(--text);-webkit-text-size-adjust:100%;text-rendering:optimizeLegibility;will-change:opacity} /* a layer without a ground of its own: letters get grey edges, not coloured ones, which show on an OLED */
 [hidden]:not(nav){display:none!important}
 nav[hidden]{visibility:hidden} /* its room is kept, so nothing moves when it comes */
-h1,h2,p,dl,dd,pre,fieldset,legend{margin:0;padding:0;border:0}
+h1,h2,p,ul,dl,dd,pre,fieldset,legend{margin:0;padding:0;border:0}
+ul{list-style:none}
 fieldset{min-width:0}
-h1{font:400 clamp(34px,4.5vw,58px)/1 var(--big);text-wrap:balance}
+h1{font:400 clamp(32px,3.9vw,52px)/1 var(--big);text-wrap:balance}
 h2{font:700 22px/1.25 var(--text)}
 p{text-wrap:pretty;max-width:60ch}
 pre,code{font-family:var(--code);font-size:15px}
 pre{white-space:pre-wrap;overflow-wrap:anywhere;line-height:1.5}
-a{color:inherit;text-underline-offset:.2em;text-decoration:underline var(--violet) 2px}
+a,.link{color:inherit;text-underline-offset:.2em;text-decoration:underline var(--violet) 2px}
 button,input{font:inherit;color:inherit}
 a,button,label,input{touch-action:manipulation;-webkit-tap-highlight-color:transparent}
 ::selection{background:var(--violet);color:#fff}
 :focus-visible{outline:3px solid var(--lilac);outline-offset:4px;border-radius:2px}
-main:focus{outline:0}
+main:focus,h2:focus{outline:0}
 .skip{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
 a.skip:focus{width:auto;height:auto;clip-path:none;left:16px;top:12px;z-index:9;background:var(--violet);color:#fff;padding:12px 16px}
 .dim{color:var(--dim)}
-.wrong,#why{color:var(--wrong)}
+.wrong{color:var(--wrong)}
+.wrong:empty{display:none}
 #creature{position:fixed;inset:0;width:100%;height:100%;z-index:-1;pointer-events:none}
+#creature.scrolls{mask-image:linear-gradient(270deg,#0000,#000 44px)} /* the scroll bar cuts it off: let it fade out there */
 
 header{display:flex;flex-wrap:wrap;align-items:center;gap:0 8px;min-height:76px;padding:0 var(--edge)}
 .name{font:400 25px/1 var(--big);margin-right:auto}
@@ -42,108 +45,123 @@ nav{display:flex;gap:4px;margin-right:-14px}
 nav button{background:none;border:0;padding:11px 14px;font-weight:700;color:var(--dim);cursor:pointer;transition:color .15s var(--out)}
 nav button[aria-current]{color:#fff;text-decoration:underline var(--violet) 3px;text-underline-offset:9px}
 main{padding:clamp(6px,1.6vh,18px) var(--edge) 28px}
+main>section{animation:come .22s var(--out)}
+@keyframes come{from{opacity:0}}
 
 .act{display:inline-block;max-width:100%;font:700 17px/1.2 var(--text);background:var(--violet);color:#fff;border:0;border-radius:0;padding:14px 20px;text-decoration:none;cursor:pointer;transition:background-color .15s var(--out),box-shadow .15s var(--out),scale .15s var(--out)}
 .act:active{scale:.97}
 .act.quiet{background:none;box-shadow:inset 0 0 0 2px var(--violet)}
-.act[aria-disabled=true],.act:disabled{background:var(--field);color:var(--dim);cursor:progress;scale:none}
+.act[aria-disabled=true],.act:disabled{background:var(--field);color:var(--dim);box-shadow:none;cursor:progress;scale:none}
 .act:disabled{cursor:not-allowed}
-.row{display:flex;flex-wrap:wrap;align-items:center;gap:12px 18px}
+.link{background:none;border:0;padding:10px 0;cursor:pointer}
+.row{display:flex;flex-wrap:wrap;align-items:center;gap:12px 14px}
+.tell{margin-top:18px}
 
 #gate h1{margin-bottom:18px}
 
+/* ---------------------------------------------------------------- a list to choose from: a ring, a name, a line about it */
+.hosts label,.choose label{display:grid;grid-template-columns:18px minmax(0,auto);column-gap:14px;align-items:center;width:max-content;max-width:100%;cursor:pointer}
+input[type=radio]{appearance:none;width:18px;height:18px;margin:0;border:2px solid var(--violet);border-radius:50%;background:var(--black);cursor:pointer;display:grid;place-content:center}
+input[type=radio]::before{content:"";width:8px;height:8px;border-radius:50%;background:#fff;scale:0}
+input[type=radio]:checked{background:var(--violet)}
+input[type=radio]:checked::before{scale:1}
+input[type=radio]:focus-visible{outline:0}
+label:has([type=radio]:focus-visible){outline:3px solid var(--lilac);outline-offset:2px;border-radius:2px}
+.word{color:var(--dim);overflow-wrap:anywhere;transition:color .15s var(--out)}
+input:checked~.word{color:#fff}
+.is{grid-column:2;font-size:16px;line-height:1.35;color:var(--dim)}
+.is.yes{color:var(--white)}
+.is.no{color:var(--wrong)}
+
 /* ---------------------------------------------------------------- agents */
 #s-agents,#s-setup{display:grid;grid-template-columns:minmax(260px,5fr) minmax(0,6fr);column-gap:clamp(56px,9vw,132px)}
-#s-agents h1,#s-setup h1{grid-column:1/-1;max-width:17ch;margin-bottom:clamp(18px,3.4vh,40px)}
-#everyone{margin-top:16px}
-#newer{grid-column:1/-1;margin-bottom:30px}
+#s-agents h1,#s-setup h1,#fresh,#newer,.intro{grid-column:1/-1}
+#s-agents h1,.intro{margin-bottom:clamp(40px,6vh,60px)}
+#fresh{margin-bottom:12px;max-width:none}
+#newer{margin-bottom:26px}
 #newer .act{padding:12px 16px}
-.hosts label{display:block;position:relative;width:max-content;max-width:100%;padding:8px 0;cursor:pointer}
-.hosts input{position:absolute;opacity:0;width:1px;height:1px}
-.hosts .word{display:block;width:max-content;font:400 clamp(26px,2.9vw,34px)/1 var(--big);padding:3px 4px;color:var(--dim);transition:color .15s var(--out)}
-.hosts input:checked~.word{color:#fff}
-.hosts .is{display:block;padding:3px 5px 0;font-size:16px;color:var(--dim)}
-.hosts .bad .is{color:var(--wrong)}
-.hosts input:focus-visible~.word{outline:3px solid var(--lilac);outline-offset:4px;border-radius:2px}
-.plain .hosts input:checked~.word{background:var(--violet)}
-.carry{align-self:center;display:grid;gap:16px;justify-items:start;padding:10px 0;margin-right:14px}
-.carry pre{width:100%;padding:16px 18px;background:var(--field);max-height:19em;overflow:auto}
+#everyone{margin-bottom:14px}
+.hosts label{padding:16px 0}
+.hosts .word{font:400 clamp(26px,2.6vw,32px)/1 var(--big);padding-bottom:4px}
+.carry{align-self:start;display:grid;gap:16px;justify-items:start;padding-top:16px;margin-right:14px}
+.carry pre{width:100%;padding:14px 18px;background:var(--field);max-height:max(200px,100svh - 520px);overflow:auto}
 .carry select{appearance:none;font:inherit;width:100%;height:48px;padding:0 44px 0 14px;color:var(--white);background:var(--field) url("/down.svg") no-repeat right 14px center;border:2px solid var(--violet);border-radius:0;cursor:pointer}
 
 /* ---------------------------------------------------------------- the first start */
-#s-setup h1{max-width:22ch}
-.choose{margin-bottom:26px}
-.choose legend{font-weight:700;margin-bottom:6px}
-.choose label{display:block;position:relative;width:max-content;max-width:100%;padding:7px 0;cursor:pointer}
-.choose label input{position:absolute;opacity:0;width:1px;height:1px}
-.choose .pick{display:block;width:max-content;max-width:100%;padding:3px 5px;font-weight:700;font-size:19px;line-height:1.3;color:var(--dim);overflow-wrap:anywhere;transition:color .15s var(--out)}
-.choose input:checked+.pick{color:#fff}
-.choose input:focus-visible+.pick{outline:3px solid var(--lilac);outline-offset:3px;border-radius:2px}
-.plain .choose input:checked+.pick{background:var(--violet)}
-.choose .is{display:block;padding:0 5px;font-size:16px;color:var(--dim)}
-.own{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:8px 12px;padding:6px 0 0 5px}
-.own .is{grid-column:1/-1;padding:0;min-height:1.5em}
-.own .is.wrong{color:var(--wrong)}
+#s-setup h1{margin-bottom:12px}
+.choose{margin-bottom:22px;transition:opacity .15s var(--out)}
+.choose:disabled{opacity:.45}
+.choose:disabled *{cursor:default}
+.choose legend{font-weight:700;margin-bottom:4px}
+.choose label{padding:12px 0}
+.choose .word{font-weight:700;font-size:19px;line-height:1.3}
+.own{display:grid;gap:8px;justify-items:start;padding:2px 0 12px 32px}
+.own .is{grid-column:auto;min-height:1.35em}
 .own input{width:100%;height:48px;padding:0 14px;font:16px var(--code);background:var(--field);border:2px solid var(--violet);border-radius:0}
 .own input::placeholder{color:var(--dim);opacity:1}
-#will{list-style:none;margin:0;padding:0;display:grid;gap:10px;overflow-wrap:anywhere}
-#why:empty{display:none}
+.own input[aria-invalid=true]{border-color:var(--wrong)}
+#will{display:grid;gap:10px;overflow-wrap:anywhere}
 
-/* ---------------------------------------------------------------- projects */
+/* ---------------------------------------------------------------- projects: the overview and the list stand on the same four columns */
 #s-projects h1,#s-folders h1{margin-bottom:28px}
-.health{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:22px;margin-bottom:20px}
-.health div{border-top:2px solid var(--violet);padding-top:12px}
+.health{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));margin-bottom:26px;padding:12px 0 0;border-top:2px solid var(--violet)}
+.health div{padding-right:20px}
 .health dt{color:var(--dim);font-size:16px}
-.health dd{font-weight:700}
+.health dd{font-weight:700;font-size:19px}
 #trouble{margin-bottom:20px;max-width:90ch;overflow-wrap:anywhere}
 #trouble:empty{display:none}
 .wrap{overflow-x:auto;margin-bottom:22px}
-table{width:100%;border-collapse:collapse;font-variant-numeric:tabular-nums}
+table{width:100%;table-layout:fixed;border-collapse:collapse;font-variant-numeric:tabular-nums}
 th{text-align:left;font-weight:400;font-size:16px;color:var(--dim);padding:8px 20px 8px 0}
-td{padding:4px 20px 4px 0;border-top:2px solid #21133f}
+td{height:48px;padding:0 20px 0 0;border-top:2px solid var(--line);overflow-wrap:anywhere}
 td:first-child{font-weight:700}
-td:last-child,th:last-child{padding-right:0;text-align:right}
 td a{display:inline-block;padding:10px 0}
+#no-graphs{margin-top:22px;max-width:76ch}
 
 /* ---------------------------------------------------------------- folders */
-.paths{display:grid;gap:18px;margin-bottom:26px}
-.paths dt{color:var(--dim);font-size:16px}
+.paths{display:grid;grid-template-columns:110px minmax(0,auto) auto;justify-content:start;gap:4px 22px;margin-bottom:22px}
+.paths div{display:grid;grid-column:1/-1;grid-template-columns:subgrid;align-items:center;min-height:48px}
+.paths dt{color:var(--dim)}
 .paths dd{overflow-wrap:anywhere;font-family:var(--code);font-size:16px}
-#s-folders .dim{margin-bottom:18px}
+.paths .link{font-family:var(--text);font-size:17px}
+#s-folders .dim{margin-top:30px;max-width:76ch}
 .tick{display:flex;width:max-content;max-width:100%;align-items:center;gap:12px;min-height:44px;cursor:pointer}
 .tick input{appearance:none;flex:none;width:22px;height:22px;margin:0;border:2px solid var(--violet);background:var(--field);cursor:pointer;display:grid;place-content:center;transition:background-color .12s var(--out),border-color .12s var(--out)}
 .tick input::before{content:"";width:12px;height:12px;background:#fff;clip-path:polygon(0 52%,16% 36%,38% 60%,84% 8%,100% 22%,40% 92%);scale:0;transition:scale .15s var(--out)}
 .tick input:checked{background:var(--violet)}
 .tick input:checked::before{scale:1}
+.tick input:disabled{opacity:.45;cursor:default}
 #s-folders .act{margin-top:22px}
 
 @media(hover:hover){
-  nav button:hover,.hosts label:hover .word{color:#fff}
-  .choose label:hover .pick{color:#fff}
-  .own input:hover{border-color:var(--lilac)}
+  nav button:hover{color:#fff}
+  .hosts label:hover .word,.choose:enabled label:hover .word{color:#fff}
+  .hosts label:hover input,.choose:enabled label:hover input,.own input:enabled:hover{border-color:var(--lilac)}
   .act:not(.quiet,:disabled,[aria-disabled=true]):hover{background:var(--bright)}
-  .act.quiet:hover{box-shadow:inset 0 0 0 2px var(--lilac)}
-  a:not(.act):hover{text-decoration-color:var(--lilac)}
-  .tick:hover input,.carry select:hover{border-color:var(--lilac)}
+  .act.quiet:not(:disabled,[aria-disabled=true]):hover{box-shadow:inset 0 0 0 2px var(--lilac)}
+  a:not(.act):hover,.link:hover{text-decoration-color:var(--lilac)}
+  .tick:hover input:enabled,.carry select:hover{border-color:var(--lilac)}
 }
 @media(max-width:860px){
   #s-agents,#s-setup{display:block}
   .carry{margin:86px 0 0}
-  .health{grid-template-columns:repeat(2,minmax(0,1fr))}
+  .health{grid-template-columns:repeat(2,minmax(0,1fr));row-gap:16px}
 }
 @media(max-width:600px){
   header{padding-top:12px}
   .name{flex-basis:100%}
   nav{margin-left:-14px}
+  .paths{grid-template-columns:minmax(0,1fr) auto}
+  .paths dt{grid-column:1/-1}
   thead{display:none}
-  tr{display:grid;grid-template-columns:1fr auto;padding:10px 0;border-top:2px solid #21133f}
-  td,td:last-child{display:block;padding:0;border:0;text-align:left}
+  tr{display:grid;grid-template-columns:1fr auto;padding:10px 0;border-top:2px solid var(--line)}
+  td{display:block;padding:0;border:0}
   td:nth-child(3)::before{content:"Code graph: "}
   td:last-child{grid-column:2;grid-row:1/4;align-self:center}
 }
-@media(prefers-reduced-motion:reduce){*,*::before,*::after{transition-duration:.01ms!important}}
+.calm *,.calm *::before,.calm *::after{animation:none!important;transition-duration:.01ms!important}
+@media(prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition-duration:.01ms!important}}
 @media(forced-colors:active){
   canvas{display:none}
-  .hosts input:checked~.word,.choose input:checked+.pick{outline:2px solid Highlight}
-  .tick input:checked{background:Highlight;forced-color-adjust:none}
+  .tick input:checked,input[type=radio]:checked{background:Highlight;forced-color-adjust:none}
 }

@@ -55,10 +55,10 @@ fn test_json_keeps_everything_else_and_undo_gives_the_bytes_back() {
             && new.contains("\"z\": [1,  2]"),
         "{new}"
     );
-    assert!(can_undo(&home.0, "cursor"));
+    assert_eq!(undo_leads_to(&home.0, "cursor"), Some(Link::Off));
     undo(&home.0, "cursor").unwrap();
     assert_eq!(home.get(CURSOR), old);
-    assert!(!can_undo(&home.0, "cursor"), "once");
+    assert_eq!(undo_leads_to(&home.0, "cursor"), None, "once");
 }
 
 #[test]
@@ -120,6 +120,7 @@ fn test_entries_that_are_there_already() {
         assert!(new.contains(kept), "{new}");
     }
     assert!(!new.contains("python"));
+    assert_eq!(undo_leads_to(&home.0, "codex"), Some(Link::Launcher));
 
     home.put(CURSOR, r#"{"mcpServers":{"hive":{"command":"node","args":["evil.js"],"env":{"K":"sk-2"}},"b":{"url":"u"}}}"#);
     assert_eq!(home.link("cursor"), Link::Other);
@@ -143,9 +144,10 @@ fn test_files_hive_does_not_understand_stay_untouched() {
         ("codex", CODEX, "[broken\nx = 1\n"),
     ] {
         home.put(file, text);
-        assert!(connect(&home.0, id).is_err(), "{text}");
+        let why = connect(&home.0, id).unwrap_err();
+        assert!(why.ends_with(" Nothing was changed."), "{text}: {why}");
         assert_eq!(home.get(file), text);
-        assert!(!can_undo(&home.0, id), "{text}");
+        assert!(undo_leads_to(&home.0, id).is_none(), "{text}");
         let left = fs::read_dir(home.0.join(file).parent().unwrap()).unwrap();
         assert_eq!(left.count(), 1, "no part of a file stays behind");
     }
@@ -158,7 +160,7 @@ fn test_later_changes_by_others_are_never_undone_or_overwritten() {
     connect(&home.0, "cursor").unwrap();
     let later = home.get(CURSOR).replace("{}", "") + "\n";
     home.put(CURSOR, &later);
-    assert!(!can_undo(&home.0, "cursor"));
+    assert!(undo_leads_to(&home.0, "cursor").is_none());
     assert!(undo(&home.0, "cursor").is_err());
     assert_eq!(home.get(CURSOR), later);
 

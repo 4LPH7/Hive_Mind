@@ -4,7 +4,7 @@
 // The website and the window of the Hive program both use this file.
 
 class Ink {
-  static LIMBS = 48; // near one tile
+  static LIMBS = 56; // near one tile
   static TEXTS = 6;
   static SPARKS = 36;
   static TILE = 112;

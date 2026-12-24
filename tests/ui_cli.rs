@@ -253,7 +253,7 @@ fn test_first_start() {
         (status, &after["agents"][1]["link"]),
         (200, &"connected".into())
     );
-    assert_eq!(after["agents"][1]["undo"], true);
+    assert_eq!(after["agents"][1]["undo"], "off", "where undo leads");
     let settings = fs::read_to_string(home.join(".codex/config.toml")).unwrap();
     assert!(
         settings.contains(".local/share/hive/bin/hive"),
@@ -266,6 +266,25 @@ fn test_first_start() {
         200
     );
     assert!(!home.join(".codex/config.toml").exists());
+    // the page names a place by its role, never by a path
+    for wish in [
+        serde_json::json!({ "place": "memory", "project": "../.." }),
+        serde_json::json!({ "place": "memory", "project": "nobody" }),
+        serde_json::json!({ "place": "C:\\Windows" }),
+    ] {
+        let (status, _) = installed.page(|p| p.click(&token, "/api/open", wish.clone()));
+        assert_eq!(status, 409, "{wish}");
+    }
+    // motion off is remembered by hive: the page has another address next time
+    for calm in [true, false] {
+        let wish = serde_json::json!({ "calm": calm });
+        assert_eq!(
+            installed.page(|p| p.click(&token, "/api/calm", wish)).0,
+            200
+        );
+        let now = installed.page(|p| body(&p.ask("GET", "/api/home", &token).1));
+        assert_eq!(now["calm"], calm);
+    }
     let nobody = serde_json::json!({ "agent": "../../x" });
     assert_eq!(
         installed
