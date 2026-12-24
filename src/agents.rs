@@ -1,5 +1,5 @@
-//! Whether each agent on this PC is set up to use hive, read from its own settings file. Read only, and nothing of the file
-//! leaves this module but the state of hive's entry: such files hold the keys of other servers.
+//! Whether each agent on this PC is set up to use hive, read from its own settings file. Read only (`connect` writes), and
+//! nothing of the file leaves this module but the state of hive's entry: such files hold the keys of other servers.
 
 use serde::Serialize;
 use serde_json::Value;
@@ -25,11 +25,28 @@ pub enum Link {
     Absent,
 }
 
+/// How hive can change an agent's settings.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum How {
+    /// By editing the file.
+    File,
+    /// Through the agent's own command.
+    Command,
+    /// Not at all: the user copies the entry.
+    Copy,
+}
+
 #[derive(Debug, Serialize)]
 pub struct AgentState {
     pub id: &'static str,
     pub name: &'static str,
     pub link: Link,
+    pub how: How,
+    /// The command that `How::Command` runs.
+    pub command: String,
+    /// The last change by hive can be taken back.
+    pub undo: bool,
     /// Where its settings are, from the home folder on.
     pub file: &'static str,
     /// Time of its last ledger row, empty when there is none.
@@ -38,48 +55,123 @@ pub struct AgentState {
     pub settings: String,
 }
 
-/// (id in `clients`, name, settings file, folder that shows it is installed). For Claude Code the file of its user
-/// scope, which counts in every project.
-const KNOWN: [(&str, &str, &str, &str); 4] = [
-    ("claude", "Claude Code", ".claude.json", ".claude"),
-    ("codex", "Codex", ".codex/config.toml", ".codex"),
-    (
-        "antigravity",
-        "Antigravity",
-        ".gemini/config/mcp_config.json",
-        ".gemini/antigravity",
-    ),
-    ("cursor", "Cursor", ".cursor/mcp.json", ".cursor"),
+pub struct Known {
+    /// As in `clients`.
+    pub id: &'static str,
+    name: &'static str,
+    /// Its settings, from the home folder on. For Claude Code those of its user scope, which count in every project.
+    pub file: &'static str,
+    /// Shows that it is installed.
+    folder: &'static str,
+}
+
+const KNOWN: [Known; 4] = [
+    Known {
+        id: "claude",
+        name: "Claude Code",
+        file: ".claude.json",
+        folder: ".claude",
+    },
+    Known {
+        id: "codex",
+        name: "Codex",
+        file: ".codex/config.toml",
+        folder: ".codex",
+    },
+    Known {
+        id: "antigravity",
+        name: "Antigravity",
+        file: ".gemini/config/mcp_config.json",
+        folder: ".gemini/antigravity",
+    },
+    Known {
+        id: "cursor",
+        name: "Cursor",
+        file: ".cursor/mcp.json",
+        folder: ".cursor",
+    },
 ];
 
-pub fn detect_all(seen: &BTreeMap<String, String>) -> Vec<AgentState> {
+/// Any other client, with the entry to paste.
+#[derive(Debug, Serialize)]
+pub struct Other {
+    id: &'static str,
+    name: &'static str,
+    /// Where the entry goes.
+    place: &'static str,
+    settings: String,
+}
+
+pub fn home() -> PathBuf {
     let home = std::env::var_os("USERPROFILE").or_else(|| std::env::var_os("HOME"));
-    detect_in(&home.map(PathBuf::from).unwrap_or_default(), seen)
+    home.map(PathBuf::from).unwrap_or_default()
+}
+
+pub fn known(id: &str) -> Option<&'static Known> {
+    KNOWN.iter().find(|k| k.id == id)
+}
+
+pub fn link_of(home: &Path, agent: &Known) -> Link {
+    link(&home.join(agent.file), &home.join(agent.folder))
+}
+
+pub fn how(home: &Path, id: &str) -> How {
+    match id {
+        "claude" if claude_program(home).is_some() => How::Command,
+        "claude" => How::Copy,
+        _ => How::File,
+    }
+}
+
+/// `installed` as it stands in settings: forward slashes, in quotes.
+fn quoted(home: &Path) -> String {
+    Value::from(installed(home).display().to_string().replace('\\', "/")).to_string()
+}
+
+pub fn detect_all(seen: &BTreeMap<String, String>) -> Vec<AgentState> {
+    detect_in(&home(), seen)
 }
 
 fn detect_in(home: &Path, seen: &BTreeMap<String, String>) -> Vec<AgentState> {
-    let program = installed(home);
-    let quoted = Value::from(program.display().to_string().replace('\\', "/")).to_string();
+    let program = quoted(home);
     let settings = |id: &str| {
         let client = crate::clients::CLIENTS.iter().find(|c| c.id == id);
-        client.map(|c| c.settings(&quoted)).unwrap_or_default()
+        client.map(|c| c.settings(&program)).unwrap_or_default()
     };
-    KNOWN
-        .iter()
-        .map(|&(id, name, file, folder)| AgentState {
-            id,
-            name,
-            link: link(&home.join(file), &home.join(folder)),
-            file,
-            seen: seen.get(id).cloned().unwrap_or_default(),
-            settings: settings(id),
+    let state = |k: &'static Known| AgentState {
+        id: k.id,
+        name: k.name,
+        link: link_of(home, k),
+        how: how(home, k.id),
+        command: format!("claude mcp add --scope user hive -- {program} serve"),
+        undo: crate::connect::can_undo(home, k.id),
+        file: k.file,
+        seen: seen.get(k.id).cloned().unwrap_or_default(),
+        settings: settings(k.id),
+    };
+    KNOWN.iter().map(state).collect()
+}
+
+pub fn others() -> Vec<Other> {
+    let program = quoted(&home());
+    let clients = crate::clients::CLIENTS.iter();
+    clients
+        .filter(|c| known(c.id).is_none())
+        .map(|c| {
+            let (name, place) = c.label.split_once(" / ").unwrap_or((c.label, ""));
+            Other {
+                id: c.id,
+                name,
+                place,
+                settings: c.settings(&program),
+            }
         })
         .collect()
 }
 
 /// The program agents should start: the installed one, and this one only when none is. A copy that was started from
 /// Downloads would be gone after a clean-up.
-fn installed(home: &Path) -> PathBuf {
+pub fn installed(home: &Path) -> PathBuf {
     let share = home.join(".local").join("share").join("hive");
     let folder = std::fs::read_to_string(share.join("install-dir.txt"));
     let folder = folder.map_or_else(|_| share.join("bin"), PathBuf::from);
@@ -89,6 +181,23 @@ fn installed(home: &Path) -> PathBuf {
     } else {
         std::env::current_exe().unwrap_or_default()
     }
+}
+
+/// Claude Code's own command. Never one that lies beside hive: a download folder can hold anything.
+pub fn claude_program(home: &Path) -> Option<PathBuf> {
+    let names: &[&str] = if cfg!(windows) {
+        &["claude.exe", "claude.cmd"]
+    } else {
+        &["claude"]
+    };
+    let own = [std::env::current_exe().unwrap_or_default(), installed(home)];
+    let path = std::env::var_os("PATH").unwrap_or_default();
+    let usual = [".local/bin", "AppData/Roaming/npm"].map(|d| home.join(d));
+    std::env::split_paths(&path)
+        .chain(usual)
+        .filter(|dir| dir.is_absolute() && own.iter().all(|p| p.parent() != Some(dir)))
+        .flat_map(|dir| names.iter().map(move |name| dir.join(name)))
+        .find(|p| p.is_file())
 }
 
 fn link(file: &Path, folder: &Path) -> Link {

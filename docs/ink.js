@@ -210,7 +210,8 @@ void main() {
       }
       const [bx, by, bw, bh] = box, noted = !apart(bx - bw - near, by - bh - near, bx + bw + near, by + bh + near, x, y, r, b);
       if (!n && !noted && b < flood - near && y > roof + near && !flash.some(f => !away(f, 120))) continue;
-      const said = quiet.filter(q => !apart(q.l - 30, q.t - 30, q.r + 30, q.b + 30, x, y, r, b)).slice(0, Ink.TEXTS);
+      const said = quiet.filter(q => !apart(q.l - 74, q.t - 42, q.r + 74, q.b + 42, x, y, r, b)) // as far as `clear` reaches
+        .slice(0, Ink.TEXTS);
       gl.uniform1i(u.texts, said.length);
       if (said.length) gl.uniform4fv(u.quiet, said.flatMap(q => [q.l, q.t, q.r, q.b]));
       gl.uniform1i(u.count, n);

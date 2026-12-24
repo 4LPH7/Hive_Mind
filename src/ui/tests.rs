@@ -1,6 +1,6 @@
 use super::*;
 
-fn app(broken: Option<String>) -> (App, String, String) {
+fn app() -> (App, String, String) {
     let (access, code) = Access::new(4100).unwrap();
     let cfg = crate::common::load_config(
         Some("/no/such/vault".into()),
@@ -8,7 +8,7 @@ fn app(broken: Option<String>) -> (App, String, String) {
         Some("/no/such/hive.sqlite".into()),
         None,
     );
-    let app = App::new(cfg, broken, access);
+    let app = App::new(cfg, Vault::Broken("no vault".into()), access);
     let token = app.access.swap(&code, Instant::now()).unwrap();
     (app, code, token)
 }
@@ -25,18 +25,22 @@ fn request(method: &str, path: &str, token: Option<&str>) -> Request {
 
 #[test]
 fn test_only_the_static_page_answers_without_the_token() {
-    let (app, code, token) = app(Some("no vault".into()));
-    for path in ["/", "/app.css", "/app.js", "/nest.js"] {
-        assert_eq!(
-            app.respond(&request("GET", path, None)).status,
-            200,
-            "{path}"
-        );
+    let (app, code, token) = app();
+    for (path, ..) in FILES {
+        let status = app.respond(&request("GET", path, None)).status;
+        assert_eq!(status, 200, "{path}");
     }
     for bad in [None, Some(""), Some("wrong"), Some(code.as_str())] {
         for (method, path) in [
             ("GET", "/api/home"),
             ("POST", "/api/quit"),
+            ("GET", "/api/stay"),
+            ("POST", "/api/connect"),
+            ("POST", "/api/disconnect"),
+            ("POST", "/api/undo"),
+            ("POST", "/api/look"),
+            ("POST", "/api/pick"),
+            ("POST", "/api/setup"),
             ("GET", "/api/x"),
         ] {
             assert_eq!(
@@ -60,7 +64,7 @@ fn test_only_the_static_page_answers_without_the_token() {
 
 #[test]
 fn test_other_sites_and_other_names_are_refused() {
-    let (app, _, token) = app(Some("no vault".into()));
+    let (app, _, token) = app();
     let ok = request("GET", "/api/home", Some(&token));
     for host in [
         "localhost:4100",
@@ -142,7 +146,9 @@ fn test_the_page_keeps_to_its_own_policy() {
     }
     let js = concat!(
         include_str!("assets/app.js"),
-        include_str!("assets/nest.js")
+        include_str!("assets/creature.js"),
+        include_str!("assets/setup.js"),
+        include_str!("../../docs/ink.js")
     );
     for word in [
         "innerHTML",
@@ -160,4 +166,26 @@ fn test_the_page_keeps_to_its_own_policy() {
                 && !include_str!("assets/app.css").contains(name)
         );
     }
+}
+
+#[test]
+fn test_what_a_click_carries() {
+    let wish = |data: &str| {
+        let req = Request {
+            data: Some(data.into()),
+            ..Request::default()
+        };
+        req.wish::<Wish>()
+    };
+    let wanted =
+        wish("%7B%22vault%22%3A%22D%3A%5C%5CMy%20n%C3%B6tes%22%2C%22demo%22%3Atrue%7D").unwrap();
+    assert_eq!(
+        wanted.vault.as_deref(),
+        Some(Path::new("D:\\My n\u{f6}tes"))
+    );
+    assert!(wanted.demo && !wanted.shortcut && wanted.projects.is_none());
+    for bad in ["%", "%7", "%zz", "%7B", "[]", "%C3%B6%", "a%\u{f6}"] {
+        assert!(wish(bad).is_none(), "{bad}");
+    }
+    assert!(Request::default().wish::<Wish>().is_some());
 }

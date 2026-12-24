@@ -1,4 +1,5 @@
-//! The little HTTP the page needs: one request per connection, no bodies. `httparse` reads the head.
+//! The little HTTP the page needs: one request per connection, no bodies. `httparse` reads the head, and what a click carries
+//! is in there too.
 
 use std::io::{self, Read, Write};
 use std::net::TcpStream;
@@ -19,6 +20,28 @@ pub struct Request {
     pub token: Option<String>,
     /// `X-Hive-Code: <one-time code>`
     pub code: Option<String>,
+    /// `X-Hive-Data: <JSON, percent-encoded>`
+    pub data: Option<String>,
+}
+
+impl Request {
+    /// What the page sent along, or nothing in particular. None: it cannot be read.
+    pub fn wish<T: serde::de::DeserializeOwned + Default>(&self) -> Option<T> {
+        match &self.data {
+            Some(data) => serde_json::from_slice(&percent_decoded(data)?).ok(),
+            None => Some(T::default()),
+        }
+    }
+}
+
+fn percent_decoded(text: &str) -> Option<Vec<u8>> {
+    let mut parts = text.split('%');
+    let mut bytes = parts.next()?.as_bytes().to_vec();
+    for part in parts {
+        bytes.push(u8::from_str_radix(part.get(..2)?, 16).ok()?);
+        bytes.extend_from_slice(&part.as_bytes()[2..]);
+    }
+    Some(bytes)
 }
 
 #[derive(Debug)]
@@ -39,7 +62,7 @@ impl Response {
 
     pub fn json(status: u16, value: &impl serde::Serialize) -> Self {
         let body = serde_json::to_vec(value).unwrap_or_else(|_| b"{}".to_vec());
-        Self::new(status, "application/json", body)
+        Self::new(status, "application/json; charset=utf-8", body)
     }
 
     pub fn error(status: u16, message: &str) -> Self {
@@ -70,6 +93,7 @@ pub fn parse(bytes: &[u8]) -> Result<Option<Request>, u16> {
             "content-length" if value != "0" => return Err(413),
             "authorization" => req.token = value.strip_prefix("Bearer ").map(Into::into),
             "x-hive-code" => req.code = Some(value.into()),
+            "x-hive-data" => req.data = Some(value.into()),
             _ => {}
         }
     }
@@ -98,13 +122,13 @@ pub fn read(stream: &mut TcpStream) -> Result<Request, u16> {
 
 /// Only files of this page, no inline script or style, no frame around it, nothing kept on disk.
 const HEADERS: &str = "Content-Security-Policy: default-src 'none'; script-src 'self'; style-src 'self'; \
-connect-src 'self'; img-src 'self' data:; base-uri 'none'; form-action 'none'; frame-ancestors 'none'\r\n\
+connect-src 'self'; img-src 'self'; font-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'\r\n\
 X-Content-Type-Options: nosniff\r\nReferrer-Policy: no-referrer\r\nCross-Origin-Resource-Policy: same-origin\r\n\
 Cross-Origin-Opener-Policy: same-origin\r\nCache-Control: no-store\r\nConnection: close\r\n";
 
 pub fn write(stream: &mut TcpStream, res: &Response) -> io::Result<()> {
     let head = format!(
-        "HTTP/1.1 {} {}\r\nContent-Type: {}; charset=utf-8\r\nContent-Length: {}\r\n{HEADERS}\r\n",
+        "HTTP/1.1 {} {}\r\nContent-Type: {}\r\nContent-Length: {}\r\n{HEADERS}\r\n",
         res.status,
         if res.status == 200 { "OK" } else { "Refused" },
         res.kind,
@@ -113,5 +137,12 @@ pub fn write(stream: &mut TcpStream, res: &Response) -> io::Result<()> {
     stream.set_write_timeout(Some(Duration::from_secs(10)))?;
     stream.write_all(head.as_bytes())?;
     stream.write_all(&res.body)?;
+    stream.flush()
+}
+
+/// The head of an answer that never comes to its end.
+pub fn write_open(stream: &mut TcpStream) -> io::Result<()> {
+    let head = format!("HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\n{HEADERS}\r\n");
+    stream.write_all(head.as_bytes())?;
     stream.flush()
 }

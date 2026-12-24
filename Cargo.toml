@@ -30,6 +30,8 @@ getrandom = "0.4"
 # tokenizers is listed only to pick its pure-Rust regex backend for model2vec-rs.
 model2vec-rs = { version = "0.5.1", default-features = false, optional = true }
 tokenizers = { version = "0.21", default-features = false, features = ["fancy-regex"], optional = true }
+jsonc-parser = { version = "0.34.2", default-features = false, features = ["cst"] }
+toml_edit = { version = "0.25.22", default-features = false, features = ["parse", "display"] }
 
 [build-dependencies]
 sha2 = { version = "0.10", optional = true }

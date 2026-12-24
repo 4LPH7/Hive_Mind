@@ -15,7 +15,7 @@ const IN_PROGRESS: &[&str] = &[
 ];
 
 fn git(vault: &Path, args: &[&str]) -> Result<Output, String> {
-    Command::new("git")
+    crate::programs::hidden(&mut Command::new("git"))
         .args(args)
         .current_dir(vault)
         .output()

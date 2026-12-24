@@ -5,18 +5,34 @@ use crate::agents::{self, AgentState};
 use crate::common::HiveConfig;
 use crate::health::{self, GraphState, Health};
 use crate::index::Index;
+use crate::scan::Scan;
 use serde::Serialize;
 use std::collections::BTreeMap;
 
-#[derive(Serialize)]
+#[derive(Serialize, Default)]
 pub struct Home {
     /// Why hive has no vault to show; then everything about notes is empty.
     pub broken: Option<String>,
+    /// Suggestions, when nobody has chosen a vault yet.
+    pub setup: Option<Scan>,
     pub version: &'static str,
     pub vault: String,
     pub health: Option<Health>,
     pub projects: Vec<Project>,
     pub agents: Vec<AgentState>,
+    pub others: Vec<agents::Other>,
+    pub folders: Folders,
+}
+
+#[derive(Serialize, Default)]
+pub struct Folders {
+    pub projects: String,
+    /// The program that agents start.
+    pub program: String,
+    /// This is that program, not a copy in Downloads or a newer one that is not installed yet.
+    pub installed: bool,
+    /// The config file in use, empty when there is none.
+    pub config: String,
 }
 
 #[derive(Serialize)]
@@ -35,10 +51,34 @@ pub fn without_vault(why: &str) -> Home {
     Home {
         broken: Some(why.into()),
         version: crate::VERSION,
-        vault: String::new(),
-        health: None,
-        projects: Vec::new(),
+        ..Home::default()
+    }
+}
+
+pub fn before_setup() -> Home {
+    Home {
+        setup: Some(crate::scan::scan(&agents::home())),
         agents: agents::detect_all(&BTreeMap::new()),
+        ..without_vault("No folder was chosen for your notes yet.")
+    }
+}
+
+fn folders(cfg: &HiveConfig) -> Folders {
+    let program = agents::installed(&agents::home());
+    let same = |a: &std::path::Path, b: &std::path::Path| {
+        a == b
+            || a.canonicalize()
+                .ok()
+                .is_some_and(|a| b.canonicalize().is_ok_and(|b| a == b))
+    };
+    let here = std::env::current_exe().unwrap_or_default();
+    let place = crate::install::destination().unwrap_or_default();
+    let config = cfg.config_source.as_ref();
+    Folders {
+        projects: cfg.projects.display().to_string(),
+        installed: same(&here, &place),
+        program: program.display().to_string(),
+        config: config.map(|p| p.display().to_string()).unwrap_or_default(),
     }
 }
 
@@ -59,11 +99,14 @@ pub fn view(cfg: &HiveConfig, idx: &mut Index) -> Home {
         .collect();
     Home {
         broken: None,
+        setup: None,
         version: crate::VERSION,
         vault: cfg.vault.display().to_string(),
         health: Some(health),
         projects,
         agents: agents::detect_all(&last_seen(cfg)),
+        others: agents::others(),
+        folders: folders(cfg),
     }
 }
 

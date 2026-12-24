@@ -334,6 +334,7 @@ pub(crate) fn git_command(dir: &Path) -> std::process::Command {
         cmd.env_remove(var);
     }
     cmd.env("GIT_CONFIG_COUNT", "0");
+    crate::programs::hidden(&mut cmd);
     cmd
 }
 
