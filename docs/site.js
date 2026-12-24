@@ -13,7 +13,7 @@ const scenes = Object.fromEntries([...document.querySelectorAll("canvas[data-sce
   bright: ["hero", "install"].includes(canvas.dataset.scene) ? 0 : 1, // the light arrives: on the first screen at once, below when the command is copied
   // the beam turns while the page moves, and its flare slides along the edge of the glass
   light: (W, H) => ({
-    hero: { look: [.62 + past(top_) * .7, 1.05, 6, .95], areas: wide() ? [[W * .8, H * .46, W * (W > 1100 ? .36 : .28), H * (W > 1100 ? .6 : .4)]] : [[W * .87, H * .4, W * .39, H * .37]] },
+    hero: { look: [.62 + past(top_) * .7, 1.05, 6, .95], areas: wide() ? [[W * .8, H * .46, W * (W > 1100 ? .36 : .28), H * (W > 1100 ? .6 : .4)]] : [[W * .87, H * .4, W * .36, H * .35]] },
     folder: { look: [folder.classList.contains("pinned") ? 1.6 + past(folder) * .62 : 2.2, 1, 6, .8], areas: wide() ? [[W * .84, H * .42, W * .34, H * .44]] : [] },
     doubt: { look: [1.1, 1.3, 6, .6], areas: [] },
     install: { look: [.5, .9, 6, .8], areas: [[W * .98, H * (wide() ? .3 : .72), W * .3, H * (wide() ? .42 : .2)]] },
