@@ -52,6 +52,7 @@ body::before{content:"";position:fixed;z-index:4;inset:0 0 auto;height:122px;bac
 .moved body::before{opacity:1}
 .bar{position:fixed;z-index:5;top:14px;left:50%;translate:-50%;display:flex;align-items:center;gap:0 4px;width:max-content;max-width:calc(100vw - 20px);padding:5px 8px;border-radius:29px;background:#0000008c;backdrop-filter:blur(14px) saturate(1.5)}
 .bar::before{content:"";position:absolute;inset:0;border-radius:inherit;padding:1px;background:linear-gradient(135deg,#f5f1ffd9,#6d28ff8c 28%,#6d28ff59 62%,#c4b0ffcc);mask:linear-gradient(#000 0 0) content-box exclude,linear-gradient(#000 0 0);pointer-events:none}
+.bar::after{content:"";position:absolute;inset:0;border-radius:inherit;padding:1.5px;background:radial-gradient(210px circle at var(--px,-999px) var(--py,-999px),#fff,#a98bffb3 45%,#0000);mask:linear-gradient(#000 0 0) content-box exclude,linear-gradient(#000 0 0);pointer-events:none}
 .bar.bends{background:#00000099;backdrop-filter:url(#bend) saturate(1.5)}
 .bar a{padding:10px 15px;border-radius:22px;font-weight:700;text-decoration:none;color:var(--white);white-space:nowrap}
 .bar .name{font-size:20px;letter-spacing:-.01em;margin-right:14px}

@@ -15,8 +15,6 @@ const fill = (tube, share) => {
   i.classList.toggle("none", share < .004);
 };
 
-scene("lead", () => [], () => ({ look: [1, 1, 6, 0], areas: [] })); // only for the light at the pointer
-
 // ---------------------------------------------------------------- warnings: KINDS, MIN_STRENGTH, PURGE_AFTER_SECS
 {
   const LEAST = .15, DELETED = 7 * 24, MOST = 2;

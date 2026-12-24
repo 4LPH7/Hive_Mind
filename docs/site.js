@@ -20,11 +20,11 @@ const scenes = Object.fromEntries([...document.querySelectorAll("canvas[data-sce
   bright: ["hero", "install"].includes(canvas.dataset.scene) ? 0 : 1, // the light arrives: on the first screen at once, below when the command is copied
   // the beam turns while the page moves, and its flare slides along the edge of the glass
   light: (W, H) => ({
-    hero: { look: [.62 + past(top_) * .7, 1.05, 6, .95], areas: wide() ? [[W * .8, H * .46, W * (W > 1100 ? .36 : .28), H * (W > 1100 ? .6 : .4)]] : [[W * .87, H * .4, W * .33, H * .33]] },
+    hero: { look: [.62 + past(top_) * .7, 1.05, 6, .95], areas: wide() ? [[W * .8, H * .46, W * (W > 1100 ? .36 : .25), H * (W > 1100 ? .6 : .36)]] : [[W * .87, H * .4, W * .33, H * .33]] },
     folder: onSheet(W, H),
     end: { look: [1, 1, 6, 0], areas: [] },
     doubt: { look: [1.1, 1.3, 6, .6], areas: [] },
-    install: { look: [.5, .9, 6, .8], areas: [[W * .98, H * (wide() ? .3 : .72), W * .3, H * (wide() ? .42 : .2)]] },
+    install: { look: [.5, .9, 6, wide() ? .8 : .55], areas: [[W * .98, H * (wide() ? .3 : .72), W * .3, H * (wide() ? .42 : .2)]] },
   })[canvas.dataset.scene],
 })]));
 scenes.hero.bright.goal = 1;

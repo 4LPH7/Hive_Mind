@@ -21,6 +21,15 @@ if (!matchMedia("(prefers-reduced-motion: reduce)").matches) {
   const moved = () => document.documentElement.classList.toggle("moved", scrollY > 24);
   addEventListener("scroll", moved, { passive: true });
   moved();
+  // its edge catches the light of the pointer like the other glass
+  if (!matchMedia("(prefers-reduced-motion: reduce)").matches) {
+    addEventListener("pointermove", e => {
+      if (e.pointerType !== "mouse") return;
+      const r = bar.getBoundingClientRect();
+      bar.style.setProperty("--px", `${(e.clientX - r.left).toFixed(0)}px`);
+      bar.style.setProperty("--py", `${(e.clientY - r.top).toFixed(0)}px`);
+    }, { passive: true });
+  }
   const draw = () => {
     const { width: w, height: h } = bar.getBoundingClientRect(), c = Object.assign(document.createElement("canvas"), { width: Math.round(w), height: Math.round(h) }), g = c.getContext("2d"), px = g.createImageData(c.width, c.height), R = h / 2;
     for (let y = 0; y < c.height; y++) for (let x = 0; x < c.width; x++) {

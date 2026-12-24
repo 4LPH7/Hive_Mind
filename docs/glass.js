@@ -91,6 +91,7 @@ uniform float merge, frost, disperse, shadow;
 uniform int count2;
 uniform vec4 spot[${Glass.SPOTS}]; // flares: the edge near one shines
 uniform vec2 lamp;
+uniform vec4 hand;              // an unseen light at the pointer, and how strong: only edges show it
 uniform vec4 look, small;        // of the light, and of the light inside a pane: turn, zoom, sharpness, how tall
 out vec4 color;
 const vec3 LUMA = vec3(.2126, .7152, .0722);
@@ -182,6 +183,15 @@ void main() {
   for (int i = 0; i < count2; i++) near += min(spot[i].z, 1.) * exp(-length(p - spot[i].xy) / (120. * spot[i].w));
   float line = clamp((ring * (.2 + .75 * pow(pole, .6)) + second * .1) * bright, 0., 1.);
   body += shine * slope * (.05 + .2 * pole) * bright + vec3(.5, .34, 1.) * press * .5 * there;
+  // the pointer is a light nobody sees: like real glass, only the edges near it catch it, most where they face it
+  if (hand.z > .001) {
+    vec2 to = hand.xy - p;
+    float d2 = dot(to, to), face = dot(field.yz, to / sqrt(d2 + 1.)), caught = hand.z * exp(-d2 / 26000.) * mix(.3, 1., face * face) * bright;
+    line = clamp(line + ring * caught * .85 + second * caught * .3, 0., 1.);
+    // the bent edge splits it: violet runs further in than white
+    body += (vec3(.34, .2, 1.) * slope + vec3(.5, .45, .55) * slope * slope) * caught * .42;
+    shine = mix(shine, vec3(1.), caught * .7);
+  }
   line = clamp(line * (1. + near * 2.5) + ring * near * .35, 0., 1.);
   body += vec3(.55, .38, 1.) * slope * near * .5 * there;
   body = mix(body, mix(shine, vec3(1.), min(near, 1.) * .6), line);
@@ -374,7 +384,7 @@ void main() {
 
   /** `areas`: where the light is, [x, y, radius across, radius down] each. `look`: [turn, zoom, sharpness, brightness].
    * `groups`: panes that can melt together, { panes, merge, frost, disperse, shadow }, the lower ones first. */
-  draw({ time = 0, lean = [0, 0], areas = [], look = [1.4, 1, 6, 1], small = [1.4, 1, 6, .5], groups = [], spots = [], view = [this.W / 2, this.H / 2, this.W, this.H], middle = [0, 0], lamp = -2.36 }) {
+  draw({ time = 0, lean = [0, 0], areas = [], look = [1.4, 1, 6, 1], small = [1.4, 1, 6, .5], hand = [0, 0, 0, 0], groups = [], spots = [], view = [this.W / 2, this.H / 2, this.W, this.H], middle = [0, 0], lamp = -2.36 }) {
     if (!this.alive || !this.W) return;
     const { gl, W, H, scale, pictures: { sharp, half, soft } } = this;
     gl.disable(gl.BLEND);
@@ -399,7 +409,7 @@ void main() {
       gl.scissor(x0, y0, Math.max(0, x1 - x0), Math.max(0, y1 - y0));
       const each = f => { const list = new Float32Array(Glass.PANES * 4); all.forEach((p, i) => list.set(f(p), i * 4)); return list; };
       this.#run("PANE", null, {
-        size: [W, H], scale, time, count: all.length, merge: all.length > 1 ? merge : 0, frost, disperse, shadow, look, small, count2, spot, lamp: [Math.cos(lamp), Math.sin(lamp)],
+        size: [W, H], scale, time, count: all.length, merge: all.length > 1 ? merge : 0, frost, disperse, shadow, look, small, hand, count2, spot, lamp: [Math.cos(lamp), Math.sin(lamp)],
         box: each(p => [p.x, p.py ?? p.y, p.w / 2, p.h / 2]), flex: each(p => p.flex ?? [1, 0, 0, 1]), tint: each(p => p.hue ?? p.tint ?? [0, 0, 0, 0]),
         form: each(p => { const thin = Math.min(p.w, p.h), deep = p.deep ?? 20; return [p.radius, p.there, Math.max(.5, Math.min(deep, thin * .36)), Math.min(thin, deep * 3) * (p.bend ?? 1)]; }),
         lit: each(p => [p.lit ?? 0, p.from ?? 0, p.shine ?? 1, between(.1, 1 - (p.from ?? 0), .55)]), touch: each(p => p.touch ?? [0, 0, 1, 0]),
@@ -456,8 +466,7 @@ class Pane {
   #listen() {
     const { el } = this, aim = e => { const r = el.getBoundingClientRect(); this.hand = [e.clientX - r.left - r.width / 2, e.clientY - r.top - r.height / 2]; };
     const wake = () => Loop.wake(.4);
-    el.addEventListener("pointerenter", e => { if (e.pointerType === "mouse") { aim(e); this.glow.goal = .55; wake(); } });
-    el.addEventListener("pointermove", e => { if (e.pointerType === "mouse") { aim(e); wake(); } }, { passive: true });
+    el.addEventListener("pointerenter", e => { if (e.pointerType === "mouse") { this.hand = [0, -this.h / 2]; this.glow.goal = .55; wake(); } }); // at the upper edge
     el.addEventListener("pointerdown", e => { aim(e); this.squeeze.goal = 1; this.glow.goal = 1; wake(); for (const end of ["pointerup", "blur"]) addEventListener(end, () => { this.squeeze.goal = 0; wake(); }, { once: true }); });
     for (const kind of ["pointerup", "pointercancel", "pointerleave"]) el.addEventListener(kind, e => { this.squeeze.goal = 0; this.glow.goal = kind === "pointerup" && e.pointerType === "mouse" ? .55 : 0; wake(); });
   }
@@ -530,8 +539,8 @@ class Pane {
 const Loop = (() => {
   const FLOW = 4.6, scenes = [], pointer = { x: new Spring(26, 10), y: new Spring(26, 10) };
   const stir = new Spring(9, 6.5); // how much is going on: it makes flares brighter
-  const hand = { x: new Spring(210, 25), y: new Spring(210, 25), on: new Spring(40, 12), rush: new Spring(14, 7.5) }; // a light that the pointer pulls along
-  let frame = 0, last = 0, left = FLOW, clock = 0, was = scrollY, idle = 9;
+  const hand = { x: new Spring(260, 32), y: new Spring(260, 32), on: new Spring(40, 12) }; // where the pointer is, and whether it is in the window
+  let frame = 0, last = 0, left = FLOW, clock = 0, was = scrollY;
   function tick(now) {
     const dt = Math.min(.04, Math.max(.001, (now - last) / 1000)); // the first frame can carry an earlier time
     last = now;
@@ -540,9 +549,8 @@ const Loop = (() => {
     clock += dt * t * t * (3 - 2 * t); // it slows down before it rests
     let busy = left > 0;
     if (pointer.x.step(dt) + pointer.y.step(dt) + stir.step(dt) > .002) busy = true;
-    idle += dt;
-    if (idle > 2.2) hand.on.goal = 0; // it goes out when nobody moves
-    if (Object.values(hand).reduce((sum, s) => sum + s.step(dt), 0) > .01 || hand.on.goal) busy = true;
+    if (hand.on.step(dt) > .002) busy = true;
+    if (hand.x.step(dt) + hand.y.step(dt) > .2) busy = true;
     for (const s of scenes) if (s.shown && s.step(dt)) busy = true;
     frame = busy && !document.hidden ? requestAnimationFrame(tick) : 0;
   }
@@ -556,15 +564,13 @@ const Loop = (() => {
   addEventListener("pointermove", e => {
     if (e.pointerType !== "mouse") return;
     [pointer.x.goal, pointer.y.goal] = [e.clientX / innerWidth * 2 - 1, e.clientY / innerHeight * 2 - 1];
-    hand.rush.x = Math.min(1, hand.rush.x + Math.hypot(e.movementX, e.movementY) / 900);
     [hand.x.goal, hand.y.goal] = [e.clientX, e.clientY];
-    if (hand.on.x < .03) { hand.x.still(); hand.y.still(); } // it lights up where the pointer is
+    if (hand.on.x < .03) { hand.x.still(); hand.y.still(); }
     hand.on.goal = 1;
-    idle = 0;
     wake(3);
   }, { passive: true });
   addEventListener("scroll", () => { stir.x = Math.min(1, stir.x + Math.abs(scrollY - was) / 700); was = scrollY; wake(3); }, { passive: true });
-  document.documentElement.addEventListener("pointerleave", () => { hand.on.goal = 0; });
+  document.documentElement.addEventListener("pointerleave", () => { hand.on.goal = 0; wake(1); });
   addEventListener("keydown", () => wake(3), { passive: true });
   document.addEventListener("visibilitychange", () => wake());
   const watch = new IntersectionObserver(seen => {
@@ -579,8 +585,8 @@ const Loop = (() => {
     wake, pointer,
     /** It sways around one good picture: left to itself the light would drift out of sight. */
     get time() { return 2 + .5 * Math.sin(clock * .3); },
-    /** The light at the pointer, in the window: [x, y, how strong]. */
-    get hand() { return [hand.x.x, hand.y.x, Math.max(0, hand.on.x) * (.44 + Math.max(0, hand.rush.x) * .66)]; },
+    /** The pointer in the window: [x, y, how much it is there]. Nothing is drawn at it. */
+    get hand() { return [hand.x.x, hand.y.x, between(0, hand.on.x, 1)]; },
     get stir() { return Math.max(0, stir.x); },
     /** Where the lamp is: it turns towards the pointer. */
     get lamp() { return -2.36 + pointer.x.x * .5 + pointer.y.x * .25; },
@@ -633,6 +639,7 @@ class Sheet {
     lens: { frost: 0, deep: 12, shine: 1.3, tint: [.55, .4, 1, .2] },
   };
   static FLIGHT = .7; // seconds
+  static REACH = 420; // from here on the light on an edge feels the pointer
   #panes = new Map();
   #drops = [];
   #flares = [];
@@ -784,18 +791,13 @@ class Sheet {
     const e = 1 - (1 - t) ** 2.4, shine = Math.min(1, t / .1) * (1 - t) ** 1.3;
     return [pane.x + pane.w * (mix(from, to, e) - .5), pane.py + pane.h * (down - .5), power * shine * pane.there, size];
   }
-  #hand() {
-    const [x, y, power] = Loop.hand;
-    if (power < .02) return [];
-    const r = this.canvas.getBoundingClientRect();
-    return x < r.left - 60 || x > r.right + 60 || y < r.top - 60 || y > r.bottom + 60 ? [] : [[x - r.left, y - r.top, power, 1.1]];
-  }
   #tips() {
     const power = this.kick.x;
     if (power < .02) return [];
     return this.tips().map(el => this.pane(el)).filter(p => p?.there > .1 && p.w > 8).map(p => [p.x + p.w / 2 - Math.min(p.h / 2, 12), p.py, Math.min(.5, power * .6) * p.there * +(p.el.dataset.strong ?? 1), .8]);
   }
-  /** The flare on the edge of a pane, at the point where the light behind it is brightest. It glides there. */
+  /** The flare on the edge of a pane, at the point where the light behind it is brightest. It glides there, and gets
+   * brighter when the pointer comes near. */
   #rim(light) {
     const pane = this.pane(this.rim()), view = light.view ?? [this.glass.W / 2, this.glass.H / 2, this.glass.W, this.glass.H];
     if (!pane || pane.there < .3 || this.bright.x < .02) { this.hit = null; return []; }
@@ -811,7 +813,14 @@ class Sheet {
     this.hit ??= { x: new Spring(120, 20, best[0]), y: new Spring(120, 20, best[1]) };
     [this.hit.x.goal, this.hit.y.goal] = best;
     if (this.#calm) { this.hit.x.still(); this.hit.y.still(); } else { this.hit.x.step(1 / 60); this.hit.y.step(1 / 60); }
-    return [[this.hit.x.x, this.hit.y.x, Math.min(1.3, (.26 + Loop.stir * .7 + Math.max(0, this.kick.x)) * Math.min(1, best[2] * 2.2)) * pane.there, 1]];
+    return [[this.hit.x.x, this.hit.y.x, Math.min(1.3, (.26 + this.#near(best) * .7 + Loop.stir * .7 + Math.max(0, this.kick.x)) * Math.min(1, best[2] * 2.2)) * pane.there, 1]];
+  }
+  /** How near the pointer is to a light on an edge, from 0 to 1. */
+  #near([x, y]) {
+    const [px, py, on] = Loop.hand;
+    if (on < .02) return 0;
+    const box = this.canvas.getBoundingClientRect(), n = between(0, 1 - Math.hypot(px - box.left - x, py - box.top - y) / Sheet.REACH, 1);
+    return on * n * n * (3 - 2 * n);
   }
   draw() {
     const { glass } = this;
@@ -826,10 +835,10 @@ class Sheet {
       const { frost, shadow } = Sheet.KINDS[kind], panes = [...this.#panes.values()].filter(p => p.kind === kind && !melting.has(p));
       for (let i = 0; i < panes.length; i += Glass.PANES) groups.push({ panes: panes.slice(i, i + Glass.PANES), frost, shadow });
     }
-    const light = { time: Loop.time, lean: [Loop.pointer.x.x, -Loop.pointer.y.x], areas: [], ...this.light(glass.W, glass.H) }, look = [...light.look.slice(0, 3), light.look[3] * this.bright.x];
-    const spots = [...this.#hand(), ...this.#flares.filter(f => f.t > 0).map(f => this.#spot(f)), ...this.#rim({ ...light, look }), ...this.#tips()];
-    const frame = spots.length && this.canvas.getBoundingClientRect(), middle = frame ? [innerWidth / 2 - frame.left, innerHeight / 2 - frame.top] : [0, 0]; // the eye is in front of the window
-    glass.draw({ middle, lamp: Loop.lamp, small: [2.9, 1, 6, .5], ...light, look, spots, groups: [...groups.filter(g => g.merge), ...groups.filter(g => !g.merge)] });
+    const light = { time: Loop.time, lean: [-Loop.pointer.x.x, -Loop.pointer.y.x], areas: [], ...this.light(glass.W, glass.H) }, look = [...light.look.slice(0, 3), light.look[3] * this.bright.x];
+    const spots = [...this.#flares.filter(f => f.t > 0).map(f => this.#spot(f)), ...this.#rim({ ...light, look }), ...this.#tips()];
+    const [hx, hy, on] = Loop.hand, frame = (spots.length || on > .001) && this.canvas.getBoundingClientRect(), middle = frame ? [innerWidth / 2 - frame.left, innerHeight / 2 - frame.top] : [0, 0]; // the eye is in front of the window
+    glass.draw({ middle, hand: frame ? [hx - frame.left, hy - frame.top, on, 0] : [0, 0, 0, 0], lamp: Loop.lamp, small: [2.9, 1, 6, .5], ...light, look, spots, groups: [...groups.filter(g => g.merge), ...groups.filter(g => !g.merge)] });
   }
 }
 /** Tell the style sheet whether the glass can be drawn. */
