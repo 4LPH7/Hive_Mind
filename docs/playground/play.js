@@ -17,7 +17,7 @@ const fill = (tube, share) => {
 // ---------------------------------------------------------------- warnings: KINDS, MIN_STRENGTH, PURGE_AFTER_SECS
 {
   const LEAST = .15, DELETED = 7 * 24, MOST = 2;
-  const age = $("age"), start = $("start"), sheet = scene("fade", (W, H) => ({ look: [.6, 1, 6, .8], areas: [[W * .9, H * .22, W * .34, H * .5], [W * .1, H, W * .34, H * .28]] }));
+  const age = $("age"), start = $("start"), sheet = scene("fade", (W, H) => ({ look: [.6, 1, 6, .8], areas: [[W * .9, H * .22, W * .34, H * .5]] }));
   const rows = [...$("kinds").children].map(li => ({ li, half: +li.dataset.half, number: li.querySelector("strong"), words: li.querySelector("p"), tube: li.querySelector(".tube") }));
   const count = (n, unit) => `${n}\u00a0${unit}${n === 1 ? "" : "s"}`; // a number stays with its unit
   const time = h => [h >= 24 && count(Math.floor(h / 24), "day"), (h % 24 || h < 24) && count(h % 24, "hour")].filter(Boolean).join(" ");
@@ -32,7 +32,7 @@ const fill = (tube, share) => {
     for (const { li, half, number, words, tube } of rows) {
       const now = w * 2 ** (-h / half), gone = h > DELETED, seen = now >= LEAST && !gone, until = Math.min(DELETED, Math.floor(half * Math.log2(w / LEAST)));
       number.textContent = gone ? "0" : now.toFixed(2);
-      words.textContent = gone ? "Deleted" : seen ? `Agents see it for ${time(Math.max(1, until - h))} more` : "Hidden from agents";
+      words.textContent = gone ? "Deleted" : seen ? `Visible for ${time(Math.max(1, until - h))} more` : "Hidden from agents";
       li.classList.toggle("gone", !seen);
       fill(tube, gone ? 0 : now / MOST);
     }
@@ -47,9 +47,9 @@ const fill = (tube, share) => {
 // ---------------------------------------------------------------- lessons: WEIGHTS, PROMOTE_SCORE, PROMOTE_SESSIONS, CHALLENGE_MARGIN
 {
   const SCORE = 1.5, SESSIONS = 2, MARGIN = 1, MOST = 5;
-  const form = $("trust"), lesson = $("lesson"), score_ = $("score"), sheet = scene("trust", (W, H) => ({ look: [.7, 1.05, 6, .8], areas: [[W * .94, H * .3, W * .32, H * .42], [W * .08, H, W * .3, H * .22]] }));
+  const form = $("trust"), lesson = $("lesson"), score_ = $("score"), sheet = scene("trust", (W, H) => ({ look: [.7, 1.05, 6, .8], areas: [[W * .94, H * .3, W * .32, H * .42]] }));
   const says = [["0", "Nothing"], ["0.35", "Helpful"], ["1", "Agrees"], ["1.5", "Proved it"]], rivals = [["0", "None"], ["1.5"], ["2"], ["3"]];
-  let held = false;
+  let held = false, waiting = false;
   for (const [box, name, list] of [...form.querySelectorAll("[data-session]")].map(b => [b, `session-${b.dataset.session}`, says]).concat([[form.querySelector("[data-rival]"), "rival", rivals]])) {
     for (const [value, ...words] of list) {
       const option = document.createElement("label"), input = document.createElement("input"), span = document.createElement("span");
@@ -66,11 +66,20 @@ const fill = (tube, share) => {
   }
   function explain({ sessions, score, need, rival, trusted }) {
     const worth = `${score.toFixed(2)} of ${need.toFixed(2)}`;
-    if (trusted) return `Backed by ${sessions} sessions, worth ${worth}. Agents see it first, without a label.${rival ? " The older lesson loses its place." : ""}`;
+    if (trusted) return `Backed by ${sessions} sessions, worth ${score.toFixed(2)}. ${need.toFixed(2)} is enough. Agents see it first, without a label.${rival ? " The older lesson loses its place." : ""}`;
     if (sessions < SESSIONS) return `Backed by ${sessions} of the ${SESSIONS} sessions it needs, worth ${worth}. The one that wrote it does not count.`;
     return `Backed by ${sessions} sessions, but worth only ${worth}.${rival ? ` It has to beat the older lesson by ${MARGIN.toFixed(2)}.` : " Agents see it marked as unverified."}`;
   }
+  /** A lesson that has just become trusted changes when the drop of light reaches it. */
   function update(from = null) {
+    const { trusted } = judge();
+    if (from && trusted && !held && !waiting) {
+      waiting = true;
+      sheet.measure(true);
+      sheet.drop(from, lesson, { wait: .04, there: () => { waiting = false; show(); } });
+    } else if (!waiting || !trusted) show();
+  }
+  function show() {
     const now = judge();
     $("verdict").textContent = now.trusted ? "Trusted" : "Unverified";
     $("why").textContent = explain(now);
@@ -78,13 +87,13 @@ const fill = (tube, share) => {
     score_.style.setProperty("--line", now.need / MOST);
     fill(score_, now.score / MOST);
     lesson.dataset.lit = now.trusted ? .8 : 0; // a trusted lesson has the light
+    $("now").textContent = `${now.trusted ? "Trusted" : "Unverified"}, ${now.score.toFixed(2)} of ${now.need.toFixed(2)}`;
     sheet.measure(true);
-    if (now.trusted && !held && from) sheet.drop(from, lesson);
     held = now.trusted;
     Loop.wake(2.5);
   }
   form.addEventListener("change", e => update(e.target.closest("[data-glass]")));
-  form.addEventListener("reset", () => setTimeout(update));
+  form.addEventListener("reset", () => setTimeout(show));
   form.addEventListener("submit", e => e.preventDefault());
   update();
 }

@@ -8,11 +8,12 @@
 <meta name="theme-color" content="#000000">
 <link rel="icon" href="favicon.svg">
 <link rel="preload" href="fonts/national-park-bold.woff" as="font" type="font/woff" crossorigin>
+<link rel="preload" href="fonts/national-park.woff" as="font" type="font/woff" crossorigin fetchpriority="low">
 <link rel="stylesheet" href="site.css">
 </head>
 <body>
 <a class="skip" href="#main">Skip to content</a>
-<nav class="bar" aria-label="Main"><a class="name" href="#top">Hive Mind</a><a href="#install">Install</a><a href="#doubt">Doubt</a><a href="playground/">Playground</a><a href="https://github.com/4LPH7/Hive_Mind">GitHub</a></nav>
+<nav class="bar" aria-label="Main"><a class="name" href="#top">Hive Mind</a><a href="#install">Install</a><a href="#trust">Trust</a><a href="playground/">Playground</a><a href="https://github.com/4LPH7/Hive_Mind">GitHub</a></nav>
 <header class="hero" id="top">
   <canvas data-scene="hero" aria-hidden="true"></canvas>
   <h1 aria-label="Codex already knows what Claude learned"><span>Codex</span> <span>already</span> <span>knows</span> <span>what</span> <span>Claude</span> <span>learned</span></h1>
@@ -34,7 +35,7 @@
   <figure>
     <figcaption aria-live="polite"><span id="who">Codex</span> gets this before it starts</figcaption>
     <pre>DEAD_END src/pool.rs (claude, w=1.00): A bigger connection pool does not stop the login timeout. auth.rs keeps the lock while it sends the mail.</pre>
-    <p class="small">A dead end that Claude Code hit today. It still counts in full.</p>
+    <p class="small">Claude Code tried this today and it failed. <span id="warned">Codex</span> is warned before it tries the same.</p>
   </figure>
   </div>
 </header>
@@ -44,7 +45,8 @@
   <canvas data-scene="folder" aria-hidden="true"></canvas>
   <div class="say">
     <h2 id="folder-title">The memory is a folder you own</h2>
-    <p>Every note is a Markdown file. Read it in Obsidian or any editor, keep it in git, and delete what is wrong. Through Hive, an agent leaves what it finds out as a proposal in the inbox, and you decide where to file it. It cannot change or delete a note.</p>
+    <p>Every note is a Markdown file. Read it in Obsidian or any editor, keep it in git, and delete what is wrong.</p>
+    <p>When something fails, the other agents are warned at once. A new note waits in the inbox, marked as unreviewed, until you file it. No agent can change or delete a note through Hive.</p>
     <p>Hive itself never goes online. Your agent does: it sends what it reads to its model, as it does with your code.</p>
   </div>
   <pre class="tree" data-lens role="group" aria-label="The folders of a vault, with four notes to open">vault
@@ -102,21 +104,21 @@ One backup to keep. Moving to a second server needs a new decision.</pre>
   </template>
 </section>
 
-<section class="doubt" id="doubt" aria-labelledby="doubt-title">
+<section class="doubt" id="trust" aria-labelledby="trust-title">
   <canvas data-scene="doubt" aria-hidden="true"></canvas>
   <div class="say">
-    <h2 id="doubt-title">It doubts what agents tell it</h2>
+    <h2 id="trust-title">It doubts what agents tell it</h2>
     <p>When something fails, an agent leaves a warning: a dead end. It counts half as much every day, and after three days no agent sees it any more. So an old warning cannot block a fix that works by now.</p>
   </div>
   <ol class="fade" aria-label="How much a dead end still counts, by age">
-    <li data-glass="row" data-from=".42" data-lit="1"><b>New</b> counts 1.00</li>
-    <li data-glass="row" data-from=".42" data-lit=".5"><b>1 day old</b> counts 0.50</li>
-    <li data-glass="row" data-from=".42" data-lit=".25"><b>2 days old</b> counts 0.25</li>
-    <li data-glass="row" data-from=".42" data-lit="0"><b>3 days old</b> gone</li>
+    <li data-glass="row" data-lit="1"><b>New</b> counts 1.00</li>
+    <li data-glass="row" data-lit=".5"><b>1 day old</b> counts 0.50</li>
+    <li data-glass="row" data-lit=".25"><b>2 days old</b> counts 0.25</li>
+    <li data-glass="row" data-lit="0"><b>3 days old</b> gone</li>
   </ol>
   <div class="say">
     <h3>A lesson needs backing from other sessions</h3>
-    <p>The first agent to write it down proves nothing yet. This is what Hive shows for one lesson, session by session.</p>
+    <p>The first agent to write it down proves nothing yet. This is what Hive shows for one lesson, session by session. When the label is gone, every agent sees it first.</p>
     <p><a href="playground/">Try both rules yourself</a></p>
   </div>
   <div class="proof">
@@ -124,7 +126,7 @@ One backup to keep. Moving to a second server needs a new decision.</pre>
     <dl>
       <div data-glass="row"><dt>Claude Code writes it down</dt><dd><code>UNVERIFIED</code></dd></div>
       <div data-glass="row"><dt>Codex finds the same</dt><dd><code>UNVERIFIED</code></dd></div>
-      <div data-glass="row" data-lit="1" data-from=".62"><dt>Antigravity finds the same</dt><dd>The label is gone, and every agent sees it first.</dd></div>
+      <div data-glass="row" data-lit="1"><dt>Antigravity finds the same</dt><dd>The label is gone</dd></div>
     </dl>
   </div>
 </section>
@@ -142,13 +144,17 @@ One backup to keep. Moving to a second server needs a new decision.</pre>
     <p>Windows may warn you, because the file has no Microsoft certificate. <a href="https://github.com/4LPH7/Hive_Mind/blob/main/docs/setup.md#verify-a-download">Check where it comes from</a> first. For help with one agent, see the <a href="https://github.com/4LPH7/Hive_Mind/blob/main/docs/setup.md#agent-profiles">setup guide</a>.</p>
   </div>
   <form id="builder" data-glass="panel">
-    <h3>Or build one command</h3>
-    <p>For PowerShell, with Node.js installed. An empty field keeps your current setting or the folder shown in it.</p>
+    <h3>Or install with one command</h3>
+    <p>For PowerShell, with Node.js installed.</p>
+    <details>
+    <summary>Choose folders and agents</summary>
+    <p>Leave a field empty to keep your current folder. On a first install, Hive uses the folder shown.</p>
     <label>Install folder<input type="text" name="install-dir" placeholder="C:\Users\you\.local\share\hive\bin" spellcheck="false" autocomplete="off" aria-describedby="wrong-1"></label><p class="wrong" id="wrong-1"></p>
     <label>Notes folder<input type="text" name="vault" placeholder="C:\Users\you\Documents\Vault" spellcheck="false" autocomplete="off" aria-describedby="wrong-2"></label><p class="wrong" id="wrong-2"></p>
     <label>Projects folder<input type="text" name="projects" placeholder="C:\Users\you\Projects" spellcheck="false" autocomplete="off" aria-describedby="wrong-3"></label><p class="wrong" id="wrong-3"></p>
-    <fieldset><legend>Write a guide for these agents</legend><div class="picks" id="clients"></div></fieldset>
+    <fieldset><legend>Save setup steps for these agents</legend><div class="picks" id="clients"></div></fieldset>
     <label class="tick"><input type="checkbox" id="demo"><span>Add a demo note</span></label>
+    </details>
     <pre id="command" role="group" tabindex="0" aria-label="Your install command"></pre>
     <button class="act" data-glass="quiet" type="button" id="copy">Copy command</button>
     <p id="feedback" role="status"></p>
@@ -170,7 +176,7 @@ One backup to keep. Moving to a second server needs a new decision.</pre>
 <script>
 const byId=id=>document.getElementById(id);
 const builder=byId('builder'), copy=byId('copy'), command=byId('command'), feedback=byId('feedback');
-for(const [id,name] of Object.entries({claude:'Claude Code',codex:'Codex',antigravity:'Antigravity',cursor:'Cursor',vscode:'VS Code',copilot:'Copilot CLI',devin:'Devin',zed:'Zed',opencode:'OpenCode',kiro:'Kiro',junie:'Junie',trae:'TRAE',stdio:'Other stdio'})){
+for(const [id,name] of Object.entries({claude:'Claude Code',codex:'Codex',antigravity:'Antigravity',cursor:'Cursor',vscode:'VS Code',copilot:'Copilot CLI',devin:'Devin',zed:'Zed',opencode:'OpenCode',kiro:'Kiro',junie:'Junie',trae:'TRAE',stdio:'Another MCP agent'})){
  const label=document.createElement('label'),box=document.createElement('input'),text=document.createElement('span');
  label.className='tick';box.type='checkbox';box.value=id;box.name='agent';text.textContent=name;label.append(box,text);byId('clients').append(label);
 }
@@ -202,6 +208,7 @@ for(const f of files)f.onclick=()=>{show(f);scenes.folder.measure(true)};
 show(files.find(f=>f.dataset.note==='memory'));
 sheets.setAttribute('aria-live','polite');
 builder.oninput=update;
+builder.querySelector('details').addEventListener('toggle',()=>scenes.install.measure(true));
 builder.onsubmit=e=>e.preventDefault();
 copy.onclick=async()=>{try{await navigator.clipboard.writeText(command.textContent);command.classList.add('swept');setTimeout(()=>command.classList.remove('swept'),1900);feedback.textContent='Copied. Paste it into PowerShell.'}catch{feedback.textContent='Select the command and copy it yourself.'}};
 update();

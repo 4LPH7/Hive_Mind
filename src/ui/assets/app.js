@@ -68,7 +68,8 @@ function failed(e) {
 
 // ---------------------------------------------------------------- words
 const NUMBERS = ["", "One", "Two", "Three", "Four"];
-const plural = (n, one, many = one + "s") => `${n.toLocaleString("en")} ${n === 1 ? one : many}`;
+const number = n => String(n).replace(/\B(?=(\d{3})+$)/g, ","); // toLocaleString takes 100 ms the first time on a slow PC
+const plural = (n, one, many = one + "s") => `${number(n)} ${n === 1 ? one : many}`;
 const names = list => (list.length < 2 ? list.join("") : `${list.slice(0, -1).join(", ")} and ${list.at(-1)}`);
 /** Whole days since a date such as 2026-12-23 or a ledger time, by this PC's calendar. */
 function days(text) {
@@ -91,7 +92,7 @@ const LINKS = {
   broken: ["Its entry points to a missing program", a => [`${a.name} cannot find Hive`, "Its settings name a program that is not there any more.", "Repair"]],
   other: ["Its hive entry starts another program", a => [`${a.name} starts another program as hive`, `Look at the entry named hive in ~/${a.file} before you replace it.`, "Replace it"]],
   off: ["Not connected", a => [`${a.name} does not have this memory yet`, null, `Connect ${a.name}`]],
-  unreadable: ["Its settings cannot be read", a => [`Hive cannot read the settings of ${a.name}`, `So it leaves ~/${a.file} alone. Correct the file in an editor, then check again.`]],
+  unreadable: ["Its settings cannot be read", a => [`Hive cannot read the settings of ${a.name}`, `So it leaves ~/${a.file} alone. ${a.fault ? `The mistake is at ${a.fault}, or just before it.` : ""} Correct the file, then check again.`]],
 };
 const HOW = {
   file: a => `Hive ${a.link === "off" ? "adds this entry to" : "replaces its entry in"} ~/${a.file}. Everything else in the file stays, and Hive keeps a copy of it.`,
@@ -114,6 +115,8 @@ const row = id => document.querySelector(`#hosts label[data-id="${id}"]`);
 function headline() {
   const held = data.agents.filter(a => HOLDS.includes(a.link)).length, n = data.agents.length;
   if (!n) return "No known agent on this PC";
+  const hurt = data.agents.filter(a => WRONG.includes(a.link)).length;
+  if (!held && hurt) return `${NUMBERS[hurt]} ${hurt === 1 ? "agent needs" : "agents need"} a repair`;
   if (!held) return byId("fresh").hidden ? "No agent has this memory yet" : "Now connect your agents";
   if (held < n) return `${NUMBERS[held]} of ${NUMBERS[n].toLowerCase()} agents ${held === 1 ? "has" : "have"} this memory`;
   return n === 1 ? "Your agent has this memory" : n === 2 ? "Both agents share this memory" : `All ${NUMBERS[n].toLowerCase()} agents share this memory`;
@@ -128,12 +131,12 @@ function agentList() {
   if (!list.some(a => a.id === chosen)) chosen = (data.agents.find(a => !HOLDS.includes(a.link)) ?? list[0]).id;
   const box = byId("hosts"), old = [...box.querySelectorAll("label")];
   if (old.length !== list.length || old.some((l, i) => l.dataset.id !== list[i].id)) {
-    box.replaceChildren(box.querySelector("legend"), ...list.map(a => el("label", { "data-id": a.id, "data-glass": "row", "data-from": ".5" },
+    box.replaceChildren(box.querySelector("legend"), ...list.map(a => el("label", { "data-id": a.id, "data-glass": "row" },
       el("input", { type: "radio", name: "agent", value: a.id }), el("span", { class: "word" }, a.name), el("span", { class: "is" }))));
   }
   for (const a of list) {
     const label = row(a.id), is = label.querySelector(".is"), d = days(a.seen);
-    label.querySelector("input").checked = a.id === chosen;
+    label.querySelector("input").checked = a.id === chosen && !batch; // what is said about several is about none of them
     is.textContent = a.word + (HOLDS.includes(a.link) && d != null ? `, last seen ${ago(d)}` : "");
     is.className = `is${HOLDS.includes(a.link) ? " yes" : WRONG.includes(a.link) ? " no" : ""}`;
   }
@@ -145,20 +148,21 @@ function agentList() {
 }
 
 const act = (kind, label, quiet = false) => el("button", { class: "act", "data-glass": quiet ? "quiet" : "main", type: "button", "data-do": kind }, label);
+const link = (kind, label) => el("button", { class: "link", type: "button", "data-do": kind }, label);
 /** The text is selected with a sweep and the button says Copied, so it can be seen what was copied (after "Copy Button" of
  * Nexus UI, (c) Nexus UI Labs, MIT). */
-function copyRow(text, ...before) {
-  const said = el("span", { class: "skip", role: "status" }), button = el("button", { class: "act", "data-glass": "quiet", type: "button" }, "Copy entry");
+function copyRow(text, { label = "Copy entry", main = false, before = [], after = [] } = {}) {
+  const said = el("span", { class: "skip", role: "status" }), button = el("button", { class: "act", "data-glass": main ? "main" : "quiet", type: "button" }, label);
   button.onclick = async () => {
     const pre = byId("detail").querySelector("pre");
     const ok = await navigator.clipboard.writeText(text()).then(() => true, () => false);
     if (!ok) getSelection().selectAllChildren(pre);
     pre.classList.toggle("swept", ok);
     roll(button, ok ? "Copied" : "Press Ctrl+C", ok);
-    said.textContent = ok ? "Copied" : "The entry is selected. Press Ctrl and C to copy it.";
-    setTimeout(() => { pre.classList.remove("swept"); if (button.isConnected) roll(button, "Copy entry"); }, 1900);
+    said.textContent = ok ? "Copied" : "The text is selected. Press Ctrl and C to copy it.";
+    setTimeout(() => { pre.classList.remove("swept"); if (button.isConnected) roll(button, label); }, 1900);
   };
-  return el("div", { class: "row" }, before, button, said);
+  return el("div", { class: "row" }, before, button, after, said);
 }
 const CHECK = "M3.4 8.4 6.6 11.4 12.8 4.8";
 /** The label of a button rolls to the next one; a check is drawn when something worked. */
@@ -180,11 +184,24 @@ function roll(button, text, done = false) {
 /** At work: the button cannot be pressed again, and light runs over it. */
 function busy(button, text) {
   button.setAttribute("aria-disabled", "true");
+  button.classList.add("busy");
   roll(button, text);
 }
 const title = text => el("h2", { tabindex: "-1" }, text);
-const entry = (text, label = "What Hive adds") => el("pre", { tabindex: "0", role: "group", "aria-label": label }, text);
-const restart = (who, whom = "it") => ["Restart ", who, `, then ask ${whom} to call `, el("code", {}, "hive_status"), "."];
+/** Code in lines of its own: one that is too long goes on under itself, a little further in. */
+function lines(text) {
+  return text.split("\n").map(line => {
+    const span = el("span", { class: "line" }, breaks(line)), deep = /^ */.exec(line)[0].length + 2;
+    span.style.paddingLeft = `${deep}ch`;
+    span.style.textIndent = `-${deep}ch`;
+    return span;
+  });
+}
+const entry = (text, label = "What Hive adds") => el("pre", { tabindex: "0", role: "group", "aria-label": label }, lines(text));
+/** What to ask an agent that has just been connected: its answer shows that it works. */
+const QUESTION = "Call hive_status. What does Hive Mind remember?";
+const question = (whom, options) => [el("p", {}, whom), entry(QUESTION, "The question"), copyRow(() => QUESTION, { label: "Copy the question", ...options })];
+const newly = new Set(); // connected while this window is open, and perhaps not restarted yet
 
 /** The panel beside the list: any other client, several agents at once, or the one that is chosen. */
 function detail() {
@@ -194,40 +211,48 @@ function detail() {
 function another() {
   const pick = el("select", { "aria-label": "Agent", onchange: () => { show(); Scene.measure(); } }, data.others.map(o => el("option", { value: o.id }, o.name)));
   const where = el("p"), text = entry("", "Entry for this agent");
+  const settings = () => pretty(data.others.find(o => o.id === pick.value).settings);
   const show = () => {
     const o = data.others.find(x => x.id === pick.value);
-    where.textContent = `The entry goes into ${o.place}. ${SHARED[o.id] ?? ""}`;
-    text.textContent = pretty(o.settings);
+    where.replaceChildren(...(o.id === "stdio" ? ["Hive does not change its settings. Give your agent this command yourself, then restart it."]
+      : ["Hive does not change its settings. Copy this entry yourself into ", ...breaks(o.place), `. Then restart ${o.name}. ${SHARED[o.id] ?? ""}`]));
+    text.replaceChildren(...lines(settings()));
   };
   show();
-  return [title("Any agent that speaks MCP can join"), pick, where, text, copyRow(() => text.textContent)];
+  return [title("Any agent that speaks MCP can join"), pick, where, text, copyRow(settings)];
 }
 function one(a) {
   const [head, text, action] = LINKS[a.link][1](a), quiet = free().length > 1; // then the button for all of them is the main one
   const adds = a.how === "command" ? a.command : pretty(a.settings), back = a.undo && !["off", "connected"].includes(a.undo) && act("undo", "Put back the old entry", true);
   const parts = [title(head), text && el("p", {}, text)];
   if (action) parts.push(el("p", {}, HOW[a.how](a)));
+  if (a.link === "unreadable") parts.push(el("p", {}, "The entry that Hive needs in there:"));
   if (action || a.link === "unreadable") parts.push(entry(adds));
   if (note) parts.push(el("p", wrong ? { class: "wrong", role: "alert" } : {}, note));
-  else if (a.link === "connected" && !a.seen && !running) parts.push(el("p", {}, "It has not used Hive yet. ", restart(a.name)));
   if (running) return parts;
   // an agent must not start a file in the download folder
   if (action && !data.folders.ready && a.how !== "copy") return [...parts, el("p", {}, "Install Hive first, so that the agent starts the installed program.")];
-  if (a.link === "unreadable") parts.push(copyRow(() => adds, act("again", "Check again")));
+  if (a.link === "unreadable") parts.push(copyRow(() => adds, { before: [act("again", "Check again"), el("button", { class: "act", "data-glass": "quiet", type: "button", "data-show": "agent", "data-agent": a.id }, "Open file")] }));
   else if (action && a.how === "copy") parts.push(copyRow(() => adds));
   else if (action) parts.push(el("div", { class: "row" }, act("connect", wrong ? "Try again" : action, quiet), back));
-  else if (a.how !== "copy") parts.push(el("div", { class: "row" }, act(a.undo === "off" ? "undo" : "disconnect", "Disconnect", true), back));
+  else {
+    const off = a.how !== "copy" && link(a.undo === "off" ? "undo" : "disconnect", "Disconnect"), open = free();
+    // what comes next is the main button: the last agent that is left, or the question
+    const next = open.length === 1 && data.folders.ready && act("next", `Connect ${open[0].name}`);
+    if (newly.has(a.id) || !a.seen) parts.push(question(`Restart ${a.name}, then ask it this:`, { main: !open.length, before: [next], after: [back, off] }));
+    else parts.push(el("div", { class: "row" }, next, back, off));
+  }
   return parts;
 }
 function together({ done, missed }) {
   const all = done.length > 2 && done.length === data.agents.length;
   const head = !done.length ? "No agent was connected" : all ? `All ${NUMBERS[done.length].toLowerCase()} agents are connected` : `${names(done.map(id => agent(id).name))} ${done.length > 1 ? "are" : "is"} connected`;
-  return [title(head), done.length && el("p", {}, done.length > 1 ? restart("them", "one of them") : restart("it")),
-    missed.map(text => el("p", { class: "wrong", role: "alert" }, text)),
-    done.length && el("div", { class: "row" }, act("part", done.length > 2 ? `Disconnect all ${done.length}` : done.length > 1 ? "Disconnect both" : "Disconnect", true))];
+  return [title(head), missed.map(text => el("p", { class: "wrong", role: "alert" }, text)),
+    done.length && question(done.length > 1 ? "Restart them, then ask one of them this:" : "Restart it, then ask it this:",
+      { main: true, after: [link("part", done.length > 2 ? `Disconnect all ${done.length}` : done.length > 1 ? "Disconnect both" : "Disconnect")] })];
 }
 /** Every arm is an agent that has this memory. */
-const hold = (strike = null) => Scene.pose(byId("detail"), data.agents.filter(a => HOLDS.includes(a.link)).map(a => row(a.id)), { strike: strike && row(strike) });
+const hold = (strike = null) => Scene.pose(byId("detail"), data.agents.filter(a => HOLDS.includes(a.link)).map(a => row(a.id)), { strike: strike && row(strike), wait: running ? .05 : undefined }); // while several are connected, the list stays where it is
 /** List and panel as things are now. */
 function show(strike = null) {
   agentList();
@@ -239,13 +264,32 @@ const refresh = () => call("GET", "/api/home").then(take);
 const look = () => byId("detail").querySelector("h2").focus({ focusVisible: false });
 const SAYS = { connect: "Connecting…", undo: "Putting it back…", disconnect: "Disconnecting…", part: "Disconnecting…", again: "Checking…" };
 
+/** The row of an agent that is being connected says so. */
+function works(id) {
+  const is = row(id).querySelector(".is");
+  is.textContent = "Connecting…";
+  is.className = "is yes";
+  Scene.busy([row(id)]);
+}
+/** The words about setup are old news once an agent is connected. */
+function joined(id) {
+  newly.add(id);
+  byId("fresh").hidden = true;
+}
 async function click(button) {
-  const kind = button.dataset.do, a = agent(chosen);
   if (working) return;
+  if (button.dataset.do === "next") { // show the other agent first, then connect it
+    chosen = free()[0].id;
+    [note, wrong] = ["", false];
+    show();
+    button = byId("detail").querySelector("[data-do=connect]");
+    if (!button) return;
+  }
+  const kind = button.dataset.do, a = agent(chosen);
   working = true;
   byId("everyone").setAttribute("aria-disabled", "true");
   busy(button, kind === "undo" && a.undo === "off" ? SAYS.disconnect : SAYS[kind]);
-  if (kind === "connect") Scene.busy([row(a.id)]);
+  if (kind === "connect") works(a.id);
   note = "";
   wrong = false;
   try {
@@ -253,7 +297,7 @@ async function click(button) {
     else if (kind === "part") for (const id of batch.done) await ask(agent(id).undo === "off" ? "undo" : "disconnect", id);
     else await ask(kind, a.id);
     batch = null;
-    if (kind === "connect" && agent(a.id)?.link === "connected") note = `Restart ${a.name}, then ask it to call hive_status.`;
+    if (kind === "connect") joined(a.id);
   } catch (e) {
     if (!e.status || e.status === 401) { failed(e); return; }
     try { await refresh(); } catch (gone) { failed(gone); return; }
@@ -282,19 +326,20 @@ async function everyone() {
       chosen = id;
       busy(button, `Connecting ${name}, ${i + 1} of ${open.length}…`);
       show();
-      Scene.busy([row(id)]);
-      try { await ask("connect", id); done.push(id); } catch (e) {
+      works(id);
+      try { await ask("connect", id); done.push(id); joined(id); } catch (e) {
         if (!e.status || e.status === 401) throw e;
         missed.push(`${name}: ${e.message}`);
       }
       Scene.busy();
       show(done.includes(id) ? id : null);
-      await new Promise(next => setTimeout(next, calm.matches ? 0 : 560));
+      await new Promise(next => setTimeout(next, calm.matches ? 0 : 680));
     }
     if (missed.length) await refresh();
     batch = { done, missed };
   } catch (e) { failed(e); return; } finally {
     working = running = false;
+    button.classList.remove("busy");
     button.removeAttribute("aria-disabled");
   }
   show();
@@ -304,6 +349,7 @@ async function install(button) {
   if (button.getAttribute("aria-disabled")) return;
   busy(button, "Installing…");
   try { location.replace((await call("POST", "/api/setup", {})).next); } catch (e) {
+    button.classList.remove("busy");
     button.removeAttribute("aria-disabled");
     button.textContent = "Try again";
     byId("newer-why").textContent = e.message;
@@ -317,7 +363,7 @@ let all = false; // every project, or the latest few
 function projects() {
   const h = data.health, list = data.projects, graphs = list.filter(p => p.graph && p.graph !== "missing"), stale = graphs.filter(p => p.graph === "stale").length;
   const cells = [
-    ["Notes", h.notes.toLocaleString("en") + (h.unreadable.length ? `, ${h.unreadable.length} cannot be read` : "")],
+    ["Notes", number(h.notes) + (h.unreadable.length ? `, ${h.unreadable.length} cannot be read` : "")],
     ["Search", h.index_error ? "Not up to date" : "Up to date"],
     ["Code graphs", !graphs.length ? "None yet" : `${graphs.length} of ${plural(list.length, "project")}${stale ? `, ${stale} out of date` : ""}`],
     ["Inbox", h.waiting ? `${plural(h.waiting, "note")} to file` : "Nothing waiting"],
@@ -325,9 +371,10 @@ function projects() {
   byId("health").replaceChildren(...cells.map(([name, text]) => el("div", {}, el("dt", {}, name), el("dd", {}, text))));
   byId("trouble").textContent = h.index_error || (h.unreadable.length ? "Not UTF-8 text, so agents cannot find them: " + h.unreadable.join(", ") : "");
   byId("no-graphs").hidden = graphs.length > 0 || !list.some(p => p.graph);
+  byId("table").classList.toggle("no-graph", !graphs.length); // a column that says "None yet" in every row says nothing
   const words = { current: "Up to date", stale: "Out of date", missing: "None yet", unknown: "Unknown" };
-  const link = p => "obsidian://open?path=" + encodeURIComponent(`${data.vault}/${p.note}`.replaceAll("\\", "/"));
-  const open = p => (data.obsidian ? el("a", { href: link(p), "aria-label": `Open note of ${p.slug} in Obsidian` }, "Open note")
+  const address = p => "obsidian://open?path=" + encodeURIComponent(`${data.vault}/${p.note}`.replaceAll("\\", "/"));
+  const open = p => (data.obsidian ? el("a", { href: address(p), "aria-label": `Open note of ${p.slug} in Obsidian` }, "Open note")
     : el("button", { class: "link", type: "button", "data-show": "memory", "data-project": p.slug, "aria-label": `Open note of ${p.slug}` }, "Open note"));
   byId("rows").replaceChildren(...(all ? list : list.slice(0, FEW)).map(p => {
     const d = days(p.updated), age = d == null ? "No date" : d <= 0 ? "Written today" : `${plural(d, "day")} old`;
@@ -380,7 +427,7 @@ document.addEventListener("click", e => {
   const button = e.target.closest("button");
   if (button?.dataset.go) go(button.dataset.go);
   if (button?.dataset.do) click(button);
-  if (button?.dataset.show) call("POST", "/api/open", { place: button.dataset.show, project: button.dataset.project ?? "" }).catch(tell);
+  if (button?.dataset.show) call("POST", "/api/open", { place: button.dataset.show, project: button.dataset.project ?? "", agent: button.dataset.agent ?? "" }).catch(tell);
 });
 byId("hosts").addEventListener("change", e => {
   if (working) { row(chosen).querySelector("input").checked = true; return; }

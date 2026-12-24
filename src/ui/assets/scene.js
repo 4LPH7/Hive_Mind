@@ -5,19 +5,19 @@
 
 const Scene = (() => {
   const canvas = document.getElementById("stage");
-  let panel = false, working = [], turn = 0;
+  let working = [], turn = 0;
   const sheet = new Sheet(canvas, {
     root: document.body, shown: true,
     light: (W, H) => ({
       look: [.6, W > 860 ? 1 : .8, 6, .78],
-      areas: panel && W > 860 ? [[W * .92, H * .3, W * .34, H * .5], [W * .12, H * 1.06, W * .3, H * .24]] : [[W * .94, H * 1.02, W * .5, H * (W > 860 ? .34 : .2)]],
+      areas: [W > 860 ? [W * .92, H * .3, W * .34, H * .5] : [W * .98, H * .05, W * .36, H * .18]], // the same on every screen: it falls into the pane at the right
     }),
   });
-  /** Rows that hive works on fill with light and lose it again, slowly. */
+  /** The edge of a row that hive works on glows and fades, slowly. Its light comes only when it is connected. */
   function breathe() {
     if (!working.length) return;
     turn++;
-    for (const el of working) { const pane = sheet.pane(el); if (pane) pane.lit_.goal = turn % 2 ? .55 : .08; }
+    for (const el of working) { const pane = sheet.pane(el); if (pane) pane.shine_.goal = turn % 2 ? 4 : .8; }
     Loop.wake(1);
     setTimeout(breathe, 480);
   }
@@ -27,12 +27,12 @@ const Scene = (() => {
 
   return {
     measure: () => { sheet.measure(true); Loop.wake(1); },
-    /** `at`: the open panel, or null. `held`: the rows that have the light. `strike`: the one that gets it just now. */
-    pose(at, held = [], { strike = null } = {}) {
-      panel = Boolean(at);
+    /** `at`: the open panel, or null. `held`: the rows that have the light. `strike`: the one that gets it just now, after
+     * `wait` seconds. */
+    pose(at, held = [], { strike = null, wait } = {}) {
       for (const el of document.querySelectorAll("[data-glass=row]")) el.dataset.lit = held.includes(el) ? 1 : 0;
       sheet.measure(true);
-      if (strike) sheet.drop(at, strike);
+      if (strike) sheet.drop(at, strike, { wait });
       Loop.wake();
     },
     busy(rows = []) {

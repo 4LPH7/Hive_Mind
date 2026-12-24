@@ -35,6 +35,7 @@ button,input{font:inherit;color:inherit}
 a,button,label,input{touch-action:manipulation;-webkit-tap-highlight-color:transparent}
 ::selection{background:var(--violet);color:#fff}
 :focus-visible{outline:3px solid var(--lilac);outline-offset:4px}
+pre:focus-visible{outline-offset:-3px}
 a:not(.act):focus-visible{border-radius:4px}
 .skip{position:absolute;left:-9999px}
 .skip:focus{left:16px;top:12px;z-index:9;background:var(--violet);color:#fff;padding:12px 16px}
@@ -44,12 +45,14 @@ canvas{position:absolute;inset:0;width:100%;height:100%;z-index:-1;pointer-event
 .hero canvas{mask-image:linear-gradient(#000 calc(100% - 110px),#0000)}
 
 /* ---------------------------------------------------------------- the bar: glass over the page itself */
+body::before{content:"";position:fixed;z-index:4;inset:0 0 auto;height:104px;background:linear-gradient(#000 30%,#000000d9 62%,#0000);pointer-events:none;opacity:0;transition:opacity .2s var(--out)} /* the page goes dark before it reaches the bar */
+.moved body::before{opacity:1}
 .bar{position:fixed;z-index:5;top:14px;left:50%;translate:-50%;display:flex;align-items:center;gap:0 4px;width:max-content;max-width:calc(100vw - 20px);padding:5px 8px;border-radius:29px;background:#0000008c;backdrop-filter:blur(14px) saturate(1.5)}
 .bar::before{content:"";position:absolute;inset:0;border-radius:inherit;padding:1px;background:linear-gradient(135deg,#f5f1ffd9,#6d28ff8c 28%,#6d28ff59 62%,#c4b0ffcc);mask:linear-gradient(#000 0 0) content-box exclude,linear-gradient(#000 0 0);pointer-events:none}
 .bar.bends{background:#00000099;backdrop-filter:url(#bend) saturate(1.5)}
 .bar a{padding:10px 15px;border-radius:22px;font-weight:700;text-decoration:none;color:var(--white);white-space:nowrap}
 .bar .name{font-size:20px;letter-spacing:-.01em;margin-right:14px}
-.bar a[aria-current]{background:#6d28ff80}
+.bar a[aria-current]{background:linear-gradient(#8c6bff47,#6d28ff33);box-shadow:inset 0 0 0 1px #c4b0ff80,inset 0 1px 0 #f5f1ffb3}
 
 .act{display:inline-block;position:relative;max-width:100%;font:700 19px/1.2 var(--text);background:none;color:#fff;border:0;border-radius:30px;padding:18px 28px 19px;text-decoration:none;text-align:center;cursor:pointer}
 .act:disabled{color:var(--dim);cursor:not-allowed}
@@ -65,7 +68,7 @@ canvas{position:absolute;inset:0;width:100%;height:100%;z-index:-1;pointer-event
 .pick{display:grid;grid-template-columns:minmax(200px,4fr) minmax(0,7fr);gap:12px clamp(24px,3vw,48px);padding:26px 34px 30px 26px;border-radius:38px}
 .hosts legend,.pick figcaption{font-weight:700;margin-bottom:10px;padding-left:16px}
 .pick figcaption{padding:0}
-.hosts label{display:flex;align-items:center;gap:14px;font-weight:700;font-size:20px;line-height:24px;padding:11px 18px 11px 16px;border-radius:23px;color:var(--dim);cursor:pointer;transition:color .15s var(--out)}
+.hosts label{display:flex;align-items:center;gap:14px;font-weight:700;font-size:20px;line-height:24px;padding:11px 18px 11px 16px;border-radius:23px;color:var(--dim);cursor:pointer;transition:color .15s var(--out),background-color .15s var(--out)}
 .hosts label:has(:checked){color:#fff}
 .pick .small{margin-top:14px}
 /* a choice: a ring, and the chosen one is filled */
@@ -97,7 +100,7 @@ label:has([type=radio]:focus-visible){outline:3px solid var(--lilac);outline-off
 .fade{display:grid;gap:12px}
 .fade li{display:flex;align-items:baseline;gap:12px;padding:19px 28px 20px;border-radius:32px;font-variant-numeric:tabular-nums}
 .fade b{font-size:21px;min-width:7.2em}
-.proof pre{font-size:clamp(18px,1.6vw,24px);line-height:1.45;margin:0 26px 26px}
+.proof pre{font-size:clamp(18px,1.6vw,24px);line-height:1.45;margin:0 0 26px}
 .proof dl{display:grid;gap:12px}
 .proof dl div{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);align-items:center;gap:4px 24px;padding:16px 26px;border-radius:26px}
 .proof dt{font-weight:700}
@@ -111,7 +114,12 @@ label:has([type=radio]:focus-visible){outline:3px solid var(--lilac);outline-off
 .steps p{max-width:46ch}
 form[data-glass]{padding:34px 36px 32px;border-radius:38px}
 form h3{margin-bottom:8px}
-form>label:not(.tick){display:block;font-weight:700;margin-top:18px}
+summary{display:flex;align-items:center;gap:12px;width:max-content;max-width:100%;min-height:44px;margin-top:8px;font-weight:700;cursor:pointer;list-style:none;text-decoration:underline var(--violet) 2px;text-underline-offset:.3em}
+summary::-webkit-details-marker{display:none}
+summary::before{content:"";width:10px;height:10px;border:solid var(--lilac);border-width:0 3px 3px 0;border-radius:1px;rotate:-45deg;transition:rotate .2s var(--out)}
+[open]>summary::before{rotate:45deg;translate:0 -3px}
+details>p{margin-top:6px}
+#builder label:not(.tick){display:block;font-weight:700;margin-top:18px}
 form input[type=text]{display:block;width:100%;height:52px;margin-top:7px;padding:0 18px;font:16px var(--code);background:#0e0819cc;border:2px solid var(--violet);border-radius:18px;transition:border-color .15s var(--out)}
 form input[type=text]::placeholder{color:var(--dim);opacity:1}
 form input[type=text][aria-invalid=true]{border-color:var(--wrong)}
@@ -119,16 +127,17 @@ form input[type=text][aria-invalid=true]{border-color:var(--wrong)}
 .wrong:empty{display:none}
 form fieldset{margin:24px 0 10px}
 form legend{font-weight:700;margin-bottom:6px}
-.picks{display:flex;flex-wrap:wrap;gap:0 26px}
+.picks{display:grid;grid-template-columns:repeat(auto-fill,minmax(172px,1fr));gap:0 16px}
 .tick{display:inline-flex;align-items:center;gap:10px;min-height:44px;cursor:pointer}
 .tick input{appearance:none;flex:none;width:22px;height:22px;margin:0;border:2px solid var(--violet);border-radius:7px;background:#0e0819cc;cursor:pointer;display:grid;place-content:center;transition:background-color .12s var(--out),border-color .12s var(--out)}
 .tick input::before{content:"";width:12px;height:12px;background:#fff;clip-path:polygon(0 52%,16% 36%,38% 60%,84% 8%,100% 22%,40% 92%);scale:0;transition:scale .22s cubic-bezier(.3,1.7,.5,1)}
 .tick input:checked{background:var(--violet)}
 .tick input:checked::before{scale:1}
-#command{background:#000000a6;border-radius:20px;padding:20px 24px;margin:16px 0 18px;min-height:92px;overflow-wrap:break-word}
-#command.swept{background:linear-gradient(90deg,#6d28ff99 50%,#0000 0) 100% 0/200% 100%,#000;animation:select .34s cubic-bezier(.4,0,.2,1) forwards} /* what was copied, after "Copy Button" of Nexus UI */
+#command{background:#0e0819cc;border:1px solid var(--line);border-radius:20px;padding:20px 24px;margin:16px 0 18px;min-height:92px;overflow-wrap:break-word}
+#command.swept{background:linear-gradient(90deg,#6d28ff99 50%,#0000 0) 100% 0/200% 100%,#0e0819;animation:select .34s cubic-bezier(.4,0,.2,1) forwards} /* what was copied, after "Copy Button" of Nexus UI */
 @keyframes select{to{background-position:0 0,0 0}}
-#feedback{min-height:1.5em;margin-top:12px;font-weight:700}
+#feedback{display:inline-block;margin-left:18px;font-weight:700}
+#feedback:empty{display:none}
 
 /* ---------------------------------------------------------------- the playground */
 .lead{padding:clamp(112px,15vh,168px) var(--edge) 0}
@@ -149,20 +158,25 @@ form legend{font-weight:700;margin-bottom:6px}
 .kinds li{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:2px 24px;align-items:center;padding:22px 30px 26px;border-radius:32px}
 .kinds code{color:var(--dim)}
 .kinds strong,.score strong{font-size:40px;line-height:1.1;letter-spacing:-.03em;font-variant-numeric:tabular-nums;text-align:right}
-.kinds strong{grid-column:2;grid-row:1/3}
-.kinds .gone strong{color:var(--dim)}
-.kinds p{grid-column:1/-1;font-size:16px;color:var(--dim)}
+.kinds .gone strong{color:var(--dim)!important}
+.kinds .heavy{grid-column:2;grid-row:1/3;color:var(--dim);font-size:16px}
+.kinds .heavy strong{margin-left:8px;color:var(--white)}
+.kinds p{grid-column:1/-1;padding-left:4.4em;font-size:16px;color:var(--dim);text-align:right}
+.kinds li{position:relative}
+.least{position:absolute;left:calc(34px + (100% - 68px)*.075);bottom:26px;translate:-50%;font-size:16px;color:var(--white);font-variant-numeric:tabular-nums}
 /* a glass tube: as full as the number says, with a line where the rule begins */
 .tube{grid-column:1/-1;position:relative;height:34px;border-radius:17px;margin:12px 0 8px}
 .tube i{position:absolute;left:4px;top:4px;height:26px;border-radius:13px;width:max(26px,calc((100% - 8px)*var(--full,0)))}
 .tube i.none{visibility:hidden}
 .tube::after{content:"";position:absolute;top:-5px;bottom:-5px;left:calc(4px + (100% - 8px)*var(--line));width:2px;background:var(--white)}
+.hint{margin-top:-4px;margin-bottom:12px;font-size:16px;color:var(--dim)}
+.now{display:none}
 .choice{margin-top:26px}
 .choice legend{font-weight:700;margin-bottom:9px}
 .choice div{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));padding:5px;border-radius:30px}
 .choice label{display:flex;align-items:center;justify-content:center;gap:8px;min-height:50px;padding:5px 6px;border-radius:25px;color:var(--dim);cursor:pointer;transition:color .15s var(--out)}
 .choice label:has(:checked){color:#fff}
-.choice span{font-size:16px;line-height:1.2;font-variant-numeric:tabular-nums}
+.choice span{font-size:16px;line-height:1.2;text-align:center;font-variant-numeric:tabular-nums}
 .lab .act{margin-top:30px}
 .verdict{position:sticky;top:96px;align-self:start;grid-column:2;grid-row:1/3;padding:38px 40px 40px;border-radius:40px}
 .verdict pre{font-size:clamp(18px,1.5vw,22px);line-height:1.45}
@@ -178,12 +192,13 @@ form legend{font-weight:700;margin-bottom:6px}
 /* ---------------------------------------------------------------- the end */
 footer{display:grid;grid-template-columns:minmax(0,5fr) minmax(0,7fr);gap:clamp(36px,5vw,72px) var(--gap);padding:clamp(40px,5vw,80px) var(--edge) 48px}
 footer h2{max-width:9ch}
-footer li{padding:16px 0;border-top:1px solid var(--violet)}
+footer li{padding:16px 0;border-top:2px solid #3d1f85}
 footer nav{grid-column:1/-1;display:flex;flex-wrap:wrap;gap:4px 30px}
 footer nav a{padding:10px 0;font-weight:700}
 footer>p{grid-column:1/-1;font-size:16px;color:var(--dim);max-width:96ch}
 
-/* until the glass is there, the main button already has its shape */
+/* until the glass is there, every pane already has its edge and the main button its colour */
+:root:not(.alive,.plain) [data-glass]:not([data-glass=main],i){box-shadow:inset 0 0 0 1px #6d28ff80}
 :root:not(.alive) [data-glass=main]:not(i){background:var(--violet)}
 /* without WebGL2 */
 .plain [data-glass]{border:1px solid var(--violet);background:var(--field)}
@@ -196,6 +211,8 @@ footer>p{grid-column:1/-1;font-size:16px;color:var(--dim);max-width:96ch}
   a:not(.act):hover{text-decoration-color:var(--lilac)}
   .bar a:hover{background:#6d28ff4d}
   .hosts label:hover,.choice label:hover{color:#fff}
+  .hosts label:not(:has(:checked)):hover,.choice label:not(:has(:checked)):hover{background:#6d28ff33}
+  summary:hover{text-decoration-color:var(--lilac)}
   .hosts label:hover input,.choice label:hover input,.tick:hover input,form input[type=text]:hover{border-color:var(--lilac)}
   .tree button:hover{text-decoration-color:var(--lilac)}
 }
@@ -214,13 +231,14 @@ footer>p{grid-column:1/-1;font-size:16px;color:var(--dim);max-width:96ch}
   .doubt{row-gap:44px}
   .install form,.lab .kinds{margin-top:52px}
   .verdict{position:static;grid-column:1;grid-row:auto;margin-top:32px}
+  .now{display:block;position:sticky;bottom:12px;z-index:2;margin-top:24px;padding:11px 20px 12px;border-radius:24px;background:#0a0514f2;box-shadow:inset 0 0 0 1px #6d28ffb3,inset 0 1px 0 #c4b0ff99;font-weight:700;font-variant-numeric:tabular-nums}
 }
 @media(max-width:600px){
   .bar{gap:0;padding:4px 6px}
   .bar a{padding:11px 9px;font-size:15px}
   .bar .name{font-size:16px;margin-right:0}
   .bar a:last-child{display:none} /* it is in the footer too */
-  .pick{grid-template-columns:minmax(0,1fr);gap:26px;padding:24px 20px 28px;border-radius:32px;margin-inline:-6px}
+  .pick{grid-template-columns:minmax(0,1fr);gap:26px;padding:24px 14px 28px;border-radius:32px}
   .hosts{display:grid;grid-template-columns:1fr 1fr}
   .hosts legend{padding-left:8px}
   .hosts label{font-size:17px;gap:10px;padding:11px 8px}
@@ -232,13 +250,13 @@ footer>p{grid-column:1/-1;font-size:16px;color:var(--dim);max-width:96ch}
   .paper figcaption{margin-left:22px}
   .fade li{padding:17px 22px 18px}
   .fade b{min-width:5.6em}
-  .proof pre{margin-inline:8px}
   .proof dl div{grid-template-columns:1fr;padding:16px 22px}
-  form[data-glass]{padding:28px 20px 26px;margin-inline:-6px;border-radius:32px}
+  form[data-glass]{padding:28px 20px 26px;border-radius:32px}
   .kinds li{padding:20px 22px 22px}
-  .verdict{padding:28px 24px 30px;border-radius:32px;margin-inline:-6px}
+  .verdict{padding:28px 22px 30px;border-radius:32px}
   .choice span{font-size:15px}
-  .choice label{flex-direction:column;gap:6px;min-height:74px}
+  .choice label{flex-direction:column;justify-content:flex-start;gap:6px;min-height:80px;padding-top:11px}
+  .least{left:calc(26px + (100% - 52px)*.075);bottom:22px}
 }
 @media(max-width:360px){.bar a{padding:12px 7px;font-size:14px}.bar .name{font-size:15px}}
 @media(prefers-reduced-motion:reduce){html:not(:has(:focus-visible)){scroll-behavior:auto}*,*::before,*::after{animation:none!important;transition-duration:.01ms!important}::view-transition-group(*),::view-transition-old(*),::view-transition-new(*){animation:none!important}}

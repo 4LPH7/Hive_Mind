@@ -21,7 +21,7 @@ const Setup = (() => {
       } catch (e) { tell(e); } finally { browse.removeAttribute("aria-disabled"); browse.focus(); }
     } }, "Browse…");
     const other = el("div", { class: "own", hidden: true }, own, el("p", { class: "is", id: `is-${key}`, role: "status" }), browse);
-    const option = (value, title, sub) => el("label", { "data-glass": "row", "data-from": ".55" }, el("input", { type: "radio", name: key, value, onchange: () => {
+    const option = (value, title, sub) => el("label", { "data-glass": "row" }, el("input", { type: "radio", name: key, value, onchange: () => {
       other.hidden = value !== "";
       choose(key, value || own.value.trim());
       if (!value) { own.focus(); other.scrollIntoView({ block: "nearest" }); }
@@ -63,7 +63,7 @@ const Setup = (() => {
   /** While hive works nothing can be chosen any more. */
   function lock(on) {
     for (const part of byId("s-setup").querySelectorAll("fieldset,.tick input")) part.disabled = on;
-    if (!on) ready.removeAttribute("aria-disabled");
+    if (!on) { ready.removeAttribute("aria-disabled"); ready.classList.remove("busy"); }
     Scene.busy(on ? held() : []);
   }
   async function start() {

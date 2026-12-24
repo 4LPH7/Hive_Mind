@@ -3,6 +3,10 @@
  * says how far each pixel moves; other browsers show frosted glass. */
 {
   const bar = document.querySelector(".bar"), EDGE = 16;
+  // over a page that has moved, the ground behind the bar gets dark
+  const moved = () => document.documentElement.classList.toggle("moved", scrollY > 24);
+  addEventListener("scroll", moved, { passive: true });
+  moved();
   const draw = () => {
     const { width: w, height: h } = bar.getBoundingClientRect(), c = Object.assign(document.createElement("canvas"), { width: Math.round(w), height: Math.round(h) }), g = c.getContext("2d"), px = g.createImageData(c.width, c.height), R = h / 2;
     for (let y = 0; y < c.height; y++) for (let x = 0; x < c.width; x++) {

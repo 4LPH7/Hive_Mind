@@ -35,7 +35,7 @@
     <h1>Projects</h1>
     <dl class="health" data-glass="panel" id="health"></dl>
     <p id="trouble" role="status"></p>
-    <div class="wrap"><table>
+    <div class="wrap"><table id="table">
       <thead><tr><th>Project</th><th>Memory</th><th>Code graph</th><th><span class="skip">Action</span></th></tr></thead>
       <tbody id="rows"></tbody>
     </table></div>
@@ -48,7 +48,7 @@
     <h1>Folders</h1>
     <dl class="paths" data-glass="panel" id="paths"></dl>
     <label class="tick"><input type="checkbox" id="fx" checked><span>Moving light</span></label>
-    <button class="act" data-glass="quiet" type="button" id="quit">Close Hive</button>
+    <div class="row"><button class="act" data-glass="quiet" type="button" id="quit">Close Hive</button><p>This closes only the window. Your agents keep their memory.</p></div>
     <p class="tell wrong" role="status"></p>
     <p class="dim">To remove Hive, run <code>hive uninstall</code>. Your notes and settings stay.<br>Licenses: <a href="/licenses.txt" target="_blank" rel="noopener">components of this window</a> and <a href="/national-park.txt" target="_blank" rel="noopener">its font</a>.</p>
   </section>

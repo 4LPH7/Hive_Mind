@@ -49,6 +49,8 @@ pub struct AgentState {
     pub undo: Option<Link>,
     /// Where its settings are, from the home folder on.
     pub file: &'static str,
+    /// Where its settings stop making sense, when they do.
+    pub fault: Option<String>,
     /// Time of its last ledger row, empty when there is none.
     pub seen: String,
     /// The entry to paste, with this program's path.
@@ -146,6 +148,7 @@ fn detect_in(home: &Path, seen: &BTreeMap<String, String>) -> Vec<AgentState> {
         command: format!("claude mcp add --scope user hive -- {program} serve"),
         undo: crate::connect::undo_leads_to(home, k.id),
         file: k.file,
+        fault: fault(home, k),
         seen: seen.get(k.id).cloned().unwrap_or_default(),
         settings: settings(k.id),
     };
@@ -219,6 +222,17 @@ pub fn link_in(text: &str, file: &Path) -> Link {
         Ok(None) => Link::Off,
         Ok(Some(command)) => judge(&command),
     }
+}
+
+/// The place of the first mistake in a JSON file. The place only: such a file holds keys, and a mistake can lie in one.
+fn fault(home: &Path, agent: &Known) -> Option<String> {
+    let text = crate::vault_files::read_optional(&home.join(agent.file)).ok()??;
+    let text = text.trim_start_matches('\u{feff}');
+    if agent.file.ends_with(".toml") || text.trim().is_empty() {
+        return None;
+    }
+    let wrong = serde_json::from_str::<serde::de::IgnoredAny>(text).err()?;
+    Some(format!("line {}, column {}", wrong.line(), wrong.column()))
 }
 
 /// The program and arguments of the `hive` entry.
@@ -329,6 +343,11 @@ mod tests {
             Link::Broken,
             Link::Unreadable,
         ]);
+        let faults: Vec<_> = detect_in(&home, &BTreeMap::new())
+            .into_iter()
+            .map(|a| a.fault)
+            .collect();
+        assert_eq!(faults, [None, None, None, Some("line 1, column 3".into())]);
 
         fs::write(&gemini, json("node", r#"["evil.js"]"#)).unwrap();
         fs::write(home.join(".cursor/mcp.json"), "").unwrap();

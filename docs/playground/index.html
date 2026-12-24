@@ -8,11 +8,12 @@
 <meta name="theme-color" content="#000000">
 <link rel="icon" href="../favicon.svg">
 <link rel="preload" href="../fonts/national-park-bold.woff" as="font" type="font/woff" crossorigin>
+<link rel="preload" href="../fonts/national-park.woff" as="font" type="font/woff" crossorigin fetchpriority="low">
 <link rel="stylesheet" href="../site.css">
 </head>
 <body>
 <a class="skip" href="#main">Skip to content</a>
-<nav class="bar" aria-label="Main"><a class="name" href="../">Hive Mind</a><a href="../#install">Install</a><a href="../#doubt">Doubt</a><a href="./" aria-current="page">Playground</a><a href="https://github.com/4LPH7/Hive_Mind">GitHub</a></nav>
+<nav class="bar" aria-label="Main"><a class="name" href="../">Hive Mind</a><a href="../#install">Install</a><a href="../#trust">Trust</a><a href="./" aria-current="page">Playground</a><a href="https://github.com/4LPH7/Hive_Mind">GitHub</a></nav>
 <header class="lead">
   <h1>Try the two rules</h1>
   <p>Warnings fade, and a lesson has to earn trust. Both labs use the numbers from the code: <a href="https://github.com/4LPH7/Hive_Mind/blob/main/src/trace.rs">trace.rs</a> and <a href="https://github.com/4LPH7/Hive_Mind/blob/main/src/quorum.rs">quorum.rs</a>.</p>
@@ -22,14 +23,14 @@
   <canvas data-scene="fade" aria-hidden="true"></canvas>
   <div class="say">
     <h2 id="fade-title">Warnings fade</h2>
-    <p>Each kind loses half its weight on its own clock. Under 0.15, agents do not see it any more. After 7&nbsp;days it is deleted.</p>
+    <p>Each kind loses half its weight on its own clock. Below 0.15, the white line, agents do not see it any more. After 7&nbsp;days it is deleted.</p>
     <label class="slide">Age <output id="age-out" for="age"></output><input id="age" type="range" min="0" max="180" step="1" value="10"></label>
     <label class="slide">Weight at the start <output id="start-out" for="start"></output><input id="start" type="range" min="0.2" max="2" step="0.05" value="1.6"></label>
   </div>
   <ul class="kinds" id="kinds">
-    <li data-glass="panel" data-half="12"><b>A file with many edits</b> <code>HOT_FILE</code> <strong></strong> <div class="tube" data-glass="bar"><i data-glass="main"></i></div> <p></p></li>
-    <li data-glass="panel" data-half="24"><b>Something that failed</b> <code>DEAD_END</code> <strong></strong> <div class="tube" data-glass="bar"><i data-glass="main"></i></div> <p></p></li>
-    <li data-glass="panel" data-half="48"><b>A fix that just went in</b> <code>RECENT_FIX</code> <strong></strong> <div class="tube" data-glass="bar"><i data-glass="main"></i></div> <p></p></li>
+    <li data-glass="panel" data-half="12"><b>A file with many edits</b> <code>HOT_FILE</code> <span class="heavy">weight<strong></strong></span> <div class="tube" data-glass="bar"><i data-glass="main"></i></div> <span class="least" aria-hidden="true">0.15</span> <p></p></li>
+    <li data-glass="panel" data-half="24"><b>Something that failed</b> <code>DEAD_END</code> <span class="heavy">weight<strong></strong></span> <div class="tube" data-glass="bar"><i data-glass="main"></i></div> <span class="least" aria-hidden="true">0.15</span> <p></p></li>
+    <li data-glass="panel" data-half="48"><b>A fix that just went in</b> <code>RECENT_FIX</code> <span class="heavy">weight<strong></strong></span> <div class="tube" data-glass="bar"><i data-glass="main"></i></div> <span class="least" aria-hidden="true">0.15</span> <p></p></li>
   </ul>
 </section>
 <section class="lab" aria-labelledby="trust-title">
@@ -37,6 +38,7 @@
   <div class="say">
     <h2 id="trust-title">Trust is earned</h2>
     <p>One agent writes a lesson down. Then other sessions have to back it: at least 2 of them, worth 1.50 together. Each session counts once.</p>
+    <p>Helpful: an agent used the lesson and it helped. Agrees: it says the same or its tests passed. Proved it: another agent checked the lesson and left evidence.</p>
   </div>
   <div class="verdict" id="lesson" data-glass="panel" data-from=".5">
     <pre>Never send mail while auth.rs holds the session lock: queue it and send it after the lock is gone.</pre>
@@ -47,8 +49,9 @@
     <fieldset class="choice"><legend>The second session</legend><div data-session="b" data-glass="bar" data-lens></div></fieldset>
     <fieldset class="choice"><legend>The third session</legend><div data-session="c" data-glass="bar" data-lens></div></fieldset>
     <fieldset class="choice"><legend>The fourth session</legend><div data-session="d" data-glass="bar" data-lens></div></fieldset>
-    <fieldset class="choice"><legend>A trusted lesson says the opposite, with a score of</legend><div data-rival data-glass="bar" data-lens></div></fieldset>
+    <fieldset class="choice"><legend>Score of a trusted lesson that says the opposite</legend><p class="hint">The new lesson then has to beat it by 1.00.</p><div data-rival data-glass="bar" data-lens></div></fieldset>
     <button class="act" data-glass="quiet" type="reset">Start over</button>
+    <p class="now" id="now" aria-hidden="true"></p>
   </form>
 </section>
 </main>

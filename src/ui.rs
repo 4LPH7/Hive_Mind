@@ -116,7 +116,7 @@ struct Wish {
     start: String,
     /// No lightning and no motion.
     calm: bool,
-    /// What to open: `notes`, `code`, `settings`, or `memory` of `project`.
+    /// What to open: `notes`, `code`, `settings`, `memory` of `project`, or the settings of an `agent`.
     place: String,
     project: String,
 }
@@ -225,6 +225,7 @@ impl App {
                 let project = self.cfg.vault.join("projects").join(&wish.project);
                 Some(project.join("_memory.md"))
             }
+            "agent" => agents::known(&wish.agent).map(|a| agents::home().join(a.file)),
             _ => None,
         };
         path.filter(|p| p.exists())
