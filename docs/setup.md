@@ -14,7 +14,7 @@ before 11 24H2 a console window can flash up for a moment.
 Or use Node.js with npm on Windows x64:
 
 ```powershell
-npx --yes https://github.com/4LPH7/Hive_Mind/releases/download/v3.0.0/hive-setup.tgz
+npx --yes https://github.com/4LPH7/Hive_Mind/releases/download/v3.1.0/hive-setup.tgz
 ```
 
 This versioned package contains the executable. No npm login or global package installation is required.
@@ -23,7 +23,7 @@ Use `install` for unattended setup, or `--help` to see native installation flags
 Without Node, pass the same arguments directly to the downloaded executable.
 
 ```powershell
-npx --yes https://github.com/4LPH7/Hive_Mind/releases/download/v3.0.0/hive-setup.tgz install --install-dir "D:\Apps\Hive" --vault "D:\Notes" --projects "D:\Code" --agents cursor,trae,vscode
+npx --yes https://github.com/4LPH7/Hive_Mind/releases/download/v3.1.0/hive-setup.tgz install --install-dir "D:\Apps\Hive" --vault "D:\Notes" --projects "D:\Code" --agents cursor,trae,vscode
 ```
 
 All flags are optional. Choose absolute paths. `--install-dir` sets the executable folder
@@ -80,7 +80,7 @@ In the window, open each connected agent and choose **Disconnect**. Close your a
 ```powershell
 & "$HOME\.local\share\hive\bin\hive.exe" uninstall
 # Or, including for older 2.14.0 installs
-npx --yes https://github.com/4LPH7/Hive_Mind/releases/download/v3.0.0/hive-setup.tgz remove
+npx --yes https://github.com/4LPH7/Hive_Mind/releases/download/v3.1.0/hive-setup.tgz remove
 ```
 
 `remove` and `uninstall` are aliases. The CLI runs without a prompt. It removes only the per-user
@@ -119,7 +119,7 @@ Each file also has a `.sha256` next to it in the release. That finds a damaged d
 can replace the file can replace the checksum too. Before you rename the file, run this in PowerShell:
 
 ```powershell
-$file = "hive-3.0.0-x86_64-pc-windows-msvc.exe"
+$file = "hive-3.1.0-x86_64-pc-windows-msvc.exe"
 $expected = ((Get-Content -LiteralPath "$file.sha256" -Raw) -split '\s+')[0]
 if ((Get-FileHash -LiteralPath $file -Algorithm SHA256).Hash -ne $expected) {
     throw "Checksum mismatch. Do not run this download."

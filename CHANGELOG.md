@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [3.1.0] - 2026-12-24
+
+Update soon if you start `hive.exe` from your download folder: see "Security". New is a window that sets Hive up and connects
+your agents.
+
 ### Added
 - The Hive Mind window. A double-click on `hive.exe`, the Start menu or `hive ui` opens it, without a console window on
   Windows 11 24H2 and later. It listens on 127.0.0.1 only, for as long as the window is open.
@@ -31,8 +36,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Security
 - A file that somebody plants in your download folder can no longer run together with a `hive.exe` that you start there.
-  Before, Windows took `VCRUNTIME140.dll` from that folder, and Hive a `git.exe`. This concerns 3.0.0 and older: start a
-  download from a folder of its own until you have the next version.
+  Before, Windows took `VCRUNTIME140.dll` from that folder, and Hive a `git.exe`. This concerns 3.0.0 and older.
 
 ## [3.0.0] - 2026-12-23
 
