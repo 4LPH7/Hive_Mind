@@ -1,0 +1,4 @@
+# The C runtime goes into hive.exe. Otherwise Windows takes VCRUNTIME140.dll from the folder of the program first, and that can
+# be a download folder. `build.rs` closes the same door for the libraries of Windows.
+[target.'cfg(all(windows, target_env = "msvc"))']
+rustflags = ["-C", "target-feature=+crt-static"]

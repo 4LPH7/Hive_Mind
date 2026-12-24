@@ -11,6 +11,7 @@ eval_golden.json
 Hive research.md
 .agent/hooks/
 config.toml
+!.cargo/config.toml
 hive.toml
 graphify-out/
 
