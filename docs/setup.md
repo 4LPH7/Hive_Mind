@@ -3,9 +3,13 @@
 ## Windows installation
 
 [Download the Windows x64 executable](https://github.com/4LPH7/Hive_Mind/releases/latest) and double-click it.
-Choose folders, optionally add the sample note and Start menu shortcut, then select **Install and check**.
-Use **Copy settings** to [connect one client](#agent-profiles). The installer leaves client files and PATH alone.
-A console can remain open behind the wizard. Close the wizard when finished.
+The Hive Mind window opens. It suggests the Obsidian vaults and code folders it finds, and **Set up Hive Mind** installs
+the program there. Then it lists the agents on your PC. **Connect** adds Hive's entry to the settings of Claude Code, Codex,
+Antigravity or Cursor: it shows the entry first, leaves everything else in the file alone and can undo it. For any other
+client it shows [the entry to copy](#agent-profiles). Nothing is changed before you click, and PATH is left alone.
+
+The window is a page that Hive shows on your PC only, in Microsoft Edge without tabs. Hive ends when you close it. On Windows
+before 11 24H2 a console window can flash up for a moment.
 
 Or use Node.js with npm on Windows x64:
 
@@ -14,7 +18,7 @@ npx --yes https://github.com/4LPH7/Hive_Mind/releases/download/v3.0.0/hive-setup
 ```
 
 This versioned package contains the executable. No npm login or global package installation is required.
-No arguments opens the wizard. With Node.js 18+, append `--cli` for guided prompts in your terminal.
+No arguments opens the window. With Node.js 18+, append `--cli` for guided prompts in your terminal.
 Use `install` for unattended setup, or `--help` to see native installation flags.
 Without Node, pass the same arguments directly to the downloaded executable.
 
@@ -25,7 +29,7 @@ npx --yes https://github.com/4LPH7/Hive_Mind/releases/download/v3.0.0/hive-setup
 All flags are optional. Choose absolute paths. `--install-dir` sets the executable folder
 (default `~/.local/share/hive/bin`). Hive remembers it in `~/.local/share/hive/install-dir.txt`
 for upgrades and removal. To move Hive, uninstall it first, reinstall and update your client paths.
-Use `--demo` only if you want a sample note. The Start menu shortcut is a wizard option.
+Use `--demo` only if you want a sample note. The Start menu shortcut is a choice in the window.
 Default vault and project paths are `~/Documents/Vault` and `~/Projects`. Existing configuration and environment overrides
 take precedence in setup. To change locked fields, edit [your settings](#configure-the-vault) and reopen setup.
 Choose a dedicated vault. Your AI client may send retrieved text to its provider.
@@ -34,7 +38,7 @@ Choose a dedicated vault. Your AI client may send retrieved text to its provider
 $hive = "$HOME\.local\share\hive\bin\hive.exe"
 & $hive status
 & $hive context demo   # look for SQLite if you added the sample
-& $hive setup          # reopen the wizard
+& $hive ui             # open the window
 ```
 
 Use the installed path in place of `hive` in the examples below. The agent runs `serve` over stdio.
@@ -42,9 +46,10 @@ For other systems see [Linux and macOS](#linux-and-macos).
 
 ### Agent profiles
 
-One installation serves all your clients. Pick any of them with `--agents` and comma-separated IDs, or by name in the
-wizard. Hive writes the settings to `hive-connections.txt` in the install folder. A new export replaces that file. Without
-a selection, the command prints all of them and writes no file. The wizard can also copy one at a time.
+One installation serves all your clients. The window connects the first four in this table by itself and shows the
+entry for the others under **Another agent**. On the command line pick any of them with `--agents` and comma-separated IDs:
+Hive writes their settings to `hive-connections.txt` in the install folder. A new export replaces that file. Without a
+selection, the command prints all of them and writes no file.
 
 Add the entry to the settings your client already has. Keep the others.
 
@@ -70,7 +75,7 @@ Clients that only connect to servers on the web need a different transport.
 
 ### Uninstall
 
-Close your agents. Choose **Uninstall Hive** in the wizard or run one of these in PowerShell:
+In the window, open each connected agent and choose **Disconnect**. Close your agents, then run one of these in PowerShell:
 
 ```powershell
 & "$HOME\.local\share\hive\bin\hive.exe" uninstall
@@ -80,14 +85,14 @@ npx --yes https://github.com/4LPH7/Hive_Mind/releases/download/v3.0.0/hive-setup
 
 `remove` and `uninstall` are aliases. The CLI runs without a prompt. It removes only the per-user
 Hive executable and its matching Start menu shortcut. Windows may take a moment to release the executable.
-Your downloaded installer, exported guide, notes, settings, index and ledger remain. Remove the Hive entry from each
-agent's settings so it stops launching Hive.
+Your downloaded installer, exported guide, notes, settings, index and ledger remain. An agent that still has Hive's entry
+reports that it cannot start it.
 
 ### Upgrade
 
-Close clients that use Hive before replacing the executable. Keep your vault and config.
-Run `hive --version`, restart each client, then ask it to call `hive_status`. Compare the
-version and executable path. A client configured with an absolute path ignores changes to PATH.
+Double-click the new download and choose **Install this version**. Your vault and settings stay. Agents that are running
+keep the old version until you restart them. Then ask one to call `hive_status` and compare the version and the path of the
+program. A client configured with an absolute path ignores changes to PATH.
 
 ## Linux and macOS
 

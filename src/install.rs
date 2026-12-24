@@ -147,11 +147,11 @@ pub fn install(plan: Plan) -> Result<Installed, String> {
     if plan.demo {
         demo_note(&config.vault).map_err(|e| format!("Cannot add demo note: {e}"))?;
     }
-    let record = record()?;
-    new_file(&record, dest.parent().unwrap().to_str().unwrap()).map_err(|e| e.to_string())?;
-    if destination()? != dest {
-        return Err("A different install directory is registered. Run uninstall first.".into());
-    }
+    // Checked above: at the place it named until now is no program any more.
+    let (record, folder) = (record()?, dest.parent().unwrap());
+    fs::create_dir_all(record.parent().unwrap())
+        .and_then(|()| fs::write(&record, folder.to_str().unwrap()))
+        .map_err(|e| format!("Cannot write {}: {e}", record.display()))?;
     copy_binary(&dest).map_err(|e| {
         format!(
             "Cannot install {}: {e}. Close running Hive clients and retry.",

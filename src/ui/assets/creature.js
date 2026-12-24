@@ -4,7 +4,7 @@
 // Drawn by ink.js; without WebGL2 the words and marks of the page say the same.
 
 const Creature = (() => {
-  const canvas = document.getElementById("creature"), ink = new Ink(canvas, () => { mark(ink); measure(); });
+  const canvas = document.getElementById("creature"), ink = new Ink(canvas, () => { mark(ink); measure(); wake(3); });
   const arms = new Map(); // key -> { el, at, goal, out }
   const box = Object.fromEntries(["x", "y", "w", "h"].map(k => [k, new Spring(70, 14)])), floor = new Spring(60, 13);
   const light = { x: new Spring(60, 13), y: new Spring(60, 13) };
@@ -138,7 +138,6 @@ const Creature = (() => {
     draw();
   }
 
-  mark(ink);
   Loop.add({ canvas, shown: true, step: dt => (ink.alive ? step(dt) : false) });
   addEventListener("scroll", () => { for (const arm of arms.values()) if (arm.el.isConnected) arm.at = arm.goal = frame(arm.el); measure(); if (note) { box.x.still(); box.y.still(); } draw(); }, { passive: true });
   addEventListener("resize", () => { measure(); settle(); });

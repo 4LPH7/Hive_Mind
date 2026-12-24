@@ -15,7 +15,8 @@
 *{box-sizing:border-box}
 html{background:var(--black);scrollbar-color:#4a22a8 var(--black);scrollbar-width:thin}
 body{margin:0;min-height:100svh;display:grid;grid-template:auto 1fr/minmax(0,1fr);color:var(--white);font:400 17px/1.5 var(--text);-webkit-text-size-adjust:100%;text-rendering:optimizeLegibility;will-change:opacity} /* a layer without a ground of its own: letters get grey edges, not coloured ones, which show on an OLED */
-[hidden]{display:none!important}
+[hidden]:not(nav){display:none!important}
+nav[hidden]{visibility:hidden} /* its room is kept, so nothing moves when it comes */
 h1,h2,p,dl,dd,pre,fieldset,legend{margin:0;padding:0;border:0}
 fieldset{min-width:0}
 h1{font:400 clamp(34px,4.5vw,58px)/1 var(--big);text-wrap:balance}

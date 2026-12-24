@@ -134,18 +134,24 @@ void main() {
 
   static #UNIFORMS = ["size", "look", "scale", "time", "count", "seg", "rad", "box", "texts", "quiet", "flood", "roof", "sparks", "spark", "power", "charge", "pulse"];
 
-  /** `changed` is called when the graphics card takes the picture away or gives it back. */
+  /** `changed` is called when it can draw (`alive`) or cannot (`dead`): at the start, and when the graphics card takes the
+   * picture away or gives it back. */
   constructor(canvas, changed = () => {}) {
-    this.canvas = canvas;
-    this.alive = this.#build();
-    canvas.addEventListener("webglcontextlost", e => { e.preventDefault(); this.alive = false; changed(); });
-    canvas.addEventListener("webglcontextrestored", () => { this.alive = this.#build(); changed(); });
+    Object.assign(this, { canvas, changed, alive: false, dead: false });
+    this.#build();
+    canvas.addEventListener("webglcontextlost", e => { e.preventDefault(); this.#is(false); });
+    canvas.addEventListener("webglcontextrestored", () => this.#build());
+  }
+  #is(alive) {
+    [this.alive, this.dead] = [alive, !alive];
+    this.changed();
   }
 
+  /** The graphics driver translates the program on its own time, and the page goes on meanwhile. */
   #build() {
     const gl = this.gl = this.canvas.getContext("webgl2", { premultipliedAlpha: true, antialias: false });
-    if (!gl) return false;
-    const program = gl.createProgram();
+    if (!gl) { queueMicrotask(() => this.#is(false)); return; }
+    const program = gl.createProgram(), beside = gl.getExtension("KHR_parallel_shader_compile");
     for (const [kind, source] of [[gl.VERTEX_SHADER, Ink.VERTEX], [gl.FRAGMENT_SHADER, Ink.FRAGMENT]]) {
       const shader = gl.createShader(kind);
       gl.shaderSource(shader, source);
@@ -153,7 +159,15 @@ void main() {
       gl.attachShader(program, shader);
     }
     gl.linkProgram(program);
-    if (!gl.getProgramParameter(program, gl.LINK_STATUS)) return false;
+    const wait = () => {
+      if (beside && !gl.isContextLost() && !gl.getProgramParameter(program, beside.COMPLETION_STATUS_KHR)) setTimeout(wait, 12);
+      else this.#is(this.#prepare(program));
+    };
+    setTimeout(wait);
+  }
+  #prepare(program) {
+    const { gl } = this;
+    if (gl.isContextLost() || !gl.getProgramParameter(program, gl.LINK_STATUS)) return false;
     gl.useProgram(program);
     gl.bindBuffer(gl.ARRAY_BUFFER, gl.createBuffer());
     gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 3, -1, -1, 3]), gl.STATIC_DRAW);
@@ -309,4 +323,4 @@ const Loop = (() => {
   return { tide, wake, add(scene) { scenes.push(scene); watch.observe(scene.canvas); } };
 })();
 /** Tell the style sheet whether the liquid can be drawn. */
-const mark = ink => { for (const [name, on] of [["alive", ink.alive], ["plain", !ink.alive]]) document.documentElement.classList.toggle(name, on); };
+const mark = ink => { for (const [name, on] of [["alive", ink.alive], ["plain", ink.dead]]) document.documentElement.classList.toggle(name, on); };

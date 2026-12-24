@@ -54,7 +54,7 @@ const Fade = (() => {
   }
   age.addEventListener("input", update);
   start.addEventListener("input", update);
-  Loop.add({ canvas, shown: false, step, start() { if (!ink) { ink = new Ink(canvas, () => { mark(ink); measure(); }); mark(ink); measure(); } } });
+  Loop.add({ canvas, shown: false, step, start() { ink ??= new Ink(canvas, () => { mark(ink); measure(); Loop.wake(); }); } });
   update();
   return { measure };
 })();
@@ -149,7 +149,7 @@ const Trust = (() => {
   form.addEventListener("change", () => update());
   form.addEventListener("reset", () => setTimeout(update));
   form.addEventListener("submit", e => e.preventDefault());
-  Loop.add({ canvas, shown: false, step: dt => (ink?.alive ? step(dt) : false), start() { if (!ink) { ink = new Ink(canvas, () => { mark(ink); measure(); }); measure(); } } });
+  Loop.add({ canvas, shown: false, step: dt => (ink?.alive ? step(dt) : false), start() { ink ??= new Ink(canvas, () => { mark(ink); measure(); Loop.wake(); }); } });
   update(true);
   return { measure };
 })();

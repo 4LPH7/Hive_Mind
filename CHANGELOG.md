@@ -8,10 +8,24 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
-- `hive ui` opens a page in your browser: which agents use hive, the health of the vault and index, and every project with
-  the age of its memory. It listens on this PC only, needs the link that hive opens, changes nothing, and closes after 30
-  minutes without use.
+- The Hive Mind window. A double-click on `hive.exe`, the Start menu or `hive ui` opens it, without a console window on
+  Windows 11 24H2 and later. It listens on 127.0.0.1 only, for as long as the window is open.
+  - **First start:** it suggests your Obsidian vaults and code folders, installs Hive and goes on in the installed program.
+  - **Agents:** connect Claude Code, Codex, Antigravity and Cursor with one click each or all at once. Hive shows the entry
+    first, changes nothing else in the file, keeps a copy and can undo it. For other clients it shows the entry to copy.
+  - **Projects:** the health of the vault, the index and the code graphs, and how old the memory of each project is.
 - `hive status` and `hive_status` name notes that no search finds because they are not UTF-8 text.
+- `hive.exe` has an icon, and Windows shows its name and version.
+
+### Changed
+- An update no longer needs closed agents: the old program is moved aside, and agents get the new one when they restart.
+- The website and its playground have a new look.
+
+### Removed
+- The setup wizard. The window does what it did, and `hive setup` opens the window.
+
+### Fixed
+- After `hive uninstall`, Hive could only be installed into the same folder again.
 
 ## [3.0.0] - 2026-12-23
 

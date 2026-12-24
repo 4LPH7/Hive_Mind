@@ -84,7 +84,7 @@ The index refreshes incrementally by mtime and size, and waits ten times the las
 - Playbook lessons move through scout, quorum, and canonical states. Canonical lessons come first; three exploration slots and any slot left free go to the others, marked `UNVERIFIED`. A new lesson must cite a commit in the vault or the project repo; credit needs a citation and a real test outcome (`hive ledger score-run`); canonical lessons shown to 10 sessions with no new evidence drop back to quorum. See [ACE playbooks](ace.md).
 - Ratchet rules are drafted from canonical lessons and require a human acceptance step.
 - Quarantine hides the traces, notes and unproven lessons of a selected session or agent and ignores its votes, without deleting anything.
-- Hive has no network code and makes no model requests.
+- Hive opens no connection to anywhere and makes no model requests. `hive ui` answers one browser window on 127.0.0.1 (`src/ui.rs`) and ends with it.
 - `hive snapshot` (and the `HIVE_SNAPSHOT=1` Stop hook) commits only the vault files a session wrote, and refuses before staging when a file holds a suspected secret or a note is not UTF-8. `hive lint --staged` and the ratchet gate check the staged bytes (`src/git_read.rs`) and fail when git cannot say what is staged.
 
 ### Why traces fade

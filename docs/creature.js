@@ -132,7 +132,6 @@ const Memory = (() => {
     texts = [...rows, ...words.map(el => { const r = inside(el, hero), in_ = el.closest(".hosts label") ? 7 : 0; return { l: r.l + in_ / 2, r: r.r - in_ / 2, t: r.t + in_, b: r.b - in_ }; })];
     if (target) hold(target, false);
   }
-  mark(ink);
   hero.addEventListener("pointermove", e => {
     if (e.pointerType !== "mouse" || !grip || calm.matches) return;
     const o = hero.getBoundingClientRect(), x = e.clientX - o.left, y = e.clientY - o.top;
@@ -181,7 +180,7 @@ const Drips = (() => {
     seen = true;
     Loop.wake();
   }, { threshold: .35 }).observe(chart);
-  Loop.add({ canvas, step: dt => (ink?.alive ? step(dt) : false), shown: false, start() { if (!ink) { ink = new Ink(canvas, () => measure()); measure(); } } });
+  Loop.add({ canvas, step: dt => (ink?.alive ? step(dt) : false), shown: false, start() { ink ??= new Ink(canvas, () => { measure(); Loop.wake(); }); } });
   return { measure };
 })();
 
@@ -206,7 +205,7 @@ const Floor = (() => {
   }
   Loop.add({
     canvas, shown: false,
-    start() { if (!ink) { ink = new Ink(canvas, () => measure()); measure(); } },
+    start() { ink ??= new Ink(canvas, () => measure()); },
     step(dt) { if (ink?.alive) { clock += dt * Math.min(1, Math.abs(Loop.tide.v) / 60); draw(); } return false; },
   });
   return { measure };

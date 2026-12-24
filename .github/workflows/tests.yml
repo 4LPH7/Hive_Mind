@@ -119,7 +119,7 @@ jobs:
         run: python scripts/testcache.py run $env:TESTCACHE_FORCE -- cargo test --locked --verbose
       - name: Build release binary
         run: cargo build --release --locked
-      - name: Installer test (wizard, command line, uninstall; in a temp folder)
+      - name: Installer test (window, command line, uninstall; in a temp folder)
         run: node scripts/test-setup.cjs target/release/hive.exe
       - name: Launcher smoke test
         shell: bash
