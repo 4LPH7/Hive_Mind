@@ -20,13 +20,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 - An update no longer needs closed agents: the old program is moved aside, and agents get the new one when they restart.
-- The website and its playground have a new look.
+- The website and its playground have a new look: liquid glass over violet light.
 
 ### Removed
 - The setup wizard. The window does what it did, and `hive setup` opens the window.
 
 ### Fixed
 - After `hive uninstall`, Hive could only be installed into the same folder again.
+- A crash or a full disk during the installation no longer leaves half a `config.toml` or `install-dir.txt` behind.
+
+### Security
+- A file that somebody plants in your download folder can no longer run together with a `hive.exe` that you start there.
+  Before, Windows took `VCRUNTIME140.dll` from that folder, and Hive a `git.exe`. This concerns 3.0.0 and older: start a
+  download from a folder of its own until you have the next version.
 
 ## [3.0.0] - 2026-12-23
 
