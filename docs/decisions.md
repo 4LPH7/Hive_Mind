@@ -34,7 +34,7 @@ trade-offs remain in the [changelog](../CHANGELOG.md).
 | Scale through cheap fixes: bulk FTS deletes, a walk-cost refresh throttle, one cached graph per server, capped hub expansion | File watcher, background daemon, interned graph ids | Measured on a 20k-note vault and a 300k-node graph, these removed every multi-second call without a new dependency |
 | Releases are versioned folders with a SHA-stamped binary and a manifest; clients use `HIVE_BIN` | Serve `target/release` | A build that cargo overwrites cannot be traced or rolled back |
 | GitHub Actions builds the release files from the tag and signs which commit they came from; a person publishes the draft | Build on one computer and upload by hand | Nobody could check that a file was built from the public source |
-| Windows is the supported platform. Linux and macOS still run in CI, but a failure there blocks nothing | Support all three | One maintainer, who has only Windows. Contributors can take on the others |
+| Windows is the supported platform. CI does not test Linux or macOS | Support all three | One maintainer, who has only Windows. Contributors can take on the others |
 | Personal retrieval questions stay outside the public repository; the public set in `tests/fixtures` is made up | Publish private project queries | Anyone can repeat the public set, and no private data is exposed |
 | Config precedence is CLI, environment, TOML, portable defaults | Prefer developer-machine paths | A clone should work without inheriting the author's directory layout |
 

@@ -96,8 +96,8 @@ program. A client configured with an absolute path ignores changes to PATH.
 
 ## Linux and macOS
 
-Hive is made for Windows, and there are no downloads for other systems. The code still builds and its tests run on Linux
-and macOS in CI, but nobody looks after either one. [Build from source](#build-and-verify), then run
+Hive is made for Windows, and there are no downloads for other systems. The code built and passed its
+tests on Linux and macOS at 3.1.0, but CI no longer checks either one and nobody looks after them. [Build from source](#build-and-verify), then run
 `./target/release/hive install --help` for the setup flags.
 
 **Contributors are welcome.** Fixes, packaging and a release build for your system are all useful. Open an
